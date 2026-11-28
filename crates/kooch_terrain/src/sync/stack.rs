@@ -53,8 +53,8 @@ pub(super) fn sync_stacks(state: &mut PlanetTerrain, placed: &[Option<usize>], f
     }
 }
 
-/// Drops what the selection and the pool know of `planet` inside `boxes` (everything for `None`),
-/// so the blocks there are bounded, generated and meshed again with the new stack.
+/// Marks stale what the selection knows of `planet` inside `boxes` (everything for `None`), and
+/// queues the pool's blocks there, so they are bounded, generated and meshed again.
 fn forget(
     state: &mut PlanetTerrain,
     planet: u32,
@@ -64,13 +64,13 @@ fn forget(
     if boxes.as_ref().is_some_and(Vec::is_empty) {
         return;
     }
-    state.known.retain(|key, _| {
-        key.planet != planet
-            || boxes.as_ref().is_some_and(|boxes| {
+    for (key, known) in &mut state.known {
+        known.stale |= key.planet == planet
+            && boxes.as_ref().is_none_or(|boxes| {
                 let (min, max) = bounds(shape, *key);
-                !boxes.iter().any(|&(lo, hi)| overlaps(min, max, lo, hi))
-            })
-    });
+                boxes.iter().any(|&(lo, hi)| overlaps(min, max, lo, hi))
+            });
+    }
     state.rerun.force();
     if let Some(terrain) = &mut state.terrain {
         terrain.retry_within(&state.pool, planet, shape, boxes.as_deref());

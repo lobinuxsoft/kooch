@@ -498,6 +498,11 @@ fn shape_range(stamp: &Placed, p: DVec3, reach: f64, joined: Joined<'_>) -> (f64
         let s = distance(stamp, p, joined);
         return (s - reach, s + reach);
     }
+    // Outside its bounding sphere a volume is at least that far: no interval interpretation, the
+    // costliest part of a bound (~240 µs, #2061).
+    if blo > 0.0 {
+        return (blo, f64::INFINITY);
+    }
     let around = (p - DVec3::splat(reach), p + DVec3::splat(reach));
     let (vlo, vhi) = joined
         .and_then(|(generator, planet)| {

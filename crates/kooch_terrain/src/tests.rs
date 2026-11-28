@@ -49,7 +49,7 @@ const HILLS: f64 = 20_000.0;
 
 /// Stand-in for the generator's range analysis: hills of height `relief` on the sphere, bounded
 /// by their Lipschitz constant, so a block farther than that from the surface is proved uniform.
-fn hills(planets: &Planets) -> impl Fn(BlockKey, DVec3, DVec3) -> bool + '_ {
+fn hills(planets: &Planets) -> impl Fn(BlockKey, DVec3, DVec3) -> Option<bool> + '_ {
     |key, min, max| {
         let shape = planets.shape[key.planet as usize];
         let centre = (min + max) * 0.5;
@@ -57,7 +57,7 @@ fn hills(planets: &Planets) -> impl Fn(BlockKey, DVec3, DVec3) -> bool + '_ {
         let height = shape.relief * wave.x.sin() * wave.y.sin() * wave.z.sin();
         let sdf = centre.length() - shape.radius - height;
         let lipschitz = 1.0 + shape.relief * 3f64.sqrt() / HILLS;
-        sdf.abs() <= lipschitz * (max - min).length() * 0.5
+        Some(sdf.abs() <= lipschitz * (max - min).length() * 0.5)
     }
 }
 
