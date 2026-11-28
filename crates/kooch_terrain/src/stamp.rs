@@ -494,6 +494,11 @@ fn shape_range(stamp: &Placed, p: DVec3, reach: f64, joined: Joined<'_>) -> (f64
     let r = stamp.size.x;
     let ball = p.length() - r;
     let (blo, bhi) = (ball - reach, ball + reach);
+    if let Some((field, _, gain)) = &stamp.field
+        && let Some(range) = crate::field::distance_range(field, p, reach, stamp.size, *gain)
+    {
+        return range;
+    }
     if stamp.shape != SHAPE_VOLUME {
         let s = distance(stamp, p, joined);
         return (s - reach, s + reach);

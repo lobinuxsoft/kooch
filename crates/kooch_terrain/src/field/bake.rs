@@ -92,9 +92,10 @@ fn build(
         hi,
         slope: 0.0,
         texels: texels.into(),
+        pyramid: Default::default(),
     };
     field.slope = steepest(&field);
-    Some(field)
+    Some(field.with_pyramid())
 }
 
 /// The largest change between neighbouring texels, measured on what the GPU decodes.

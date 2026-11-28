@@ -4,6 +4,7 @@
 
 mod bake;
 mod file;
+mod pyramid;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use glam::DVec3;
 
 pub use file::{FIELD_EXTENSION, FieldLoader};
+pub(crate) use pyramid::Pyramid;
 
 /// A height per texel over x and z, 0 at the box's floor and 1 at its top.
 pub const FIELD_HEIGHT: u32 = 0;
@@ -31,9 +33,20 @@ pub struct Field {
     /// The largest change between neighbouring texels, decoded: what keeps the stamp a distance.
     pub slope: f32,
     pub texels: Arc<[u16]>,
+    /// A height field's min/max over its texels, for bounding blocks; empty for a volume.
+    pub(crate) pyramid: Arc<Pyramid>,
 }
 
 impl Field {
+    /// With its [`Pyramid`] built from its texels, as every loaded or baked field has.
+    pub(crate) fn with_pyramid(mut self) -> Self {
+        let [nx, _, nz] = self.size;
+        if self.kind == FIELD_HEIGHT {
+            self.pyramid = Arc::new(Pyramid::of(&self.texels, nx, nz));
+        }
+        self
+    }
+
     /// Whether both hold the very same texels: a field is cloned out of its asset every frame,
     /// and only a reload gives it new ones.
     pub(crate) fn same(&self, other: &Field) -> bool {
@@ -106,4 +119,36 @@ pub(crate) fn distance(field: &Field, p: DVec3, half: DVec3, gain: f64) -> f64 {
     };
     let v = plane(y0) + (plane(y1) - plane(y0)) * fy;
     v * gain + (p - q).length()
+}
+
+/// `(lo, hi)` of [`distance`] over the ball of `reach` around `p`, from the surface's own range
+/// over the ball's footprint: the gain shrinks a steep map's distances, so bounding by them keeps
+/// every block in the box (#2060). `None` for a volume, or a field without its pyramid.
+pub(crate) fn distance_range(
+    field: &Field,
+    p: DVec3,
+    reach: f64,
+    half: DVec3,
+    gain: f64,
+) -> Option<(f64, f64)> {
+    if field.kind != FIELD_HEIGHT {
+        return None;
+    }
+    let half = half.max(DVec3::splat(1e-6));
+    let [nx, _, nz] = field.size.map(|n| n.max(1));
+    // The texels the filter reads anywhere in `c ± reach`, clamped to the box as it is.
+    let span = |c: f64, h: f64, n: u32| {
+        let at = |x: f64| (x.clamp(-h, h) / h * 0.5 + 0.5) * f64::from(n - 1);
+        let lo = at(c - reach).floor().max(0.0) as u32;
+        (lo.min(n - 1), (at(c + reach).ceil() as u32).min(n - 1))
+    };
+    let (columns, rows) = (span(p.x, half.x, nx), span(p.z, half.z, nz));
+    let (a, b) = field.pyramid.range(&field.texels, nx, columns, rows)?;
+    let (a, b) = (f64::from(field.decode(a)), f64::from(field.decode(b)));
+    let surface = |h: f64| -half.y + 2.0 * half.y * h;
+    let (low, high) = (surface(a.min(b)), surface(a.max(b)));
+    let height = ((p.y - reach - high) * gain, (p.y + reach - low) * gain);
+    let q = p.abs() - half;
+    let boxed = q.max(DVec3::ZERO).length() + q.max_element().min(0.0);
+    Some((height.0.max(boxed - reach), height.1.max(boxed + reach)))
 }

@@ -15,7 +15,9 @@ pub(crate) fn spikes() -> Field {
         hi: 1.0,
         slope: 1.0,
         texels: texels.into(),
+        pyramid: Default::default(),
     }
+    .with_pyramid()
 }
 
 #[test]
