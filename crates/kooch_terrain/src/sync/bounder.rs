@@ -2,7 +2,7 @@
 //! answers reach `known` a frame or more later. A bound costs ~400 µs, so inline the selection
 //! never finished near a stamp and guessed the rest, drawing levels it then took back.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use glam::DVec3;
@@ -105,4 +105,18 @@ pub(super) fn learn(state: &mut PlanetTerrain, revisions: &[u32]) {
         };
         state.known.insert(answer.key, known);
     }
+}
+
+/// Answers kept before the longest unmet are dropped, ~6 MB: an answer only changes with the data,
+/// so returning to a place must not bound it again (#2061).
+pub(super) const KNOWN_CAP: usize = 1 << 17;
+
+/// Past [`KNOWN_CAP`], drops the least recently met quarter.
+pub(super) fn trim(known: &mut HashMap<BlockKey, Known>, frame: u32) {
+    if known.len() <= KNOWN_CAP {
+        return;
+    }
+    let mut ages: Vec<u32> = known.values().map(|k| frame.wrapping_sub(k.seen)).collect();
+    let (_, &mut cut, _) = ages.select_nth_unstable(KNOWN_CAP * 3 / 4);
+    known.retain(|_, k| frame.wrapping_sub(k.seen) < cut);
 }

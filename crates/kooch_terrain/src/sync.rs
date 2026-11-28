@@ -31,7 +31,7 @@ use crate::rerun::{Inputs, Rerun};
 use crate::roster::{Roster, Signature};
 use crate::sight::Cone;
 use crate::stamp::Stack;
-use bounder::{Bounder, Twins, learn};
+use bounder::{Bounder, Twins, learn, trim};
 pub use ray::{GroundHit, ground_hit_without, ground_hits};
 use twin::{joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields};
 
@@ -42,10 +42,6 @@ use crate::{
 
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
 const FLOOR: u32 = 64;
-
-/// Frames a block's surface answer is remembered unasked: a parent that merges and splits back
-/// while the viewer moves would otherwise bound, generate and count its children again.
-const KNOWN_GRACE: u32 = 600;
 
 /// Whether a block can hold surface, as the generator's range or its count answered.
 #[derive(Clone, Copy)]
@@ -107,7 +103,7 @@ pub struct PlanetTerrain {
     wanted: Vec<BlockKey>,
     /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
     split: HashSet<BlockKey>,
-    /// Blocks the generator bounded or the GPU counted; roaming's leftovers drop after [`KNOWN_GRACE`].
+    /// Blocks the generator bounded or the GPU counted; only an edit or [`bounder::KNOWN_CAP`] drops one.
     known: HashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
@@ -324,9 +320,7 @@ pub fn sync_planets(resources: &mut Resources) {
             state.rerun.ran(&inputs, worst);
             // Only a selection refreshes `seen`, so a kept one must not age what it last met.
             let frame = state.frame;
-            state
-                .known
-                .retain(|_, known| frame.wrapping_sub(known.seen) < KNOWN_GRACE);
+            trim(&mut state.known, frame);
             state.frame = frame.wrapping_add(1);
             worst
         }
