@@ -33,6 +33,42 @@ regenerates; a generator that does not compile draws the bare sphere and says wh
 and `radius + relief`, so a mountain taller than `relief` is cut flat at the top. Bigger costs
 blocks, so keep them as small as the shape allows.
 
+### Sizing `relief` and `depth`
+
+Type them by hand, from the graph. The engine does not work them out: bounding a generator over the
+whole planet at once comes back thousands of metres wide, and a band that wide costs every block.
+
+A generator ends as `altitude − h`, where `h` is the ground's height in metres. Then:
+
+- `relief` = the highest `h`, plus one `voxel`, rounded up.
+- `depth` = the lowest `h` negated, plus one `voxel`, rounded up. Never less than one `voxel`.
+
+Find the range of `h` by walking the graph from the noise to the subtraction:
+
+| Node | Range of its output |
+|---|---|
+| Gradient noise, Fbm | `−0.25…1.25`: mostly `0…1`, but this is what it can reach. Fbm divides by its octave weights, so it stays in one noise's range |
+| `× k` | Both ends times `k`; a negative `k` swaps them |
+| `+ k` | Both ends plus `k` |
+| Remap | Map both ends; it extrapolates, so follow it with a clamp |
+| `clamp(lo, hi)` | `lo…hi`, whatever came in |
+| `pow(x, 2)` over `0…1` | `0…1` |
+| Terrace | The input's ends, rounded down to a step |
+| Curve | The curve's lowest and highest value over the input's range |
+| Cave, carve | Its deepest point counts toward `depth` |
+
+Worked examples, from roll-a-ball's planets (`voxel` 1):
+
+| Generator `h` | Range of `h` | `relief` / `depth` |
+|---|---|---|
+| `6 · fbm` | `−1.5…7.5` | 9 / 3 |
+| Terrace of `4 · fbm`, step 1 | `−1…5` | 6 / 2 |
+| `18 · clamp(remap(fbm))²` | `0…18` | 19 / 1 |
+| `4.5 · clamp(remap(fbm))²` | `0…4.5` | 6 / 1 |
+
+The same `6 · fbm` with `voxel` 0.3 is 8 / 2. Too small cuts peaks flat where everyone sees them;
+a metre too big costs a few blocks nobody sees, so round up when unsure.
+
 **A bounded generator costs fewer blocks.** Before giving a block a slot, the engine runs the
 generator on the CPU over the whole block at once and skips it when the result cannot cross zero.
 `clamp`, `min`, `max`, `smoothstep` and noise that stays in a known range all help; a `tan`, a loop
