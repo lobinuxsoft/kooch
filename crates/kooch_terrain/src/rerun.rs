@@ -15,7 +15,7 @@ pub(crate) struct Rerun {
     view: Option<(f64, f64)>,
     budget: u32,
     revisions: Vec<u32>,
-    /// Set when the last selection left a block unbounded, or new answers about surface arrived.
+    /// Set when new answers about surface arrived.
     forced: bool,
     /// The last selection's worst error, reported again while it is kept.
     pub worst: f64,
@@ -42,9 +42,8 @@ impl Rerun {
             || self.viewers != snapped_viewers(planets)
     }
 
-    /// Records the inputs a selection just ran on; `deferred` when it ran out of time to bound
-    /// every block.
-    pub fn ran(&mut self, inputs: &Inputs, deferred: bool, worst: f64) {
+    /// Records the inputs a selection just ran on.
+    pub fn ran(&mut self, inputs: &Inputs, worst: f64) {
         let planets = inputs.planets;
         self.viewers = snapped_viewers(planets);
         self.shapes.clone_from(&planets.shape);
@@ -53,11 +52,11 @@ impl Rerun {
         self.budget = inputs.budget;
         self.revisions.clear();
         self.revisions.extend_from_slice(inputs.revisions);
-        self.forced = deferred;
+        self.forced = false;
         self.worst = worst;
     }
 
-    /// The GPU proved blocks empty, which changes what the selection keeps.
+    /// Blocks were bounded or proved empty, which changes what the selection keeps.
     pub fn force(&mut self) {
         self.forced = true;
     }

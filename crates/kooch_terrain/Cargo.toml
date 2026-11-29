@@ -26,13 +26,13 @@ tracing.workspace = true
 half = "2"
 # Ground colliders near bodies (#1949).
 kooch_physics = { workspace = true, optional = true }
-# The ground's colliders are meshed off the main thread.
-rayon = { workspace = true, optional = true }
+# The ground's colliders are meshed, and the selection's blocks bounded, off the main thread.
+rayon.workspace = true
 # A compute-only device where the frame has none: the editor's remote host.
 pollster = { workspace = true, optional = true }
 
 [features]
-physics = ["dep:kooch_physics", "dep:rayon", "dep:pollster"]
+physics = ["dep:kooch_physics", "dep:pollster"]
 
 [dev-dependencies]
 kooch_core = { workspace = true, features = ["test-adapter"] }
