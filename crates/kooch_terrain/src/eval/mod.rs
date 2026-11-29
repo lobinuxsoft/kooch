@@ -9,6 +9,7 @@ mod math;
 mod num;
 mod ops;
 mod run;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod value;
