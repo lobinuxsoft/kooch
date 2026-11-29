@@ -18,7 +18,7 @@ use crate::eval::{Generator, may_cross};
 use crate::lod::Base;
 use crate::lod::voxel_size;
 use crate::stamp::{SHAPE_FIELD, SHAPE_VOLUME, Stack, Stamp};
-use crate::{BlockKey, Planets, Shape};
+use crate::{BlockKey, Shape};
 
 /// The generator planet `index` now has: its WGSL for the ground's GPU pass, its CPU twin, and
 /// a new revision so every block made from the old one is rebuilt.
@@ -183,14 +183,13 @@ pub(super) fn source(resources: &Resources, handle: Handle<Shader>) -> Option<St
 /// sample past the block on every side, so its border is bounded too.
 pub(crate) fn crosses(
     (generators, stacks): (&[Option<Arc<Generator>>], &[Arc<Stack>]),
-    planets: &Planets,
+    shapes: &[Shape],
     key: BlockKey,
     min: DVec3,
     max: DVec3,
 ) -> bool {
     let planet = key.planet as usize;
-    let (Some(Some(generator)), Some(shape)) = (generators.get(planet), planets.shape.get(planet))
-    else {
+    let (Some(Some(generator)), Some(shape)) = (generators.get(planet), shapes.get(planet)) else {
         return true;
     };
     let voxel = voxel_size(shape, key.level);

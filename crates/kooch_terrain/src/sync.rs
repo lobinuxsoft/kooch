@@ -4,13 +4,13 @@
 //! 🔴 Runs where the frame is drawn, never where it is simulated: the editor's remote host has no
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
+mod bounder;
 mod ray;
 mod stack;
 mod twin;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use glam::{DVec3, Mat4};
 use kooch_core::Guid;
@@ -31,10 +31,10 @@ use crate::rerun::{Inputs, Rerun};
 use crate::roster::{Roster, Signature};
 use crate::sight::Cone;
 use crate::stamp::Stack;
+use bounder::{Bounder, Twins, learn, trim};
 pub use ray::{GroundHit, ground_hit_without, ground_hits};
 use twin::{
-    Shell, crosses, joined, key_of, load, load_fields, load_volumes, set_generator, source,
-    store_fields,
+    Shell, joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields,
 };
 
 use crate::{
@@ -45,14 +45,6 @@ use crate::{
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
 const FLOOR: u32 = 64;
 
-/// Frames a block's surface answer is remembered unasked: a parent that merges and splits back
-/// while the viewer moves would otherwise bound, generate and count its children again.
-const KNOWN_GRACE: u32 = 600;
-
-/// CPU time a frame spends bounding blocks the selection has not met; the rest wait, holding a
-/// slot meanwhile, so entering a new region never stalls a frame.
-const RANGE_BUDGET: Duration = Duration::from_millis(1);
-
 /// Whether a block can hold surface, as the generator's range or its count answered.
 #[derive(Clone, Copy)]
 struct Known {
@@ -61,6 +53,8 @@ struct Known {
     /// The last frame the selection asked.
     seen: u32,
     surface: bool,
+    /// A stamp edit reached it: still answered with, so nothing flickers, until bounded again.
+    stale: bool,
 }
 
 /// What the planets cost this frame, for whatever shows it.
@@ -111,7 +105,7 @@ pub struct PlanetTerrain {
     wanted: Vec<BlockKey>,
     /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
     split: HashSet<BlockKey>,
-    /// Blocks the generator bounded or the GPU counted; roaming's leftovers drop after [`KNOWN_GRACE`].
+    /// Blocks the generator bounded or the GPU counted; only an edit or [`bounder::KNOWN_CAP`] drops one.
     known: HashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
@@ -135,6 +129,7 @@ pub struct PlanetTerrain {
     broken: bool,
     meshed: Vec<CountedBlock>,
     rerun: Rerun,
+    bounder: Bounder,
     pub(crate) blocks: Blocks,
 }
 
@@ -169,6 +164,7 @@ impl Default for PlanetTerrain {
             broken: false,
             meshed: Vec::new(),
             rerun: Rerun::default(),
+            bounder: Bounder::default(),
             blocks: Blocks::default(),
         }
     }
@@ -273,6 +269,7 @@ pub fn sync_planets(resources: &mut Resources) {
     let revisions: Vec<u32> = (0..state.planets.len() as u32)
         .map(|p| state.terrain.as_ref().map_or(0, |t| t.revision(p)))
         .collect();
+    learn(&mut state, &revisions);
     let inputs = Inputs {
         planets: &state.planets,
         view: &view,
@@ -284,46 +281,40 @@ pub fn sync_planets(resources: &mut Resources) {
         false => state.rerun.worst,
         true => {
             profiling::scope!("planet: choose lods");
-            let mut deferred = false;
             let worst = match viewers.is_empty() {
                 true => {
                     state.wanted.clear();
                     0.0
                 }
                 false => {
-                    let started = Instant::now();
-                    choose_lods(
+                    let frame = state.frame;
+                    let worst = choose_lods(
                         &state.planets,
                         &view,
                         budget,
                         |key, min, max| {
-                            let revision =
-                                state.terrain.as_ref().map_or(0, |t| t.revision(key.planet));
-                            let frame = state.frame;
-                            if let Some(known) = state.known.get_mut(&key)
-                                && known.revision == revision
-                            {
-                                known.seen = frame;
-                                return known.surface;
-                            }
-                            if started.elapsed() > RANGE_BUDGET {
-                                deferred = true;
-                                return true;
-                            }
-                            profiling::scope!("planet: bound");
-                            let twin = (&state.generators[..], &state.stacks[..]);
-                            let surface = crosses(twin, &state.planets, key, min, max);
-                            let known = Known {
-                                revision,
-                                seen: frame,
-                                surface,
+                            let revision = revisions.get(key.planet as usize).copied();
+                            let Some(known) = state.known.get_mut(&key) else {
+                                state.bounder.ask(key, min, max);
+                                return None;
                             };
-                            state.known.insert(key, known);
-                            surface
+                            known.seen = frame;
+                            // An outdated answer stands in for its own replacement.
+                            if Some(known.revision) != revision || known.stale {
+                                state.bounder.ask(key, min, max);
+                            }
+                            Some(known.surface)
                         },
                         |key| state.split.contains(&key),
                         &mut state.wanted,
-                    )
+                    );
+                    state.bounder.send(&Twins {
+                        generators: &state.generators,
+                        stacks: &state.stacks,
+                        shapes: &state.planets.shape,
+                        revisions: &revisions,
+                    });
+                    worst
                 }
             };
             let inputs = Inputs {
@@ -332,12 +323,10 @@ pub fn sync_planets(resources: &mut Resources) {
                 budget,
                 revisions: &revisions,
             };
-            state.rerun.ran(&inputs, deferred, worst);
+            state.rerun.ran(&inputs, worst);
             // Only a selection refreshes `seen`, so a kept one must not age what it last met.
             let frame = state.frame;
-            state
-                .known
-                .retain(|_, known| frame.wrapping_sub(known.seen) < KNOWN_GRACE);
+            trim(&mut state.known, frame);
             state.frame = frame.wrapping_add(1);
             worst
         }
@@ -388,6 +377,7 @@ pub fn sync_planets(resources: &mut Resources) {
             revision: block.revision,
             seen: state.frame,
             surface: false,
+            stale: false,
         };
         if state
             .known

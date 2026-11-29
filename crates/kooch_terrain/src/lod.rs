@@ -199,14 +199,15 @@ impl View {
 /// error left, as in `Refine::error`, over blocks the budget kept from splitting.
 ///
 /// `surface(key, min, max)` is the generator's answer to "can this block hold surface?": false
-/// for a block it proves uniform (all rock or all air), which then takes no slot. Zylann answers it
-/// with interval range analysis of the graph. `split(key)` says whether the block was split last
-/// frame, for the hysteresis.
+/// for a block it proves uniform (all rock or all air), which then takes no slot; `None` while it
+/// is still being bounded, which keeps the parent a leaf this pass (#2061). Zylann answers it with
+/// interval range analysis of the graph. `split(key)` says whether the block was split last frame,
+/// for the hysteresis.
 pub fn choose_lods(
     planets: &Planets,
     view: &View,
     capacity: u32,
-    surface: impl FnMut(BlockKey, DVec3, DVec3) -> bool,
+    surface: impl FnMut(BlockKey, DVec3, DVec3) -> Option<bool>,
     split: impl Fn(BlockKey) -> bool,
     out: &mut Vec<BlockKey>,
 ) -> f64 {
@@ -304,7 +305,7 @@ struct Refine<'a, S, K> {
     leaves: HashSet<BlockKey>,
 }
 
-impl<S: FnMut(BlockKey, DVec3, DVec3) -> bool, K: Fn(BlockKey) -> bool> Refine<'_, S, K> {
+impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> Refine<'_, S, K> {
     /// The root blocks of a planet in view: eight around its centre, those that touch the shell.
     fn seed(&mut self, planet: usize, heap: &mut BinaryHeap<Node>) {
         let shape = self.planets.shape[planet];
@@ -328,7 +329,7 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> bool, K: Fn(BlockKey) -> bool> Refine<'
                 level,
                 cell,
             };
-            if self.total < self.capacity && self.touches(&shape, key) {
+            if self.total < self.capacity && self.touches(&shape, key) == Some(true) {
                 self.total += 1;
                 self.counts[planet] += 1;
                 self.leaves.insert(key);
@@ -390,11 +391,14 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> bool, K: Fn(BlockKey) -> bool> Refine<'
         near(0) && near(1) && near(2)
     }
 
-    /// Replaces leaf `key` by its children that can hold surface, if the pool and `limit` allow.
+    /// Replaces leaf `key` by its children that can hold surface, if the pool and `limit` allow
+    /// and every child has its answer: a guessed one would be drawn and then taken back.
     fn split_one(&mut self, key: BlockKey, limit: u32, heap: &mut BinaryHeap<Node>) -> bool {
         let planet = key.planet as usize;
         let shape = self.planets.shape[planet];
-        let (children, count) = self.children(&shape, key);
+        let Some((children, count)) = self.children(&shape, key) else {
+            return false;
+        };
         let grow = count.saturating_sub(1) as u32;
         if count > 0 && (self.total + grow > self.capacity || self.counts[planet] + grow > limit) {
             return false;
@@ -415,25 +419,34 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> bool, K: Fn(BlockKey) -> bool> Refine<'
         true
     }
 
-    /// The children of a block that can hold surface.
-    fn children(&mut self, shape: &Shape, key: BlockKey) -> ([BlockKey; 8], usize) {
+    /// The children of a block that can hold surface; `None` while any is unanswered. All eight
+    /// are asked either way, so they are bounded together.
+    fn children(&mut self, shape: &Shape, key: BlockKey) -> Option<([BlockKey; 8], usize)> {
         let mut out = [key; 8];
         let mut count = 0;
+        let mut answered = true;
         for i in 0..8 {
             let child = key.child(i);
-            if self.touches(shape, child) {
-                out[count] = child;
-                count += 1;
+            match self.touches(shape, child) {
+                Some(true) => {
+                    out[count] = child;
+                    count += 1;
+                }
+                Some(false) => {}
+                None => answered = false,
             }
         }
-        (out, count)
+        answered.then_some((out, count))
     }
 
     /// The planet-wide band or a stamp's box first, as they cost nothing; then the generator.
-    fn touches(&mut self, shape: &Shape, key: BlockKey) -> bool {
+    fn touches(&mut self, shape: &Shape, key: BlockKey) -> Option<bool> {
         let (min, max) = bounds(shape, key);
         let near = touches_shell(shape, min, max) || self.planets.stamps_meet(key.planet, min, max);
-        near && (self.surface)(key, min, max)
+        match near {
+            true => (self.surface)(key, min, max),
+            false => Some(false),
+        }
     }
 
     /// Queues a leaf that can still split; one that cannot stays a finished leaf.

@@ -494,9 +494,19 @@ fn shape_range(stamp: &Placed, p: DVec3, reach: f64, joined: Joined<'_>) -> (f64
     let r = stamp.size.x;
     let ball = p.length() - r;
     let (blo, bhi) = (ball - reach, ball + reach);
+    if let Some((field, _, gain)) = &stamp.field
+        && let Some(range) = crate::field::distance_range(field, p, reach, stamp.size, *gain)
+    {
+        return range;
+    }
     if stamp.shape != SHAPE_VOLUME {
         let s = distance(stamp, p, joined);
         return (s - reach, s + reach);
+    }
+    // Outside its bounding sphere a volume is at least that far: no interval interpretation, the
+    // costliest part of a bound (~240 µs, #2061).
+    if blo > 0.0 {
+        return (blo, f64::INFINITY);
     }
     let around = (p - DVec3::splat(reach), p + DVec3::splat(reach));
     let (vlo, vhi) = joined
