@@ -227,8 +227,7 @@ fn reach(resources: &Resources, ground: &GroundColliders) -> Reached {
         let Some(stack) = state.stacks.get(index as usize) else {
             continue;
         };
-        let shell = state.shells.get(index as usize).copied().flatten();
-        let shape = Shape::new(&planet.planet, Base::of(source)).with_shell(shell);
+        let shape = Shape::new(&planet.planet, Base::of(source));
         let basis = Mat3::from_mat4(planet.world).as_dmat3();
         if !(basis.determinant().abs() > 1e-12) {
             continue;

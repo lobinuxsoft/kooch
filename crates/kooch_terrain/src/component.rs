@@ -28,12 +28,10 @@ pub struct Terrain {
     /// either side of the centre on X and Z. Unused by a sphere.
     #[reflect(range = LENGTH_RANGE)]
     pub extent: f32,
-    /// The highest the ground may rise above `radius`, for a generator the engine cannot bound:
-    /// otherwise it is measured from the generator (#2069).
+    /// The highest the generator may raise the ground above `radius`. Higher costs blocks.
     #[reflect(range = LENGTH_RANGE)]
     pub relief: f32,
-    /// The deepest the ground may sink below `radius`, under which the core is solid; measured from
-    /// the generator like `relief`.
+    /// The deepest a cave may reach below `radius`; under it the core is solid.
     #[reflect(range = LENGTH_RANGE)]
     pub depth: f32,
     /// The edge of a voxel next to the camera: the finest detail the ground can have.
