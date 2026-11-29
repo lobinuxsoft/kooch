@@ -82,7 +82,9 @@ impl Field {
             hi,
             slope,
             texels,
-        })
+            pyramid: Default::default(),
+        }
+        .with_pyramid())
     }
 }
 
