@@ -13,7 +13,9 @@ use glam::DVec3;
 
 use super::PlanetTerrain;
 use crate::Field;
+use crate::component::Terrain;
 use crate::eval::{Generator, may_cross};
+use crate::lod::Base;
 use crate::lod::voxel_size;
 use crate::stamp::{SHAPE_FIELD, SHAPE_VOLUME, Stack, Stamp};
 use crate::{BlockKey, Shape};
@@ -25,12 +27,14 @@ pub(super) fn set_generator(
     index: u32,
     source: &str,
     volumes: Vec<Guid>,
+    shape: &Shape,
 ) {
     let at = index as usize;
     if state.generators.len() <= at {
         state.generators.resize_with(at + 1, || None);
         state.sources.resize_with(at + 1, || None);
         state.twins.resize(at + 1, 0);
+        state.shells.resize(at + 1, None);
         state.volumes.resize_with(at + 1, Vec::new);
     }
     state.volumes[at] = volumes;
@@ -38,6 +42,10 @@ pub(super) fn set_generator(
         .inspect_err(|why| tracing::debug!(target: "kooch_terrain", "no CPU generator: {why}"))
         .ok()
         .map(Arc::new);
+    state.shells[at] = state.generators[at]
+        .as_ref()
+        .and_then(|generator| generator.shell(shape, index));
+    tracing::debug!(target: "kooch_terrain", planet = index, shell = ?state.shells[at], "relief and depth from the generator");
     state.sources[at] = Some(Arc::from(source));
     state.twins[at] = state.twins[at].wrapping_add(1);
 }
@@ -193,4 +201,34 @@ pub(crate) fn crosses(
         _ => range,
     };
     may_cross(range, voxel)
+}
+
+/// Relief and depth, in metres from the base.
+pub(crate) type Shell = (f64, f64);
+
+impl Shape {
+    /// With the relief and depth its generator reaches (#2069), when the graph could be bounded.
+    pub(crate) fn with_shell(mut self, shell: Option<Shell>) -> Self {
+        if let Some((relief, depth)) = shell {
+            (self.relief, self.depth) = (relief, depth);
+        }
+        self
+    }
+}
+
+impl Shape {
+    /// `planet` measured from `base`, reaching its stamps; clamped, as a zero voxel never stops splitting.
+    pub fn new(planet: &Terrain, base: Base) -> Self {
+        Self {
+            base,
+            radius: f64::from(planet.radius.max(0.0)),
+            extent: f64::from(planet.extent.max(0.0)),
+            relief: f64::from(planet.relief.max(0.0)),
+            depth: f64::from(planet.depth.max(0.0)),
+            voxel: f64::from(planet.voxel.max(0.01)),
+            lod_distance: f64::from(planet.lod_distance.max(0.0)),
+            reach: 0.0,
+        }
+        .hold(&planet.stamps)
+    }
 }

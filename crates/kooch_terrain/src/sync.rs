@@ -33,7 +33,9 @@ use crate::sight::Cone;
 use crate::stamp::Stack;
 use bounder::{Bounder, Twins, learn, trim};
 pub use ray::{GroundHit, ground_hit_without, ground_hits};
-use twin::{joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields};
+use twin::{
+    Shell, joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields,
+};
 
 use crate::{
     BARE_SPHERE, BlockKey, BlockPool, CountedBlock, DEFAULT_CAPACITY, Leaves, Limits, Part,
@@ -111,6 +113,8 @@ pub struct PlanetTerrain {
     pub(crate) sources: Vec<Option<Arc<str>>>,
     /// Per planet index, bumped whenever its generator is replaced.
     pub(crate) twins: Vec<u32>,
+    /// Per planet index, the relief and depth its generator reaches; `None` keeps the authored.
+    pub(crate) shells: Vec<Option<Shell>>,
     /// Per planet index, its stamps as the CPU twin and the GPU apply them (#1954).
     pub(crate) stacks: Vec<Arc<Stack>>,
     /// Per planet index, the volumes joined into its generator, in index order (#1957).
@@ -149,6 +153,7 @@ impl Default for PlanetTerrain {
             generators: Vec::new(),
             sources: Vec::new(),
             twins: Vec::new(),
+            shells: Vec::new(),
             volumes: Vec::new(),
             fields: Vec::new(),
             stacks: Vec::new(),
@@ -235,7 +240,8 @@ pub fn sync_planets(resources: &mut Resources) {
                 );
                 (source, guids) = (BARE_SPHERE.to_owned(), Vec::new());
             }
-            set_generator(&mut state, index, &source, guids);
+            let shape = Shape::new(&planet.planet, Base::of(&source));
+            set_generator(&mut state, index, &source, guids, &shape);
         }
     }
     placed.truncate(state.roster.len());
@@ -256,7 +262,7 @@ pub fn sync_planets(resources: &mut Resources) {
         &mut state.planets,
         &placed,
         &found,
-        &state.sources,
+        (&state.sources, &state.shells),
         &viewers,
         &cones,
     );
@@ -529,7 +535,7 @@ fn fill_planets(
     planets: &mut Planets,
     placed: &[Option<usize>],
     found: &[Found],
-    sources: &[Option<Arc<str>>],
+    (sources, shells): (&[Option<Arc<str>>], &[Option<Shell>]),
     eyes: &[DVec3],
     cones: &[Cone],
 ) {
@@ -566,24 +572,9 @@ fn fill_planets(
             .get(index)
             .and_then(Option::as_deref)
             .map_or(Base::Sphere, Base::of);
-        planets.push_seen(Shape::new(&planet.planet, base), local, &turned, limits);
+        let shape =
+            Shape::new(&planet.planet, base).with_shell(shells.get(index).copied().flatten());
+        planets.push_seen(shape, local, &turned, limits);
         planets.hold(crate::stamp::reaches(&planet.planet.stamps, base));
-    }
-}
-
-impl Shape {
-    /// `planet` measured from `base`, reaching its stamps; clamped, as a zero voxel never stops splitting.
-    pub fn new(planet: &Terrain, base: Base) -> Self {
-        Self {
-            base,
-            radius: f64::from(planet.radius.max(0.0)),
-            extent: f64::from(planet.extent.max(0.0)),
-            relief: f64::from(planet.relief.max(0.0)),
-            depth: f64::from(planet.depth.max(0.0)),
-            voxel: f64::from(planet.voxel.max(0.01)),
-            lod_distance: f64::from(planet.lod_distance.max(0.0)),
-            reach: 0.0,
-        }
-        .hold(&planet.stamps)
     }
 }

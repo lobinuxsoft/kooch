@@ -13,8 +13,8 @@ shape is a sphere or a plane, and the generator picks it: see [Flat terrain](#fl
 |---|---|
 | `radius` | Sea level of a sphere: where the ground is with no generator |
 | `extent` | Half the side of a plane: the ground spans this far either side of the centre on X and Z. A sphere ignores it |
-| `relief` | The highest the generator may raise the ground above `radius` |
-| `depth` | The deepest a cave may reach below it; under it the core is solid |
+| `relief` | The highest the ground can rise above `radius`. Measured from the generator; only a generator the engine cannot bound uses the typed value |
+| `depth` | The deepest the ground can sink below it; under it the core is solid. Measured from the generator like `relief` |
 | `voxel` | The finest detail the ground can have, next to the camera |
 | `lod_distance` | How far from the camera the finest voxels reach; each coarser level reaches twice as far. The levels are chosen again only when the camera crosses into another finest block (16 voxels across), or something else they depend on changes |
 | `generator` | A `terrain` shader — usually a graph — that shapes the ground. Empty is the bare sphere |
@@ -29,9 +29,11 @@ air. Write it as a [terrain shader](shaders.md#terrain), or set a shader graph's
 `terrain` and wire **Sphere Base** and **Planet Direction** through noise. Save the graph and the planet
 regenerates; a generator that does not compile draws the bare sphere and says why in the Console.
 
-**`relief` and `depth` are a promise.** The engine looks for ground only between `radius − depth`
-and `radius + relief`, so a mountain taller than `relief` is cut flat at the top. Bigger costs
-blocks, so keep them as small as the shape allows.
+**`relief` and `depth` come from the generator.** The engine looks for ground only between
+`radius − depth` and `radius + relief`, so it measures both from the generator whenever it loads or
+changes: the highest and lowest altitude its signed distance can cross zero (the Console's
+`relief and depth from the generator` line, at debug level). The typed values are used only for a
+generator it cannot bound, and then a mountain taller than `relief` is cut flat at the top.
 
 **A bounded generator costs fewer blocks.** Before giving a block a slot, the engine runs the
 generator on the CPU over the whole block at once and skips it when the result cannot cross zero.
