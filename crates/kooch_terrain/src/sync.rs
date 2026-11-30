@@ -294,11 +294,9 @@ pub fn sync_planets(resources: &mut Resources) {
                         budget,
                         |key, min, max| {
                             let revision = revisions.get(key.planet as usize).copied();
-                            // Unbounded still splits: waiting a bound per level made the levels
-                            // arrive one round trip apart, after the camera was there (#2073).
                             let Some(known) = state.known.get_mut(&key) else {
                                 state.bounder.ask(key, min, max);
-                                return Some(true);
+                                return None;
                             };
                             known.seen = frame;
                             // An outdated answer stands in for its own replacement.
