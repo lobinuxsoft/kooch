@@ -5,6 +5,7 @@
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
 mod bounder;
+mod pace;
 mod ray;
 mod stack;
 mod twin;
@@ -128,6 +129,7 @@ pub struct PlanetTerrain {
     meshed: Vec<CountedBlock>,
     rerun: Rerun,
     bounder: Bounder,
+    pace: pace::Pace,
     pub(crate) blocks: Blocks,
 }
 
@@ -162,6 +164,7 @@ impl Default for PlanetTerrain {
             meshed: Vec::new(),
             rerun: Rerun::default(),
             bounder: Bounder::default(),
+            pace: pace::Pace::default(),
             blocks: Blocks::default(),
         }
     }
@@ -284,6 +287,7 @@ pub fn sync_planets(resources: &mut Resources) {
                 }
                 false => {
                     let frame = state.frame;
+                    let started = std::time::Instant::now();
                     let worst = choose_lods(
                         &state.planets,
                         &view,
@@ -306,6 +310,7 @@ pub fn sync_planets(resources: &mut Resources) {
                         |key| state.split.contains(&key),
                         &mut state.wanted,
                     );
+                    state.pace.chose(started.elapsed());
                     state.bounder.send(&Twins {
                         generators: &state.generators,
                         stacks: &state.stacks,
@@ -437,6 +442,7 @@ pub fn sync_planets(resources: &mut Resources) {
         .terrain
         .as_ref()
         .is_some_and(|t| t.frontier() != u64::MAX);
+    state.pace.frame(&stats, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);
     }
