@@ -42,7 +42,7 @@ pub struct GpuMeshes {
 
 /// How full the pool's arrays are against what their bindings accept, so a producer can budget
 /// what it asks for (#1968).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PoolUsage {
     pub used: GpuMeshSizes,
     pub room: GpuMeshSizes,

@@ -35,8 +35,12 @@ pub fn tiled_workgroups(threads: u32, workgroup_size: u32) -> (u32, u32) {
     }
 }
 
+/// The floor every device must reach; the engine asks for the adapter's own limit above it.
 pub(super) const TARGET_MAX_BUFFER_SIZE: u64 = 256 << 20;
 pub(super) const TARGET_MAX_STORAGE_BUFFER_BINDING_SIZE: u64 = 128 << 20;
+/// Top of what the engine asks for, so byte offsets stay clear of `u32` overflow. Pools grow on
+/// demand, so headroom costs nothing until a scene uses it (#2073).
+const HEADROOM: u64 = 2 << 30;
 
 /// The limits the engine asks every device for. Public so a test device asks for the same and
 /// cannot drift from a hand-kept copy (#1587).
@@ -52,9 +56,10 @@ pub fn elevated_compute_limits(adapter: &Adapter) -> wgpu::Limits {
     let bind_groups = TARGET_MAX_BIND_GROUPS.min(adapter_limits.max_bind_groups);
     let storage_buffers = TARGET_MAX_STORAGE_BUFFERS_PER_STAGE
         .min(adapter_limits.max_storage_buffers_per_shader_stage);
-    let buffer_size = TARGET_MAX_BUFFER_SIZE.min(adapter_limits.max_buffer_size);
-    let binding_size =
-        TARGET_MAX_STORAGE_BUFFER_BINDING_SIZE.min(adapter_limits.max_storage_buffer_binding_size);
+    let buffer_size = HEADROOM.min(adapter_limits.max_buffer_size);
+    let binding_size = HEADROOM
+        .min(adapter_limits.max_storage_buffer_binding_size)
+        .min(buffer_size);
     let workgroups_per_dim =
         MAX_WORKGROUPS_PER_DIM.min(adapter_limits.max_compute_workgroups_per_dimension);
 
@@ -116,16 +121,6 @@ pub fn elevated_compute_limits(adapter: &Adapter) -> wgpu::Limits {
             "adapter clamped max_storage_buffer_binding_size; the page table, the mesh pool and the cull arenas all bind as storage"
         );
     }
-    // 🟢 The other direction, and it is information rather than a problem: an adapter that offers
-    // more than the floor is a machine this build will NOT use the headroom of, on purpose.
-    if adapter_limits.max_buffer_size > TARGET_MAX_BUFFER_SIZE {
-        tracing::debug!(
-            offered_mib = adapter_limits.max_buffer_size / (1 << 20),
-            using_mib = TARGET_MAX_BUFFER_SIZE / (1 << 20),
-            "adapter offers more buffer headroom than the engine asks for; the floor is the portable one"
-        );
-    }
-
     wgpu::Limits {
         max_compute_invocations_per_workgroup: invocations,
         max_compute_workgroup_storage_size: storage,

@@ -316,10 +316,6 @@ impl Stack {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.placed.is_empty()
-    }
-
     /// `d`, the generator's SDF at `point`, with every stamp applied. `joined` evaluates volumes.
     pub(crate) fn apply(&self, point: DVec3, d: f64, joined: Joined<'_>) -> f64 {
         self.placed.iter().fold(d, |d, stamp| {

@@ -27,9 +27,6 @@ use crate::seam::levels;
 use crate::sync::Found;
 use crate::{BLOCK_SAMPLES, BlockKey, BlockPool, CountedBlock, Near, Pipeline, WriteJob};
 
-/// Frames a change may wait for the rest of its epoch before it goes on screen anyway.
-const HOLD: u32 = 30;
-
 /// A mesh asked of the pool and not granted yet.
 #[derive(Clone, Copy)]
 struct Asked {
@@ -55,15 +52,12 @@ pub(crate) struct Blocks {
     /// Per mesh, written and waiting for its swap, the epoch it answers and the frame it came.
     staged: Vec<Option<Guid>>,
     staged_epoch: Vec<u64>,
-    staged_at: Vec<u32>,
     /// Per mesh, whether a change waits: `staged`, or with none, taking the mesh away.
     pending: Vec<bool>,
     asked: Vec<Option<Asked>>,
     /// Per mesh, whether it is in hand: written, or nothing to draw.
     held: Vec<bool>,
     shown: Vec<bool>,
-    /// The frame the block left the pool, while it lingers on screen.
-    left: Vec<Option<u32>>,
     free: Vec<u32>,
     /// Every block holding an index. Streaming bookkeeping, CPU only.
     of_key: HashMap<BlockKey, u32>,
@@ -71,7 +65,6 @@ pub(crate) struct Blocks {
     asks: u32,
     /// Bumped by [`PARTS`] per block given an index.
     parts: u32,
-    frame: u32,
     /// Nothing waits and nothing lingers, so [`Blocks::swap`] has nothing to do.
     settled: bool,
     /// The earliest epoch still being counted or written, this frame; see [`Pipeline::frontier`].
@@ -128,7 +121,6 @@ impl Blocks {
         let s = self.index_of(block.key) as usize;
         let d = s * PARTS + block.part as usize;
         self.origin[s] = block.origin;
-        self.left[s] = None;
         if block.sizes.meshlets == 0 {
             self.asked[d] = None;
             self.held[d] = true;
@@ -232,7 +224,6 @@ impl Blocks {
         self.settled = false;
         self.pending[d] = true;
         self.staged_epoch[d] = epoch;
-        self.staged_at[d] = self.frame;
         let old = std::mem::replace(&mut self.staged[d], mesh);
         if let Some(old) = old {
             meshes.release(old);
@@ -331,12 +322,10 @@ impl Blocks {
         self.held[s * PARTS..(s + 1) * PARTS].iter().all(|&h| h)
     }
 
-    /// Whether mesh `d`'s waiting change may go on screen: every change of its epoch is in, or it
-    /// has waited [`HOLD`] frames for one that never comes.
+    /// Whether mesh `d`'s waiting change may go on screen: every change of its epoch is in. No
+    /// timeout: a seam shown before the block it meets is a hole or a double surface.
     fn due(&self, d: usize) -> bool {
-        self.pending[d]
-            && (self.staged_epoch[d] < self.frontier
-                || self.frame.wrapping_sub(self.staged_at[d]) > HOLD)
+        self.pending[d] && self.staged_epoch[d] < self.frontier
     }
 
     /// Whether index `s` can go on screen as it is: every mesh in hand, every waiting change due.
@@ -362,14 +351,12 @@ impl Blocks {
             self.part.push(0);
             self.origin.push(DVec3::ZERO);
             self.shown.push(false);
-            self.left.push(None);
             for _ in 0..PARTS {
                 self.triangles.push(0);
                 self.meshlets.push(0);
                 self.mesh.push(None);
                 self.staged.push(None);
                 self.staged_epoch.push(0);
-                self.staged_at.push(0);
                 self.pending.push(false);
                 self.asked.push(None);
                 self.held.push(false);

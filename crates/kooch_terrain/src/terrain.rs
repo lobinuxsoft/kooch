@@ -16,7 +16,7 @@ use super::mesh::{
 };
 use super::recent::{BatchMean, Recent};
 use super::seam::{OWN, Stale, near, touching};
-use readback::Readback;
+use readback::{Readback, stamps_at};
 
 mod readback;
 mod stamps;
@@ -56,6 +56,8 @@ pub struct CountedBlock {
     /// The neighbours it was counted with, which its write must use too.
     pub near: Near,
     pub cuts: Cuts,
+    /// Which children may hold surface, and the block itself in bit 8, from its tile (#2073).
+    pub surface: u16,
     pub part: Part,
     /// The pool change it answers; see [`Pipeline::frontier`].
     pub epoch: u64,
@@ -122,6 +124,8 @@ pub struct Pipeline {
     times: Option<GpuTimes>,
     recent: Recent,
     meshed: u64,
+    /// Blocks whose write was dropped since the start: a nonzero count is holes (#2073).
+    dropped: u64,
     stamps: crate::StampBuffer,
 }
 
@@ -140,7 +144,7 @@ impl Pipeline {
         let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, MESH_BATCH)?;
         // A generated block counts all its meshes.
         let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32);
-        let size = counts_bytes(mesh.batch) + u64::from(QUERIES) * 8;
+        let size = stamps_at(mesh.batch) + u64::from(QUERIES) * 8;
         let flights = (0..RING)
             .map(|_| Flight {
                 staging: device.create_buffer(&wgpu::BufferDescriptor {
@@ -194,6 +198,7 @@ impl Pipeline {
             times: None,
             recent: Recent::default(),
             meshed: 0,
+            dropped: 0,
             stamps: crate::StampBuffer::new(device),
         })
     }
@@ -281,6 +286,12 @@ impl Pipeline {
         out: &mut Vec<CountedBlock>,
     ) {
         out.clear();
+        let capacity = leaves.pool.capacity();
+        if self.atlas.grow(device, queue, capacity) {
+            self.generated.resize(self.atlas.capacity() as usize, None);
+        } else {
+            tracing::warn!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
+        }
         if !residency.added.is_empty() || !residency.removed.is_empty() {
             self.epoch += 1;
             self.stale.touch(leaves.pool);
@@ -411,6 +422,11 @@ impl Pipeline {
     /// Blocks meshed since the start.
     pub fn meshed(&self) -> u64 {
         self.meshed
+    }
+
+    /// Blocks whose write found other sizes than their count, since the start.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     fn send(
@@ -569,8 +585,12 @@ impl Pipeline {
         }
         let flight = &mut self.flights[at];
         flight.blocks = blocks;
-        let stamps = counts_bytes(self.mesh.batch);
-        encoder.copy_buffer_to_buffer(&self.mesh.counts, 0, &flight.staging, 0, stamps);
+        let counted = counts_bytes(self.mesh.batch);
+        encoder.copy_buffer_to_buffer(&self.mesh.counts, 0, &flight.staging, 0, counted);
+        // The writes since the batch before; cleared so each readback holds only its own.
+        encoder.copy_buffer_to_buffer(&self.mesh.dropped, 0, &flight.staging, counted, 4);
+        encoder.clear_buffer(&self.mesh.dropped, 0, None);
+        let stamps = stamps_at(self.mesh.batch);
         if let Some((set, resolve)) = &self.timer {
             encoder.resolve_query_set(set, 0..QUERIES, resolve, 0);
             encoder.copy_buffer_to_buffer(resolve, 0, &flight.staging, stamps, resolve.size());
@@ -616,8 +636,18 @@ impl Pipeline {
         };
         let read = Readback {
             bytes: &bytes,
-            stamps: counts_bytes(self.mesh.batch),
+            counted: counts_bytes(self.mesh.batch),
+            stamps: stamps_at(self.mesh.batch),
         };
+        let dropped = read.dropped();
+        self.dropped += u64::from(dropped);
+        if dropped > 0 {
+            tracing::warn!(
+                dropped,
+                total = self.dropped,
+                "terrain writes dropped, blocks left as holes"
+            );
+        }
         if self.timer.is_some() {
             let mut times = read.times(self.period_ns, blocks.len() as u32);
             times.mean = self.recent.push(times);
@@ -639,8 +669,8 @@ impl Pipeline {
             let Some(shape) = planets.shape.get(key.planet as usize) else {
                 continue;
             };
-            match read.counts(b).zip(read.cuts(b)) {
-                Some((counts, cuts)) => {
+            match (read.counts(b), read.cuts(b), read.surface(b)) {
+                (Some(counts), Some(cuts), Some(surface)) => {
                     self.meshed += 1;
                     out.push(CountedBlock {
                         slot,
@@ -651,11 +681,12 @@ impl Pipeline {
                         sizes: sizes_of(counts),
                         near,
                         cuts,
+                        surface,
                         part,
                         epoch,
                     });
                 }
-                None => self.backlog.retry(slot),
+                _ => self.backlog.retry(slot),
             }
         }
         drop(bytes);

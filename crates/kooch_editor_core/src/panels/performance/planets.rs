@@ -40,6 +40,14 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             &format!("{} · {}", stats.waiting, stats.in_flight),
         );
         metric(ui, "Meshed (total)", &stats.meshed.to_string());
+        metric_with_tooltip(
+            ui,
+            "Dropped (total)",
+            &stats.dropped.to_string(),
+            "Blocks the GPU meshed but did not write, because the write found other sizes than \
+             the count reserved. Each one is a hole until the block is meshed again; it should \
+             stay at 0.",
+        );
         metric(ui, "Triangles", &stats.triangles.to_string());
         if stats.meshlets > 0 {
             let fill = stats.triangles as f64 / stats.meshlets as f64;

@@ -32,9 +32,14 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(5) var<storage, read_write> pool_meshlets: array<u32>;
 // Each sample's two layers and blend, packed by the generate pass (#1951).
 @group(0) @binding(6) var materials: texture_3d<u32>;
+// Blocks whose write found other sizes than their count; each one is a hole on screen.
+@group(0) @binding(7) var<storage, read_write> dropped: atomic<u32>;
 
-// Cell → its vertex + 1, two 16-bit entries per word; 0 is no vertex.
+// Cell → its first vertex + 1 (15 bits) and whether it is multi (bit 15), two entries per word; 0
+// is no vertex. A multi cell's sheets take the vertices after its first.
 var<workgroup> map: array<atomic<u32>, MAP_WORDS>;
+// Per meshlet, its widest cell's sheets − 1, two bits each (#2073).
+var<workgroup> wide: array<atomic<u32>, 20>;
 var<workgroup> counter: atomic<u32>;
 var<workgroup> fits: u32;
 var<workgroup> job: Job;
@@ -85,7 +90,16 @@ fn material_near(at: vec3<f32>) -> vec2<f32> {
 
 fn vertex_of(i: u32) -> u32 {
     let word = atomicLoad(&map[i >> 1u]);
-    return (word >> ((i & 1u) * 16u)) & 0xffffu;
+    return (word >> ((i & 1u) * 16u)) & 0x7fffu;
+}
+
+fn is_multi(i: u32) -> bool {
+    let word = atomicLoad(&map[i >> 1u]);
+    return ((word >> ((i & 1u) * 16u)) & 0x8000u) != 0u;
+}
+
+fn width_of(t: u32) -> u32 {
+    return ((atomicLoad(&wide[t >> 4u]) >> (2u * (t & 15u))) & 3u) + 1u;
 }
 
 fn position(v: u32) -> vec3<f32> {
@@ -124,9 +138,12 @@ fn end_strip(t: ptr<function, Strip>) {
     }
 }
 
-// The meshlet's vertex `r`: the pool vertex of cell `c`, grown into the bounds.
-fn put_vertex(first_mv: u32, r: u32, c: vec3<u32>, lo: ptr<function, vec3<f32>>, hi: ptr<function, vec3<f32>>) {
-    let v = job.first_vertex + vertex_of(cell_index(c)) - 1u;
+// The meshlet's vertex `r`: the pool vertex of sheet `sheet` of cell `c`, or its last sheet when
+// it has fewer, grown into the bounds.
+fn put_vertex(first_mv: u32, r: u32, c: vec3<u32>, sheet: u32, lo: ptr<function, vec3<f32>>, hi: ptr<function, vec3<f32>>) {
+    let i = cell_index(c);
+    let last = select(0u, cell_sheets(c) - 1u, sheet > 0u && is_multi(i));
+    let v = job.first_vertex + vertex_of(i) - 1u + min(sheet, last);
     pool_meshlet_vertices[first_mv + r] = v;
     let p = position(v);
     *lo = min(*lo, p);
@@ -138,13 +155,17 @@ fn emit(cut: Region, at: vec3<u32>) {
     var mask: array<u32, 4>;
     let quads = fill(cut, &mask);
     let first_mv = job.first_meshlet_vertex + at.y;
+    let count = ones(&mask);
+    let width = patch_widest(cut, &mask);
     var lo = vec3<f32>(3.4e38);
     var hi = vec3<f32>(-3.4e38);
-    var r = 0u;
-    for (var bit = 0u; bit < bits(cut); bit++) {
-        if (((mask[bit >> 5u] >> (bit & 31u)) & 1u) != 0u) {
-            put_vertex(first_mv, r, bit_cell(bit, cut), &lo, &hi);
-            r += 1u;
+    for (var sheet = 0u; sheet < width; sheet++) {
+        var r = sheet * count;
+        for (var bit = 0u; bit < bits(cut); bit++) {
+            if (((mask[bit >> 5u] >> (bit & 31u)) & 1u) != 0u) {
+                put_vertex(first_mv, r, bit_cell(bit, cut), sheet, &lo, &hi);
+                r += 1u;
+            }
         }
     }
     var t = Strip(job.first_byte + at.z, 0u, 0u, 0u);
@@ -158,31 +179,37 @@ fn emit(cut: Region, at: vec3<u32>) {
             let cells = quad(s, axis);
             var q: array<u32, 4>;
             for (var k = 0u; k < 4u; k++) {
-                q[k] = rank(&mask, cell_bit(cells[k], cut));
+                q[k] = rank(&mask, cell_bit(cells[k], cut)) + sheet_at(cells[k], s, axis) * count;
             }
             put_quad(&t, q, found.y != 0u);
         }
     }
     end_strip(&t);
-    describe(at.x, first_mv, t.first, r, quads, lo, hi);
+    describe(at.x, first_mv, t.first, count * width, quads, lo, hi);
 }
 
 // Meshlet `at.x`: bricks `first..next` of region `q`, its cells in mask `slot` and their ranks in
 // `before[slot]`.
-fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32) {
+fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32, width: u32) {
     let origin = region(q).base;
     let first_mv = job.first_meshlet_vertex + at.y;
     var lo = vec3<f32>(3.4e38);
     var hi = vec3<f32>(-3.4e38);
-    var r = 0u;
-    for (var w = 0u; w < PACK_WORDS; w++) {
-        var word = masks[slot][w];
-        while (word != 0u) {
-            let bit = w * 32u + countTrailingZeros(word);
-            word &= word - 1u;
-            let c = origin - vec3<u32>(1u) + vec3<u32>(bit % 9u, (bit / 9u) % 9u, bit / 81u);
-            put_vertex(first_mv, r, c, &lo, &hi);
-            r += 1u;
+    var count = 0u;
+    for (var sheet = 0u; sheet < width; sheet++) {
+        var r = sheet * count;
+        for (var w = 0u; w < PACK_WORDS; w++) {
+            var word = masks[slot][w];
+            while (word != 0u) {
+                let bit = w * 32u + countTrailingZeros(word);
+                word &= word - 1u;
+                let c = origin - vec3<u32>(1u) + vec3<u32>(bit % 9u, (bit / 9u) % 9u, bit / 81u);
+                put_vertex(first_mv, r, c, sheet, &lo, &hi);
+                r += 1u;
+            }
+        }
+        if (sheet == 0u) {
+            count = r;
         }
     }
     var t = Strip(job.first_byte + at.z, 0u, 0u, 0u);
@@ -199,13 +226,14 @@ fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32
             for (var k = 0u; k < 4u; k++) {
                 let cell = pack_bit(cells[k], origin);
                 let low = masks[slot][cell >> 5u] & ((1u << (cell & 31u)) - 1u);
-                corners[k] = before[slot][cell >> 5u] + countOneBits(low);
+                let sheet = sheet_at(cells[k], e.xyz, e.w);
+                corners[k] = before[slot][cell >> 5u] + countOneBits(low) + sheet * count;
             }
             put_quad(&t, corners, ((inside >> (bit & 7u)) & 1u) != 0u);
         }
     }
     end_strip(&t);
-    describe(at.x, first_mv, t.first, r, quads, lo, hi);
+    describe(at.x, first_mv, t.first, count * width, quads, lo, hi);
 }
 
 // The block's inner meshlets: those its cuts start.
@@ -290,6 +318,9 @@ fn write_main(
     for (var i = lid; i < MAP_WORDS; i += WORKGROUP) {
         atomicStore(&map[i], 0u);
     }
+    if (lid < 20u) {
+        atomicStore(&wide[lid], 0u);
+    }
     clear_edges(lid);
     workgroupBarrier();
     mark_edges(lid);
@@ -299,10 +330,14 @@ fn write_main(
 
     for (var i = lid; i < CELL_COUNT; i += WORKGROUP) {
         if (has_vertex(cell_of(i))) {
-            let n = atomicAdd(&counter, 1u) + 1u;
-            atomicOr(&map[i >> 1u], n << ((i & 1u) * 16u));
+            let sheets = cell_sheets(cell_of(i));
+            let n = atomicAdd(&counter, sheets) + 1u;
+            let entry = (n & 0x7fffu) | select(0u, 0x8000u, sheets > 1u);
+            atomicOr(&map[i >> 1u], entry << ((i & 1u) * 16u));
         }
     }
+    // The patches' plans read which cells are multi.
+    workgroupBarrier();
     let inner = inner_count();
     if (lid < INNER) {
         list_region(lid);
@@ -317,6 +352,8 @@ fn write_main(
     for (var t = lid; lid < MASK_SLOTS && t < min(inner, MAX_PACKS); t += MASK_SLOTS) {
         let size = build_pack(t, lid);
         packs[t] |= (size.x << 19u) | (size.y << 25u);
+        let width = widest(region(packs[t] & 63u).base, lid);
+        atomicOr(&wide[t >> 4u], (width - 1u) << (2u * (t & 15u)));
     }
     workgroupBarrier();
     if (lid == 0u) {
@@ -325,7 +362,7 @@ fn write_main(
         var bytes = 0u;
         for (var t = 0u; t < n; t++) {
             pack_at[t] = mv | (bytes << 15u);
-            mv += packs[t] >> 25u;
+            mv += (packs[t] >> 25u) * width_of(t);
             bytes += quad_bytes((packs[t] >> 19u) & 63u);
         }
         for (var k = 0u; k < 48u; k++) {
@@ -342,10 +379,15 @@ fn write_main(
         listed = n;
         let reserved = vec4<u32>(job.vertices, job.meshlets, job.meshlet_vertices, job.bytes);
         let found = vec4<u32>(atomicLoad(&counter), n, mv, bytes);
-        fits = select(0u, 1u, all(found == reserved) && inner <= MAX_PACKS);
+        // A first vertex past 15 bits would not fit its map entry.
+        let mapped = atomicLoad(&counter) <= 0x7fffu;
+        fits = select(0u, 1u, all(found == reserved) && inner <= MAX_PACKS && mapped);
     }
     // Writing past what was counted would land in another mesh's ranges.
     if (workgroupUniformLoad(&fits) == 0u) {
+        if (lid == 0u) {
+            atomicAdd(&dropped, 1u);
+        }
         return;
     }
 
@@ -354,23 +396,26 @@ fn write_main(
         if (n == 0u) {
             continue;
         }
-        let placed = cell_vertex(cell_of(i));
+        let sheets = select(1u, cell_sheets(cell_of(i)), is_multi(i));
         let c = vec3<i32>(cell_of(i));
         let past = max(max(vec3<i32>(2) - c, c - vec3<i32>(15)), vec3<i32>(0));
         let depth = f32(max(past.x, max(past.y, past.z))) * SINK;
-        let sunk = placed[0] - placed[1] * select(0.0, depth, part == OVERLAP);
-        // Sample 1 is the block's corner.
-        let p = (sunk - vec3<f32>(1.0)) * job.voxel;
-        let o = (job.first_vertex + n - 1u) * VERTEX_FLOATS;
-        pool_vertices[o] = p.x;
-        pool_vertices[o + 1u] = p.y;
-        pool_vertices[o + 2u] = p.z;
-        pool_vertices[o + 3u] = placed[1].x;
-        pool_vertices[o + 4u] = placed[1].y;
-        pool_vertices[o + 5u] = placed[1].z;
-        let layers = material_near(placed[0]);
-        pool_vertices[o + 6u] = layers.x;
-        pool_vertices[o + 7u] = layers.y;
+        for (var sheet = 0u; sheet < sheets; sheet++) {
+            let placed = cell_vertex(cell_of(i), sheet);
+            let sunk = placed[0] - placed[1] * select(0.0, depth, part == OVERLAP);
+            // Sample 1 is the block's corner.
+            let p = (sunk - vec3<f32>(1.0)) * job.voxel;
+            let o = (job.first_vertex + n - 1u + sheet) * VERTEX_FLOATS;
+            pool_vertices[o] = p.x;
+            pool_vertices[o + 1u] = p.y;
+            pool_vertices[o + 2u] = p.z;
+            pool_vertices[o + 3u] = placed[1].x;
+            pool_vertices[o + 4u] = placed[1].y;
+            pool_vertices[o + 5u] = placed[1].z;
+            let layers = material_near(placed[0]);
+            pool_vertices[o + 6u] = layers.x;
+            pool_vertices[o + 7u] = layers.y;
+        }
     }
     storageBarrier();
     workgroupBarrier();
@@ -386,6 +431,6 @@ fn write_main(
         if (inner > MASK_SLOTS) {
             build_pack(t, lid);
         }
-        emit_pack(q, (info >> 6u) & 63u, (info >> 12u) & 127u, (info >> 19u) & 63u, at, lid);
+        emit_pack(q, (info >> 6u) & 63u, (info >> 12u) & 127u, (info >> 19u) & 63u, at, lid, width_of(t));
     }
 }

@@ -1,13 +1,14 @@
 //! The block atlas: one `R16Float` 3D texture whose tiles are the pool's slots, shared by every
 //! planet, and an `R32Uint` twin of it holding each sample's material (#1951). A slot's tile never
-//! moves, so a resident block is written once.
+//! moves, so a resident block is written once: the atlas grows along Z, the last axis a slot
+//! decodes, so a bigger one keeps every tile where it was (#2073).
 
 use glam::UVec3;
 
 use super::TILE_SAMPLES;
 use kooch_world::voxel::POOL_TEXTURE_FORMAT;
 
-/// Tiles along X and Z; Y grows with the capacity.
+/// Tiles along X and Y; Z grows with the capacity.
 const TILES_ACROSS: u32 = 32;
 
 /// A sample's four strongest layers, packed: four ids of 5 bits, then three weights of 4 bits; the
@@ -25,7 +26,7 @@ pub struct BlockAtlas {
 impl BlockAtlas {
     /// Room for `capacity` blocks, rounded up to whole layers of 32 × 32 tiles.
     pub fn new(device: &wgpu::Device, capacity: u32) -> Self {
-        let tiles = tiles_for(capacity);
+        let tiles = tiles_for(capacity.min(max_blocks(device)));
         let size = tiles * TILE_SAMPLES;
         let create = |label, format| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -41,7 +42,8 @@ impl BlockAtlas {
                 format,
                 usage: wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             })
         };
@@ -56,6 +58,40 @@ impl BlockAtlas {
             material_view,
             tiles,
         }
+    }
+
+    /// Grows to hold `capacity` blocks, copying every tile on the queue; false at the ceiling.
+    pub fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, capacity: u32) -> bool {
+        if capacity <= self.capacity() {
+            return true;
+        }
+        if capacity > max_blocks(device) {
+            return false;
+        }
+        let grown = Self::new(device, capacity);
+        let size = self.tiles * TILE_SAMPLES;
+        let extent = wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: size.z,
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("kooch_terrain::atlas::grow"),
+        });
+        for (from, to) in [
+            (&self.texture, &grown.texture),
+            (&self.material, &grown.material),
+        ] {
+            encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), extent);
+        }
+        queue.submit([encoder.finish()]);
+        *self = grown;
+        true
+    }
+
+    /// The most blocks the device's 3D textures can hold.
+    pub fn ceiling(device: &wgpu::Device) -> u32 {
+        max_blocks(device)
     }
 
     /// Tiles per axis.
@@ -95,7 +131,13 @@ impl BlockAtlas {
     }
 }
 
+/// Blocks in one layer of tiles along Z: what the atlas grows by.
+pub const LAYER: u32 = TILES_ACROSS * TILES_ACROSS;
+
 fn tiles_for(capacity: u32) -> UVec3 {
-    let layer = TILES_ACROSS * TILES_ACROSS;
-    UVec3::new(TILES_ACROSS, capacity.div_ceil(layer).max(1), TILES_ACROSS)
+    UVec3::new(TILES_ACROSS, TILES_ACROSS, capacity.div_ceil(LAYER).max(1))
+}
+
+fn max_blocks(device: &wgpu::Device) -> u32 {
+    device.limits().max_texture_dimension_3d / TILE_SAMPLES * LAYER
 }

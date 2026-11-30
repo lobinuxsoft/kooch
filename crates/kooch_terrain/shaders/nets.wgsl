@@ -1,7 +1,10 @@
-// Dual contouring over one block's tile (#313, #393), shared by the count and write passes. Both walk the
-// same regions the same way, so the sizes one counts are the sizes the other fills.
+// Dual marching cubes over one block's tile (#313, #393, #2073), shared by the count and write
+// passes. Both walk the same regions the same way, so the sizes one counts are the sizes the other
+// fills.
 //
-// A cell holds a vertex when its eight samples change sign: dual contouring's QEF point (#393). Each
+// A cell whose eight samples change sign holds one vertex per sheet of the surface through it, from
+// `DMC`, which the crate prepends (`dmc.rs`): its crossings' mean. A cell of two sheets or more is
+// "multi"; each pass keeps which cells are, and the rest skip the table. Each
 // sign-changing edge whose start lies in the block gives a quad over the four cells around it, so
 // two blocks of one level share their border cells and the mesh closes between them.
 //
@@ -244,122 +247,6 @@ fn trilinear_gradient(v: array<f32, 8>, p: vec3<f32>) -> vec3<f32> {
     );
 }
 
-// Pull toward the crossings' mean, per crossing: keeps a flat or rank-deficient QEF from flinging
-// the vertex out, at a cost of under a hundredth of a voxel on a sharp corner.
-const QEF_BIAS: f32 = 0.05;
-
-// Dual contouring (#393): the point nearest every crossing's tangent plane, solved about the
-// crossings' mean with a small pull toward it, then kept in the cell. The normal is the mean of the
-// crossings'. A cell with no crossing, which only a finer neighbour borrows, takes one Newton step
-// from its centre.
-fn place(v: array<f32, 8>) -> array<vec3<f32>, 2> {
-    // AᵀA (symmetric: six entries), Aᵀb and the crossings' sum, gathered in one pass: a per-thread
-    // array indexed at run time would go to scratch (#1938).
-    var xx = 0.0;
-    var xy = 0.0;
-    var xz = 0.0;
-    var yy = 0.0;
-    var yz = 0.0;
-    var zz = 0.0;
-    var atb = vec3<f32>(0.0);
-    var mass = vec3<f32>(0.0);
-    var normal = vec3<f32>(0.0);
-    var count = 0.0;
-    for (var k = 0u; k < 8u; k++) {
-        for (var axis = 0u; axis < 3u; axis++) {
-            let bit = 1u << axis;
-            if ((k & bit) != 0u) {
-                continue;
-            }
-            let a = v[k];
-            let b = v[k | bit];
-            if ((a < 0.0) == (b < 0.0)) {
-                continue;
-            }
-            var p = vec3<f32>(f32(k & 1u), f32((k >> 1u) & 1u), f32(k >> 2u));
-            p[axis] = a / (a - b);
-            let grad = trilinear_gradient(v, p);
-            let n = select(vec3<f32>(0.0), normalize(grad), dot(grad, grad) > 0.0);
-            xx += n.x * n.x;
-            xy += n.x * n.y;
-            xz += n.x * n.z;
-            yy += n.y * n.y;
-            yz += n.y * n.z;
-            zz += n.z * n.z;
-            atb += n * dot(n, p);
-            mass += p;
-            normal += n;
-            count += 1.0;
-        }
-    }
-    let g = vec3<f32>(
-        (v[1] + v[3] + v[5] + v[7]) - (v[0] + v[2] + v[4] + v[6]),
-        (v[2] + v[3] + v[6] + v[7]) - (v[0] + v[1] + v[4] + v[5]),
-        (v[4] + v[5] + v[6] + v[7]) - (v[0] + v[1] + v[2] + v[3]),
-    );
-    let still = !(dot(g, g) > 0.0);
-    let fallback = select(normalize(g), vec3<f32>(0.0, 1.0, 0.0), still);
-    if (count == 0.0) {
-        var mean = 0.0;
-        for (var k = 0u; k < 8u; k++) {
-            mean += v[k] * 0.125;
-        }
-        // g is four times the gradient across the cell.
-        let newton = select(g * (4.0 * mean / dot(g, g)), vec3<f32>(0.0), still);
-        let inside = clamp(vec3<f32>(0.5) - newton, vec3<f32>(0.0), vec3<f32>(1.0));
-        return array<vec3<f32>, 2>(inside, fallback);
-    }
-    mass /= count;
-    let ata = mat3x3<f32>(vec3<f32>(xx, xy, xz), vec3<f32>(xy, yy, yz), vec3<f32>(xz, yz, zz));
-    // Solved about the mean: (AᵀA + λI) y = Aᵀb − AᵀA·mass.
-    let rhs = atb - ata * mass;
-    let m = ata + mat3x3<f32>(
-        vec3<f32>(QEF_BIAS * count, 0.0, 0.0),
-        vec3<f32>(0.0, QEF_BIAS * count, 0.0),
-        vec3<f32>(0.0, 0.0, QEF_BIAS * count),
-    );
-    // Positive definite through the bias; the guard only catches a NaN sample.
-    let det = determinant(m);
-    var y = vec3<f32>(0.0);
-    if (det > 1e-12) {
-        // Cofactors: for a symmetric matrix, its inverse times the determinant.
-        let adj = mat3x3<f32>(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
-        y = (adj * rhs) / det;
-    }
-    let inside = clamp(mass + y, vec3<f32>(0.0), vec3<f32>(1.0));
-    let up = select(normalize(normal), fallback, !(dot(normal, normal) > 0.0));
-    return array<vec3<f32>, 2>(inside, up);
-}
-
-// Cell `c`'s vertex, in our samples, and its normal. A cell across a coarser leaf is the coarse cell
-// holding it, placed as that leaf places it.
-fn cell_vertex(c: vec3<u32>) -> array<vec3<f32>, 2> {
-    let d = outside(c);
-    let side = side_of(d);
-    let up = levels(side);
-    if (borrows == 0u || all(d == vec3<i32>(0)) || up == 0u) {
-        let placed = place(corners(c));
-        return array<vec3<f32>, 2>(vec3<f32>(c) + placed[0], placed[1]);
-    }
-    let base = coarse_base(d, up);
-    let t = ((vec3<i32>(c) - vec3<i32>(1) - base) >> vec3<u32>(up)) + vec3<i32>(1);
-    var v: array<f32, 8>;
-    for (var k = 0u; k < 8u; k++) {
-        let tk = t + vec3<i32>(vec3<u32>(k & 1u, (k >> 1u) & 1u, k >> 2u));
-        // On our border the coarse leaf reads the sample as we do; past it, from its own tile.
-        let s = base + ((tk - vec3<i32>(1)) << vec3<u32>(up)) + vec3<i32>(1);
-        let ours = all(s >= vec3<i32>(1)) && all(s <= vec3<i32>(i32(TILE) - 1));
-        if (ours) {
-            v[k] = at(vec3<u32>(s));
-        } else {
-            v[k] = coarse_at(side, tk);
-        }
-    }
-    let placed = place(v);
-    let first = base + ((t - vec3<i32>(1)) << vec3<u32>(up)) + vec3<i32>(1);
-    return array<vec3<f32>, 2>(vec3<f32>(first) + placed[0] * f32(1u << up), placed[1]);
-}
-
 // Which neighbour holds cell `c`, per axis: cell 0 is the − one's, cell 17 the + one's.
 fn outside(c: vec3<u32>) -> vec3<i32> {
     let low = select(vec3<i32>(0), vec3<i32>(-1), c == vec3<u32>(0u));
@@ -590,7 +477,7 @@ fn plan(q: u32, cuts: ptr<function, vec2<u32>>) -> Plan {
         while (next_meshlet(origin, &p, q)) {
             (*cuts)[p.first >> 5u] |= 1u << (p.first & 31u);
             out.meshlets += 1u;
-            out.vertices += p.cells;
+            out.vertices += p.cells * widest(origin, q);
             out.bytes += quad_bytes(p.quads);
         }
         return out;
@@ -602,7 +489,7 @@ fn plan(q: u32, cuts: ptr<function, vec2<u32>>) -> Plan {
     var mask: array<u32, 4>;
     let quads = fill(region(q), &mask);
     if (quads != 0u) {
-        out = Plan(1u, ones(&mask), quad_bytes(quads));
+        out = Plan(1u, ones(&mask) * patch_widest(region(q), &mask), quad_bytes(quads));
     }
     return out;
 }

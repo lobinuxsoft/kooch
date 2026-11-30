@@ -177,6 +177,8 @@ impl GlobalMeshPool {
     /// mirror to carry, since only the GPU holds it.
     pub fn retain(&mut self, live: &[u32]) -> Vec<Option<u32>> {
         let old = std::mem::take(self);
+        // The device's limit, set on upload; the default would cap the pool at 128 MiB (#2073).
+        self.ceiling = old.ceiling;
         let moved = live
             .iter()
             .map(|&id| match old.gpu_owned(id) {
