@@ -39,7 +39,7 @@ impl MeshletRenderStage {
             return true;
         }
         profiling::scope!("meshlet: pool sync");
-        if self.pipeline.registered_count() == 0 {
+        if self.pipeline.registered_count() == 0 && self.pipeline.region().is_none() {
             return false;
         }
         match self.gpu_pool.as_mut() {
@@ -189,7 +189,11 @@ impl MeshletRenderStage {
             self.slots.rows_mut(),
         );
         let required = self.slots.rows().len() as u32;
-        if self.scene.ensure_capacity(device, required) {
+        let reserved = self.pipeline.region().map_or(0, |r| r.rows);
+        if self
+            .scene
+            .ensure_capacity_keeping(device, Some((queue, reserved)), required)
+        {
             self.slots.resend();
         }
         self.instance_capacity = self.scene.capacity();
@@ -232,6 +236,8 @@ impl MeshletRenderStage {
                 sphere,
                 animated,
             );
+            // The region's rows change on the GPU alone; its producer says where (#2076).
+            self.casters.extend_moved(self.region.moved.drain(..));
             self.forward_list.rebuild(
                 self.slots.rows(),
                 self.slots.opaque(),

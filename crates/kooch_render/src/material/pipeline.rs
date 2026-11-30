@@ -473,6 +473,12 @@ impl MaterialPipeline {
         if let Some(submitted) = resources.get::<crate::meshlet::Submitted>() {
             asked.extend(submitted.materials());
         }
+        if let Some(ask) = resources
+            .get::<crate::meshlet::GpuMeshes>()
+            .and_then(crate::meshlet::GpuMeshes::region_ask)
+        {
+            asked.extend(ask.renderers.iter().filter_map(|r| r.material));
+        }
         Query::<&PostProcess>::new(resources).for_each(|post| {
             if !post.enabled {
                 return;

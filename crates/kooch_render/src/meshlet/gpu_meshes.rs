@@ -4,7 +4,8 @@
 
 use kooch_core::Guid;
 
-use super::pool::{GpuGlobalMeshPool, GpuMeshSizes, MeshBounds, MeshDescriptor};
+use super::pool::{GpuGlobalMeshPool, GpuMeshSizes, MeshBounds, MeshDescriptor, RegionSize};
+use super::scene::MeshInstance;
 
 /// The pool buffers a producer writes into, as they stand after this frame's sync.
 #[derive(Clone, Debug)]
@@ -38,6 +39,35 @@ pub struct GpuMeshes {
     refused: Vec<Guid>,
     buffers: Option<PoolBuffers>,
     usage: Option<PoolUsage>,
+    /// The producer region (#2076): what is asked, and what the stage hands back.
+    region_ask: Option<RegionAsk>,
+    region: Option<GpuRegion>,
+    region_moved: Vec<[f32; 4]>,
+}
+
+/// The region a producer fills on the GPU (#2076), and how its rows are drawn: one template row
+/// per renderer, resolved by the stage.
+#[derive(Clone, Debug, Default)]
+pub struct RegionAsk {
+    pub size: RegionSize,
+    pub renderers: Vec<kooch_ecs::mesh_renderer::MeshRenderer>,
+}
+
+/// What the producer writes into: the region leads the instance rows (`0..size.rows`) and the
+/// mesh ids and payload arrays (from 0).
+///
+/// 🔴 A new `generation` means the GPU lost what the producer wrote in its rows, descriptors or
+/// bounds, or the templates changed: it writes them all again. The payload is never lost.
+#[derive(Clone, Debug)]
+pub struct GpuRegion {
+    pub size: RegionSize,
+    pub generation: u32,
+    /// Per renderer of the ask, the row it draws with: material, flags, layers.
+    pub templates: Vec<MeshInstance>,
+    pub instances: wgpu::Buffer,
+    pub previous: wgpu::Buffer,
+    pub descriptors: wgpu::Buffer,
+    pub bounds: wgpu::Buffer,
 }
 
 /// How full the pool's arrays are against what their bindings accept, so a producer can budget
@@ -119,5 +149,33 @@ impl GpuMeshes {
 
     pub(crate) fn publish(&mut self, buffers: PoolBuffers) {
         self.buffers = Some(buffers);
+    }
+
+    /// Asks for a region of `ask.size`; `None` gives it back. Kept until changed.
+    pub fn ask_region(&mut self, ask: Option<RegionAsk>) {
+        self.region_ask = ask;
+    }
+
+    pub fn region_ask(&self) -> Option<&RegionAsk> {
+        self.region_ask.as_ref()
+    }
+
+    /// The region as of the last sync; `None` until granted.
+    pub fn region(&self) -> Option<&GpuRegion> {
+        self.region.as_ref()
+    }
+
+    /// Bounds (origin-relative centre, radius) the region's rows left or took this frame, for the
+    /// shadow page cache: the CPU never sees those rows change.
+    pub fn moved(&mut self, spheres: impl IntoIterator<Item = [f32; 4]>) {
+        self.region_moved.extend(spheres);
+    }
+
+    pub(crate) fn take_moved(&mut self) -> Vec<[f32; 4]> {
+        std::mem::take(&mut self.region_moved)
+    }
+
+    pub(crate) fn publish_region(&mut self, region: Option<GpuRegion>) {
+        self.region = region;
     }
 }

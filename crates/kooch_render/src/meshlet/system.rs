@@ -216,6 +216,25 @@ impl MeshletPipeline {
         if free <= self.pool.byte_size().saturating_sub(free) {
             return;
         }
+        let region = self.pool.region();
+        self.repack(region);
+    }
+
+    /// Gives the producer region `size` (#2076); a repack when it changes, as the region leads
+    /// every array. False when it already had that size.
+    pub fn set_region(&mut self, size: Option<super::pool::RegionSize>) -> bool {
+        if self.pool.region() == size {
+            return false;
+        }
+        self.repack(size);
+        true
+    }
+
+    pub fn region(&self) -> Option<super::pool::RegionSize> {
+        self.pool.region()
+    }
+
+    fn repack(&mut self, region: Option<super::pool::RegionSize>) {
         self.generation = self.generation.wrapping_add(1);
         let live: Vec<(Guid, u32)> = self
             .registry
@@ -224,7 +243,7 @@ impl MeshletPipeline {
             .collect();
         let mut ids: Vec<u32> = live.iter().map(|(_, id)| *id).collect();
         ids.extend(self.empty);
-        let mut moved = self.pool.retain(&ids);
+        let mut moved = self.pool.retain_with(&ids, region);
         if self.empty.is_some() {
             self.empty = moved.pop().flatten();
         }
@@ -358,10 +377,6 @@ impl MeshletPipeline {
         }
         let guid = renderer.mesh?;
         let mesh_handle = self.lookup(guid)?;
-        let material_id = match materials {
-            Some(mp) => mp.lookup_or_fallback(renderer.material),
-            None => crate::material::FALLBACK_MATERIAL_ID,
-        };
         // The hull cut around the coverage (#452). Until one is built the mesh draws as it was,
         // so a pair that cannot be cut is never left undrawn; the material cuts per pixel either way.
         let cut = renderer
@@ -369,7 +384,25 @@ impl MeshletPipeline {
             .and_then(|material| self.trim.mesh_for(guid, material))
             .and_then(|trimmed| self.lookup(trimmed));
         let mesh_id = cut.unwrap_or(mesh_handle).mesh_id;
-        let mut instance = MeshInstance::new(*matrix, mesh_id, material_id);
+        let mut instance = self.template(renderer, materials);
+        instance.transform = matrix.to_cols_array_2d();
+        instance.mesh_id = mesh_id;
+        instance.tint = tint(key);
+        Some(instance)
+    }
+
+    /// The row `renderer` draws with, at the origin and with no mesh: material, shadow flags,
+    /// layers. A producer region's rows copy it (#2076).
+    pub(crate) fn template(
+        &self,
+        renderer: &kooch_ecs::mesh_renderer::MeshRenderer,
+        materials: Option<&crate::material::MaterialPipeline>,
+    ) -> MeshInstance {
+        let material_id = match materials {
+            Some(mp) => mp.lookup_or_fallback(renderer.material),
+            None => crate::material::FALLBACK_MATERIAL_ID,
+        };
+        let mut instance = MeshInstance::new(Mat4::IDENTITY, 0, material_id);
         instance.lod_force_level = LOD_FORCE_NONE;
         // Without this the receive flag was written and never read: unticking it in the Inspector
         // changed nothing at all.
@@ -381,14 +414,13 @@ impl MeshletPipeline {
             instance.flags |= crate::meshlet::scene::INSTANCE_CASTS_NO_SHADOW;
         }
         instance.layers = renderer.layer_mask();
-        instance.tint = tint(key);
         let see_through = materials
             .and_then(|mp| mp.slot_surface(material_id))
             .is_some_and(|(_, s)| s.kind.blends());
         if see_through {
             instance.flags |= crate::meshlet::scene::INSTANCE_TRANSPARENT;
         }
-        Some(instance)
+        instance
     }
 }
 

@@ -51,6 +51,11 @@ impl MeshletRenderStage {
         profiling::scope!("meshlet: serve gpu meshes");
         let (released, reserved) = meshes.take_asked();
         self.pool_dirty |= !released.is_empty() || !reserved.is_empty();
+        let region = meshes.region_ask().map(|ask| ask.size);
+        if self.pipeline.set_region(region) {
+            self.pool_dirty = true;
+            self.region.resized();
+        }
         for guid in released {
             self.pipeline.release_gpu(guid);
         }
@@ -97,6 +102,7 @@ impl MeshletRenderStage {
             let handle = self.pipeline.lookup(guid)?;
             pool.mesh_descriptors.get(handle.mesh_id as usize).copied()
         });
+        self.publish_region(device, queue, resources, &mut meshes);
         resources.insert(meshes);
     }
 

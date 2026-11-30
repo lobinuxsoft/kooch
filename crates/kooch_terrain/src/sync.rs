@@ -244,7 +244,11 @@ pub fn sync_planets(resources: &mut Resources) {
     // The distance rule decides how many blocks; the device's ceilings only cap it (#2073). The
     // meshlet pool's bytes run out first on dense relief (#1968).
     let ceiling = state.pool.ceiling();
-    let pool_usage = resources.get::<GpuMeshes>().and_then(GpuMeshes::usage);
+    let pool_usage = resources.get::<GpuMeshes>().and_then(|meshes| {
+        let usage = meshes.usage()?;
+        let region = meshes.region().map(|r| r.size.sizes).unwrap_or_default();
+        Some(crate::budget::charged(usage, region, state.blocks.used()))
+    });
     let budget = pool_usage.map_or(ceiling, |usage| {
         crate::budget::blocks_within(state.pool.resident(), usage, ceiling)
     });
@@ -352,7 +356,6 @@ pub fn sync_planets(resources: &mut Resources) {
     {
         profiling::scope!("planet: swap");
         blocks.swap(
-            resources,
             &state.pool,
             &state.planets,
             counting.fold(frontier, u64::min),
@@ -374,7 +377,7 @@ pub fn sync_planets(resources: &mut Resources) {
     }
     {
         profiling::scope!("planet: submit");
-        blocks.submit(resources, &placed, &found);
+        blocks.submit(resources, &queue, &placed, &found);
     }
     let stats = PlanetStats {
         resident: state.pool.resident(),

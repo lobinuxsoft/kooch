@@ -4,6 +4,7 @@
 mod assets;
 pub(in crate::meshlet::render_stage) mod kept;
 mod pages;
+pub(in crate::meshlet::render_stage) mod region;
 mod render;
 mod render_hi_z_2pass;
 mod render_r64;

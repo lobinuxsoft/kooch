@@ -116,6 +116,7 @@ impl MeshletRenderStage {
             masked,
             slots: Default::default(),
             kept: Default::default(),
+            region: Default::default(),
             point_cube_cache: Vec::new(),
             gpu_pool: None,
             pool_binding: None,

@@ -4,9 +4,6 @@
 
 use std::collections::HashSet;
 
-use kooch_core::resource::Resources;
-use kooch_render::meshlet::GpuMeshes;
-
 use super::{Blocks, PARTS};
 use crate::lod::root_level;
 use crate::mesh::Part;
@@ -18,21 +15,12 @@ impl Blocks {
     /// before this frame's meshes are drawn, so every block it shows has a propagated transform.
     /// `frontier` is the earliest epoch the terrain still counts: a change goes on screen with every
     /// other of its epoch, so a seam and the block it meets appear in the same frame (#1999).
-    pub(crate) fn swap(
-        &mut self,
-        resources: &mut Resources,
-        pool: &BlockPool,
-        planets: &Planets,
-        frontier: u64,
-    ) {
+    pub(crate) fn swap(&mut self, pool: &BlockPool, planets: &Planets, frontier: u64) {
         if self.settled {
             return;
         }
         let asked = self.asked.iter().flatten().map(|asked| asked.block.epoch);
         self.frontier = asked.fold(frontier, u64::min);
-        let Some(mut meshes) = resources.remove::<GpuMeshes>() else {
-            return;
-        };
         let roots: Vec<u8> = planets.shape.iter().map(root_level).collect();
         let root = |key: BlockKey| roots.get(key.planet as usize).copied().unwrap_or(0);
         // Every block holding a resident one that has no mesh yet.
@@ -65,7 +53,7 @@ impl Blocks {
             }
         }
         for i in gone {
-            self.retire(i, &mut meshes);
+            self.retire(i);
         }
         // Every block holding a lingering one: a new block over or under it waits for it to go.
         let mut over = HashSet::new();
@@ -100,7 +88,7 @@ impl Blocks {
             }
         }
         for i in ready {
-            self.show(i, &mut meshes);
+            self.show(i);
         }
         // What changes on screen: a seam counted again for its neighbours', or one taken away.
         let mut held_back = 0;
@@ -112,39 +100,37 @@ impl Blocks {
                 && self.key[d / PARTS].is_some_and(|key| meets.contains(&key));
             let due = self.due(d);
             match due && !meets_hidden {
-                true => self.apply(d, &mut meshes),
+                true => self.apply(d),
                 false => held_back += 1,
             }
         }
-        resources.insert(meshes);
         self.settled = awaited.is_empty() && lingering.is_empty() && waiting == 0 && held_back == 0;
     }
 
     /// Puts the staged meshes on screen and gives back the ones they replace.
-    fn show(&mut self, i: u32, meshes: &mut GpuMeshes) {
+    fn show(&mut self, i: u32) {
         let s = i as usize;
         for d in s * PARTS..(s + 1) * PARTS {
             if self.pending[d] {
-                self.apply(d, meshes);
+                self.apply(d);
             }
         }
         self.shown[s] = true;
     }
 
     /// Mesh `d`'s waiting change, on screen: the staged mesh, or none.
-    fn apply(&mut self, d: usize, meshes: &mut GpuMeshes) {
+    fn apply(&mut self, d: usize) {
         self.pending[d] = false;
         let staged = self.staged[d].take();
         if let Some(old) = std::mem::replace(&mut self.mesh[d], staged) {
-            meshes.release(old);
+            self.arena.free(old);
         }
     }
 
     /// Hides the index, gives its meshes back and frees it.
-    /// A grant still on its way finds no ask and goes back too.
-    fn retire(&mut self, i: u32, meshes: &mut GpuMeshes) {
+    fn retire(&mut self, i: u32) {
         let s = i as usize;
-        self.drop_meshes(s, meshes);
+        self.drop_meshes(s);
         if let Some(key) = self.key[s].take() {
             self.of_key.remove(&key);
         }

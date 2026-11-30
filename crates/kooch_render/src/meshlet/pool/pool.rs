@@ -78,6 +78,8 @@ pub struct GlobalMeshPool {
     pub(super) free_ids: Vec<u32>,
     /// GPU-written meshes a repack moved, for the mirror to carry before anything reads them.
     pub(super) moves: Vec<Move>,
+    /// The producer's share at the front (#2076); see [`super::RegionSize`].
+    pub(super) region: Option<super::RegionSize>,
     /// What each array owes the GPU since the last sync (#1558).
     pub(super) dirty: Dirty,
     /// Bytes one array may hold: the device's storage binding limit, set on upload (#1968).
@@ -105,6 +107,7 @@ impl Default for GlobalMeshPool {
             free_groups: Holes::aligned(1),
             free_ids: Vec::new(),
             moves: Vec::new(),
+            region: None,
             dirty: Dirty::default(),
         }
     }
@@ -137,6 +140,7 @@ impl GlobalMeshPool {
             .map(|m| m.meshlet_count)
             .max()
             .unwrap_or(0)
+            .max(self.region.map_or(0, |r| r.meshlets_per_mesh))
     }
 
     /// Approximate bytes the persistent storage of this pool occupies when uploaded to wgpu (vertex
@@ -176,9 +180,23 @@ impl GlobalMeshPool {
     /// A GPU-written mesh gets new ranges like the rest, and its payload a [`Move`] for the
     /// mirror to carry, since only the GPU holds it.
     pub fn retain(&mut self, live: &[u32]) -> Vec<Option<u32>> {
+        let region = self.region;
+        self.retain_with(live, region)
+    }
+
+    /// [`Self::retain`], laying out `region` first: a bigger one keeps what the GPU wrote, as
+    /// it starts at 0 in every array either way.
+    pub fn retain_with(
+        &mut self,
+        live: &[u32],
+        region: Option<super::RegionSize>,
+    ) -> Vec<Option<u32>> {
         let old = std::mem::take(self);
         // The device's limit, set on upload; the default would cap the pool at 128 MiB (#2073).
         self.ceiling = old.ceiling;
+        if let Some(region) = region {
+            self.place_region(region);
+        }
         let moved = live
             .iter()
             .map(|&id| match old.gpu_owned(id) {
