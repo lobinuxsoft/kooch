@@ -13,10 +13,6 @@ use crate::mesh::Part;
 use crate::seam::touching;
 use crate::{BlockKey, BlockPool, Planets};
 
-/// Frames a block may linger when what replaces it never arrives — the pool thrashing, or a
-/// generator that stopped answering — so the draws beyond the pool stay bounded.
-const LINGER: u32 = 240;
-
 impl Blocks {
     /// Retires the blocks whose replacements are in and shows the new ones nothing overlaps. Runs
     /// before this frame's meshes are drawn, so every block it shows has a propagated transform.
@@ -29,7 +25,6 @@ impl Blocks {
         planets: &Planets,
         frontier: u64,
     ) {
-        self.frame = self.frame.wrapping_add(1);
         if self.settled {
             return;
         }
@@ -54,17 +49,16 @@ impl Blocks {
         for (&key, &i) in &self.of_key {
             let s = i as usize;
             if pool.slot(key).is_some() {
-                self.left[s] = None;
                 continue;
             }
-            let left = *self.left[s].get_or_insert(self.frame);
             let merging = key
                 .ancestors(root(key))
                 .find(|up| pool.slot(*up).is_some())
                 .is_some_and(|up| !self.built(up));
             // Only what is on screen lingers: a hidden block holds nothing up.
             let waited = self.shown[s] && (awaited.contains(&key) || merging);
-            if waited && self.frame.wrapping_sub(left) <= LINGER {
+            // No timeout: a block leaves only once its replacement is drawn, or the change opens a hole.
+            if waited {
                 lingering.insert(key);
             } else {
                 gone.push(i);
@@ -154,7 +148,6 @@ impl Blocks {
         if let Some(key) = self.key[s].take() {
             self.of_key.remove(&key);
         }
-        self.left[s] = None;
         for d in s * PARTS..(s + 1) * PARTS {
             self.asked[d] = None;
             self.held[d] = false;
