@@ -42,10 +42,10 @@ impl GpuGlobalMeshPool {
     pub fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pool: &mut GlobalMeshPool) {
         self.mesh_count = pool.mesh_count();
         self.max_meshlets_per_mesh = pool.max_meshlets_per_mesh();
-        let moves = pool.take_moves();
-        if !moves.is_empty() {
+        let (moves, region) = pool.take_moves();
+        if !moves.is_empty() || region.is_some() {
             profiling::scope!("pool: relocate");
-            self.relocate(device, queue, pool, &moves);
+            self.relocate(device, queue, pool, &moves, region);
         }
         let mut dirty = pool.take_dirty();
         let pins = {

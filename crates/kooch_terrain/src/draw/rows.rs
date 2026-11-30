@@ -75,7 +75,8 @@ impl Blocks {
         let Some(region) = meshes.region().cloned() else {
             return;
         };
-        if self.generation != Some(region.generation) {
+        let lost = self.generation != Some(region.generation);
+        if lost {
             self.generation = Some(region.generation);
             self.sent.clear();
             for id in self.arena.live() {
@@ -86,14 +87,25 @@ impl Blocks {
             .iter()
             .map(|at| at.and_then(|at| found.get(at)).map(|f| Pose::of(f, origin)))
             .collect();
-        let rows = (self.mesh.len()).min(region.size.rows as usize);
+        // A new region may hold rows the CPU wrote before it was reserved: every one is written.
+        let rows = match lost {
+            true => region.size.rows as usize,
+            false => self.mesh.len().min(region.size.rows as usize),
+        };
         self.sent.resize(rows, None);
         let mut moved = Vec::new();
         for d in 0..rows {
             let s = d / PARTS;
-            let planet = self.key[s].map(|key| key.planet as usize);
+            let planet = self
+                .key
+                .get(s)
+                .copied()
+                .flatten()
+                .map(|key| key.planet as usize);
             let pose = planet.and_then(|p| poses.get(p).copied().flatten());
-            let want = match (self.shown[s], planet, pose, self.mesh[d]) {
+            let shown = self.shown.get(s).copied().unwrap_or(false);
+            let mesh = self.mesh.get(d).copied().flatten();
+            let want = match (shown, planet, pose, mesh) {
                 (true, Some(planet), Some(pose), Some(mesh)) => Some(Row {
                     mesh,
                     planet,
@@ -101,7 +113,7 @@ impl Blocks {
                 }),
                 _ => None,
             };
-            if want == self.sent[d] {
+            if want == self.sent[d] && !lost {
                 continue;
             }
             let was = std::mem::replace(&mut self.sent[d], want);
