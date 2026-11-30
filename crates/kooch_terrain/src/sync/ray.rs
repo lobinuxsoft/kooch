@@ -152,11 +152,19 @@ impl PlanetRay<'_> {
     }
 
     /// The nearest `t` where the ray enters the ground. Segments the generator bounds above zero
-    /// are skipped whole; the rest split, nearest half first, down to a voxel.
+    /// are skipped whole; the rest split, nearest half first, down to the voxel the LOD draws
+    /// there: at a fixed voxel, a ray to a far hill on an Earth-sized planet ran out of budget.
     fn first(&self, ray: Ray) -> Option<f64> {
         let (near, far) = self.span(ray)?;
         let voxel = voxel_size(self.shape, 0);
         let speed = ray.along.length();
+        // Level L reaches lod_distance · 2^L: ground `d` away shows voxels of
+        // voxel · d / lod_distance or coarser, and nothing finer needs finding.
+        let ring = self.shape.lod_distance;
+        let leaf = |t: f64| match ring > 0.0 {
+            true => voxel * (t * speed / ring).max(1.0),
+            false => voxel,
+        };
         let mut stack = vec![(near, far)];
         let mut spent = 0;
         while let Some((a, b)) = stack.pop() {
@@ -173,7 +181,7 @@ impl PlanetRay<'_> {
             if range.is_some_and(|(lo, _)| lo > 0.0) {
                 continue;
             }
-            if (b - a) * speed > voxel {
+            if (b - a) * speed > leaf(a) {
                 let mid = (a + b) * 0.5;
                 stack.push((mid, b));
                 stack.push((a, mid));
