@@ -306,10 +306,10 @@ pub fn sync_planets(resources: &mut Resources) {
                 budget,
                 revisions: &revisions,
             };
-            state.rerun.ran(&inputs, worst);
+            state.rerun.ran(&inputs, worst, state.wanted.len() as u32);
             // Only a selection refreshes `seen`, so a kept one must not age what it last met.
             let frame = state.frame;
-            trim(&mut state.known, frame);
+            trim(&mut state.known, &state.pool, &state.split, frame);
             state.frame = frame.wrapping_add(1);
             worst
         }
@@ -399,7 +399,11 @@ pub fn sync_planets(resources: &mut Resources) {
         .terrain
         .as_ref()
         .is_some_and(|t| t.frontier() != u64::MAX);
-    state.pace.frame(&stats, meshing || !blocks.settled());
+    let held = pace::Held {
+        known: state.known.len(),
+        wanted: &state.wanted,
+    };
+    state.pace.frame(&stats, held, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);
     }

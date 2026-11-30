@@ -11,9 +11,19 @@ use super::{BLOCK_SAMPLES, BlockKey, octant};
 use crate::seam::direction;
 use crate::sight::Cone;
 
+mod shell;
+
+use shell::{behind_core, beyond_horizon, block_side, touches_shell};
+pub(crate) use shell::{bounding, bounds, nearest, outer, radial, root_level, voxel_size};
+
 /// How much a block split last frame overstates its error: it merges back only once it is well under
 /// the target, so a block at the threshold does not split and merge on alternate frames.
 const KEEP_SPLIT: f64 = 1.5;
+
+/// How far past the horizon a block is still taken, so it is meshed before it rises into view; and
+/// how far one already taken stays.
+const HORIZON_LEAD: f64 = 1.05;
+const HORIZON_KEEP: f64 = 1.15;
 
 /// The shape a generator's distance is measured from: its `// base:` line (#1950).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -328,7 +338,10 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
                 level,
                 cell,
             };
-            if self.total < self.capacity && self.touches(&shape, key) == Some(true) {
+            if self.total < self.capacity
+                && self.touches(&shape, key) == Some(true)
+                && !self.hidden(key, (self.split)(key))
+            {
                 self.total += 1;
                 self.counts[planet] += 1;
                 self.leaves.insert(key);
@@ -424,9 +437,11 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         let mut out = [key; 8];
         let mut count = 0;
         let mut answered = true;
+        let kept = (self.split)(key);
         for i in 0..8 {
             let child = key.child(i);
             match self.touches(shape, child) {
+                Some(true) if self.hidden(child, kept) => {}
                 Some(true) => {
                     out[count] = child;
                     count += 1;
@@ -456,15 +471,15 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
             false => self.error(key),
         };
         // 🔴 Never by where the camera looks: turning it would re-level every block it sweeps (#1999).
-        if key.level > 0 && error > 1.0 && !self.hidden(key, kept) {
+        if key.level > 0 && error > 1.0 {
             heap.push(Node { error, key });
         }
     }
 
-    /// Whether the solid core hides the whole block from every viewer: its bounding sphere, shrunk
-    /// into the core, is behind the core's horizon. Such a block stays coarse and holds its slot.
-    /// A block split last frame must hide a sphere [`KEEP_SPLIT`] times larger to merge, so a
-    /// viewer jittering on the horizon does not split and merge it on alternate frames.
+    /// Whether the solid core hides the whole block from every viewer: past the horizon, or its
+    /// bounding sphere behind the core. Such a block takes no slot and nothing meshes or draws it;
+    /// physics generates its own blocks near bodies (#1949). A block whose parent was split last
+    /// frame leaves only further out, so a viewer on the horizon does not drop and take it back.
     fn hidden(&self, key: BlockKey, kept: bool) -> bool {
         let planet = key.planet as usize;
         let shape = self.planets.shape[planet];
@@ -475,12 +490,16 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         let (min, max) = bounds(&shape, key);
         let center = (min + max) * 0.5;
         let grow = if kept { KEEP_SPLIT } else { 1.0 };
-        let reach = shape.radius - shape.depth - (max - min).length() * 0.5 * grow;
-        if !(reach > 0.0) {
-            return false;
-        }
+        let lead = if kept { HORIZON_KEEP } else { HORIZON_LEAD };
+        let core = shape.radius - shape.depth;
+        let reach = core - (max - min).length() * 0.5 * grow;
+        let top = outer(&shape);
         let viewers = self.planets.viewers(planet);
-        !viewers.is_empty() && viewers.iter().all(|&v| behind_core(v, center, reach))
+        !viewers.is_empty()
+            && viewers.iter().all(|&v| {
+                beyond_horizon(v, min, max, (core, top), lead)
+                    || (reach > 0.0 && behind_core(v, center, reach))
+            })
     }
 
     /// How many times too close for its level `key` sits, from the closest point of the block.
@@ -493,94 +512,4 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         // so a level-L block belongs past the reach of level L − 1.
         shape.lod_distance * (1u64 << key.level) as f64 * 0.5 / distance
     }
-}
-
-/// Whether the segment from `viewer` to `point` passes within `reach` of the centre between its
-/// ends: then any point within `core − reach` of `point` is cut off by a core of radius `core`.
-fn behind_core(viewer: DVec3, point: DVec3, reach: f64) -> bool {
-    let along = point - viewer;
-    let length = along.length_squared();
-    if !(length > 0.0) {
-        return false;
-    }
-    let t = -viewer.dot(along) / length;
-    t > 0.0 && t < 1.0 && (viewer + along * t).length() < reach
-}
-
-/// How far from the centre the ground can reach, on any axis.
-pub(crate) fn outer(shape: &Shape) -> f64 {
-    match shape.base {
-        Base::Sphere => (shape.radius + shape.relief).max(shape.reach),
-        Base::Plane => shape
-            .extent
-            .max(shape.relief)
-            .max(shape.depth)
-            .max(shape.reach),
-    }
-}
-
-/// The radius of a sphere around the centre that holds all the ground.
-pub(crate) fn bounding(shape: &Shape) -> f64 {
-    match shape.base {
-        Base::Sphere => (shape.radius + shape.relief).max(shape.reach),
-        Base::Plane => DVec3::new(shape.extent, shape.relief.max(shape.depth), shape.extent)
-            .length()
-            .max(shape.reach),
-    }
-}
-
-/// The coarsest level: the first whose block reaches past the ground from the centre.
-pub(crate) fn root_level(shape: &Shape) -> u8 {
-    let outer = outer(shape);
-    let mut level = 0;
-    while level < 62 && block_side(shape, level) < outer {
-        level += 1;
-    }
-    level
-}
-
-/// Whether a block holds any of the band between the deepest cave and the highest relief; a block
-/// wholly in the core or wholly in the sky is uniform and needs no slot.
-fn touches_shell(shape: &Shape, min: DVec3, max: DVec3) -> bool {
-    match shape.base {
-        Base::Sphere => {
-            let (near, far) = radial(min, max);
-            near <= shape.radius + shape.relief && far >= shape.radius - shape.depth
-        }
-        Base::Plane => {
-            let inside = |lo: f64, hi: f64| lo <= shape.extent && hi >= -shape.extent;
-            min.y <= shape.relief
-                && max.y >= -shape.depth
-                && inside(min.x, max.x)
-                && inside(min.z, max.z)
-        }
-    }
-}
-
-/// The nearest and farthest a box gets from the planet's centre.
-pub(crate) fn radial(min: DVec3, max: DVec3) -> (f64, f64) {
-    let near = DVec3::ZERO.clamp(min, max).length();
-    (near, min.abs().max(max.abs()).length())
-}
-
-/// The distance from the box to the nearest of `viewers`; infinite with none.
-pub(crate) fn nearest(viewers: &[DVec3], min: DVec3, max: DVec3) -> f64 {
-    viewers
-        .iter()
-        .map(|viewer| (viewer.clamp(min, max) - *viewer).length())
-        .fold(f64::INFINITY, f64::min)
-}
-
-pub(super) fn bounds(shape: &Shape, key: BlockKey) -> (DVec3, DVec3) {
-    let side = block_side(shape, key.level);
-    let min = key.cell.as_dvec3() * side;
-    (min, min + DVec3::splat(side))
-}
-
-fn block_side(shape: &Shape, level: u8) -> f64 {
-    voxel_size(shape, level) * BLOCK_SAMPLES as f64
-}
-
-pub(super) fn voxel_size(shape: &Shape, level: u8) -> f64 {
-    shape.voxel * (1u64 << level) as f64
 }

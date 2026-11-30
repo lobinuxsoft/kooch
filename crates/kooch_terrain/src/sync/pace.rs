@@ -4,6 +4,14 @@
 use std::time::{Duration, Instant};
 
 use super::PlanetStats;
+use crate::BlockKey;
+
+/// What the selection holds, logged with the pace.
+pub(super) struct Held<'a> {
+    /// Surface answers kept.
+    pub known: usize,
+    pub wanted: &'a [BlockKey],
+}
 
 #[derive(Default)]
 pub(super) struct Pace {
@@ -19,7 +27,7 @@ impl Pace {
         self.choose = self.choose.max(took);
     }
 
-    pub fn frame(&mut self, stats: &PlanetStats, changing: bool) {
+    pub fn frame(&mut self, stats: &PlanetStats, held: Held, changing: bool) {
         let now = Instant::now();
         let since = *self.since.get_or_insert(now);
         self.frames += 1;
@@ -28,6 +36,14 @@ impl Pace {
         }
         if changing {
             let gpu = stats.gpu.map(|g| g.mean).unwrap_or_default();
+            // Blocks per level, finest first: where the selection spends the pool.
+            let mut levels = [0u32; 32];
+            for key in held.wanted {
+                if let Some(n) = levels.get_mut(usize::from(key.level)) {
+                    *n += 1;
+                }
+            }
+            let top = levels.iter().rposition(|&n| n > 0).map_or(0, |i| i + 1);
             tracing::info!(
                 target: "kooch_terrain",
                 frames = self.frames,
@@ -39,6 +55,8 @@ impl Pace {
                 capacity = stats.capacity,
                 budget = stats.budget,
                 worst = stats.worst,
+                known = held.known,
+                levels = ?&levels[..top],
                 generate_ms = gpu.generate_ms,
                 count_ms = gpu.mesh_ms,
                 write_ms = gpu.write_ms,

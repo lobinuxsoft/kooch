@@ -68,6 +68,8 @@ pub(crate) struct Blocks {
     arena: arena::Arena,
     /// The region generation the rows and descriptors were written for.
     generation: Option<u32>,
+    /// Each planet's pose the rows were last placed from.
+    poses: Vec<Option<Pose>>,
 }
 
 /// What [`Blocks::draw`] reads of the frame.
@@ -341,13 +343,5 @@ impl Pose {
             origin,
             material: planet.planet.material,
         }
-    }
-
-    /// A block's matrix relative to the world origin, from its corner in the planet's space.
-    fn place(&self, corner: DVec3) -> Mat4 {
-        let (scale, rotation, _) = self.world.to_scale_rotation_translation();
-        let corner = self.at + self.world.as_dmat4().transform_vector3(corner);
-        let corner = corner - self.origin.from(Some(&self.cell));
-        Mat4::from_scale_rotation_translation(scale, rotation, corner.as_vec3())
     }
 }
