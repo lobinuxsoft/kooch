@@ -2,8 +2,15 @@
 
 use super::{BatchMean, COUNT_WORDS, Cuts, GpuTimes};
 
+/// Where the timestamps start: after every block's counts and the dropped writes' word, padded.
+pub(super) fn stamps_at(batch: u32) -> u64 {
+    crate::mesh::counts_bytes(batch) + 8
+}
+
 pub(super) struct Readback<'a> {
     pub bytes: &'a [u8],
+    /// Where the dropped writes' word sits, after every block's counts.
+    pub counted: u64,
     /// Where the timestamps start, after every block's counts.
     pub stamps: u64,
 }
@@ -24,6 +31,11 @@ impl Readback<'_> {
             self.word(entry + 8)?,
             self.word(entry + 12)?,
         ])
+    }
+
+    /// Writes the GPU dropped since the batch before.
+    pub fn dropped(&self) -> u32 {
+        self.word(self.counted).unwrap_or(0)
     }
 
     pub fn cuts(&self, b: usize) -> Option<Cuts> {

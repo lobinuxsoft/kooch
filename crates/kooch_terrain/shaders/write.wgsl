@@ -32,6 +32,8 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(5) var<storage, read_write> pool_meshlets: array<u32>;
 // Each sample's two layers and blend, packed by the generate pass (#1951).
 @group(0) @binding(6) var materials: texture_3d<u32>;
+// Blocks whose write found other sizes than their count; each one is a hole on screen.
+@group(0) @binding(7) var<storage, read_write> dropped: atomic<u32>;
 
 // Cell → its first vertex + 1 (15 bits) and whether it is multi (bit 15), two entries per word; 0
 // is no vertex. A multi cell's sheets take the vertices after its first.
@@ -383,6 +385,9 @@ fn write_main(
     }
     // Writing past what was counted would land in another mesh's ranges.
     if (workgroupUniformLoad(&fits) == 0u) {
+        if (lid == 0u) {
+            atomicAdd(&dropped, 1u);
+        }
         return;
     }
 

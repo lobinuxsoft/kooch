@@ -16,7 +16,7 @@ use super::mesh::{
 };
 use super::recent::{BatchMean, Recent};
 use super::seam::{OWN, Stale, near, touching};
-use readback::Readback;
+use readback::{Readback, stamps_at};
 
 mod readback;
 mod stamps;
@@ -122,6 +122,8 @@ pub struct Pipeline {
     times: Option<GpuTimes>,
     recent: Recent,
     meshed: u64,
+    /// Blocks whose write was dropped since the start: a nonzero count is holes (#2073).
+    dropped: u64,
     stamps: crate::StampBuffer,
 }
 
@@ -140,7 +142,7 @@ impl Pipeline {
         let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, MESH_BATCH)?;
         // A generated block counts all its meshes.
         let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32);
-        let size = counts_bytes(mesh.batch) + u64::from(QUERIES) * 8;
+        let size = stamps_at(mesh.batch) + u64::from(QUERIES) * 8;
         let flights = (0..RING)
             .map(|_| Flight {
                 staging: device.create_buffer(&wgpu::BufferDescriptor {
@@ -194,6 +196,7 @@ impl Pipeline {
             times: None,
             recent: Recent::default(),
             meshed: 0,
+            dropped: 0,
             stamps: crate::StampBuffer::new(device),
         })
     }
@@ -413,6 +416,11 @@ impl Pipeline {
         self.meshed
     }
 
+    /// Blocks whose write found other sizes than their count, since the start.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     fn send(
         &mut self,
         device: &wgpu::Device,
@@ -569,8 +577,12 @@ impl Pipeline {
         }
         let flight = &mut self.flights[at];
         flight.blocks = blocks;
-        let stamps = counts_bytes(self.mesh.batch);
-        encoder.copy_buffer_to_buffer(&self.mesh.counts, 0, &flight.staging, 0, stamps);
+        let counted = counts_bytes(self.mesh.batch);
+        encoder.copy_buffer_to_buffer(&self.mesh.counts, 0, &flight.staging, 0, counted);
+        // The writes since the batch before; cleared so each readback holds only its own.
+        encoder.copy_buffer_to_buffer(&self.mesh.dropped, 0, &flight.staging, counted, 4);
+        encoder.clear_buffer(&self.mesh.dropped, 0, None);
+        let stamps = stamps_at(self.mesh.batch);
         if let Some((set, resolve)) = &self.timer {
             encoder.resolve_query_set(set, 0..QUERIES, resolve, 0);
             encoder.copy_buffer_to_buffer(resolve, 0, &flight.staging, stamps, resolve.size());
@@ -616,8 +628,10 @@ impl Pipeline {
         };
         let read = Readback {
             bytes: &bytes,
-            stamps: counts_bytes(self.mesh.batch),
+            counted: counts_bytes(self.mesh.batch),
+            stamps: stamps_at(self.mesh.batch),
         };
+        self.dropped += u64::from(read.dropped());
         if self.timer.is_some() {
             let mut times = read.times(self.period_ns, blocks.len() as u32);
             times.mean = self.recent.push(times);

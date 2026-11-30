@@ -138,6 +138,8 @@ pub struct MeshPass {
     write_layout: wgpu::BindGroupLayout,
     counting: wgpu::Buffer,
     pub(super) counts: wgpu::Buffer,
+    /// Writes dropped since the last batch's readback took it; one word.
+    pub(super) dropped: wgpu::Buffer,
     /// Grown to the largest frame of writes seen.
     jobs: Option<wgpu::Buffer>,
     pub(super) batch: u32,
@@ -176,6 +178,13 @@ impl MeshPass {
                 "kooch_terrain::mesh::counts",
                 counts_bytes(batch),
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            ),
+            dropped: buffer(
+                "kooch_terrain::mesh::dropped",
+                4,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
             ),
             jobs: None,
             batch,
@@ -256,6 +265,7 @@ impl MeshPass {
                     binding: MATERIALS,
                     resource: wgpu::BindingResource::TextureView(atlas.material_view()),
                 },
+                entry(DROPPED, &self.dropped),
             ],
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -276,9 +286,11 @@ impl MeshPass {
 
 /// Where the write pass reads each sample's material (#1951). Mirrors `materials` in `write.wgsl`.
 const MATERIALS: u32 = 6;
+/// Mirrors `dropped` in `write.wgsl`.
+const DROPPED: u32 = 7;
 
 /// A pipeline over `nets.wgsl` + `source`: the atlas, one read-only job buffer, then `outputs`
-/// read-write buffers, and the material atlas when it `paints`.
+/// read-write buffers, and the material atlas and drop count when it `paints`.
 fn pipeline(
     device: &wgpu::Device,
     source: &str,
@@ -322,6 +334,7 @@ fn pipeline(
             },
             count: None,
         });
+        entries.push(storage(DROPPED, false));
     }
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(entry_point),

@@ -69,6 +69,8 @@ pub struct PlanetStats {
     pub waiting: u32,
     pub in_flight: u32,
     pub meshed: u64,
+    /// Blocks whose write was dropped for not matching its count; each is a hole (#2073).
+    pub dropped: u64,
     pub triangles: u64,
     /// Over `triangles`, how full the mesher fills them (#1935).
     pub meshlets: u64,
@@ -422,6 +424,7 @@ pub fn sync_planets(resources: &mut Resources) {
         waiting: state.terrain.as_ref().map_or(0, |t| t.waiting() as u32),
         in_flight: state.terrain.as_ref().map_or(0, |t| t.in_flight() as u32),
         meshed: state.terrain.as_ref().map_or(0, Pipeline::meshed),
+        dropped: state.terrain.as_ref().map_or(0, Pipeline::dropped),
         triangles: blocks.triangles(),
         meshlets: blocks.meshlets(),
         gpu: state.terrain.as_ref().and_then(Pipeline::times),
