@@ -9,23 +9,23 @@ struct CountJob {
 }
 
 @group(0) @binding(1) var<storage, read> jobs: array<CountJob>;
-// Per block: vertices, meshlets, meshlet vertices, triangle bytes, each region's cuts, then which
-// of its children and itself may hold surface.
+// Per block: vertices, meshlets, meshlet vertices, triangle bytes, each region's cuts, which of its
+// children and itself may hold surface, then its 64 grandchildren and 512 great-grandchildren.
 @group(0) @binding(2) var<storage, read_write> counts: array<u32>;
 
-const COUNT_WORDS: u32 = 21u;
+const COUNT_WORDS: u32 = 39u;
 // How near, in voxels, a sample proves surface may pass between samples: half a cell's diagonal,
 // with GDVoxelTerrain's 1.75 for generators steeper than a distance (#2073).
 const MARGIN: f32 = 1.52;
-// The block's samples, 1 to 17, and each child's half of them.
-const SPAN: u32 = 17u;
+// Great-grandchildren, each a 2-cell eighth of the tile on every axis (#2076).
+const GREATS: u32 = 512u;
 
 var<workgroup> totals: array<atomic<u32>, 4>;
-// Per region, children 0..8 then the block itself (bit 8): a sample near the surface, one inside,
-// one outside.
-var<workgroup> nears: atomic<u32>;
-var<workgroup> insides: atomic<u32>;
-var<workgroup> outsides: atomic<u32>;
+// Per great-grandchild, by hierarchical index (child · 64 + grandchild · 8 + its own octant): a
+// sample near the surface, one inside, one outside.
+var<workgroup> nears: array<atomic<u32>, 16>;
+var<workgroup> insides: array<atomic<u32>, 16>;
+var<workgroup> outsides: array<atomic<u32>, 16>;
 // Per cell, whether it holds two sheets or more (#2073): 5832 bits.
 var<workgroup> multi: array<atomic<u32>, 183>;
 
@@ -47,10 +47,10 @@ fn count_main(
     if (lid < 4u) {
         atomicStore(&totals[lid], 0u);
     }
-    if (lid == 0u) {
-        atomicStore(&nears, 0u);
-        atomicStore(&insides, 0u);
-        atomicStore(&outsides, 0u);
+    if (lid < 16u) {
+        atomicStore(&nears[lid], 0u);
+        atomicStore(&insides[lid], 0u);
+        atomicStore(&outsides[lid], 0u);
     }
     for (var w = lid; w < 183u; w += WORKGROUP) {
         atomicStore(&multi[w], 0u);
@@ -70,17 +70,27 @@ fn count_main(
             }
         }
     }
-    for (var i = lid; i < SPAN * SPAN * SPAN; i += WORKGROUP) {
-        let s = vec3<u32>(i % SPAN, (i / SPAN) % SPAN, i / (SPAN * SPAN)) + vec3<u32>(1u);
-        let v = own(s);
-        let regions = regions_of(s);
-        if (abs(v) < MARGIN) {
-            atomicOr(&nears, regions);
+    // A region at a time, its whole cells' corners: no atomic per sample.
+    for (var r = lid; r < GREATS; r += WORKGROUP) {
+        let first = vec3<u32>(1u) + 2u * eighth(r);
+        var near = false;
+        var inside = false;
+        var outside = false;
+        for (var i = 0u; i < 27u; i++) {
+            let v = own(first + vec3<u32>(i % 3u, (i / 3u) % 3u, i / 9u));
+            near = near || abs(v) < MARGIN;
+            inside = inside || v < 0.0;
+            outside = outside || !(v < 0.0);
         }
-        if (v < 0.0) {
-            atomicOr(&insides, regions);
-        } else {
-            atomicOr(&outsides, regions);
+        let bit = 1u << (r & 31u);
+        if (near) {
+            atomicOr(&nears[r >> 5u], bit);
+        }
+        if (inside) {
+            atomicOr(&insides[r >> 5u], bit);
+        }
+        if (outside) {
+            atomicOr(&outsides[r >> 5u], bit);
         }
     }
     workgroupBarrier();
@@ -100,21 +110,52 @@ fn count_main(
         counts[block * COUNT_WORDS + lid] = atomicLoad(&totals[lid]);
     }
     if (lid == 0u) {
-        let crossed = atomicLoad(&insides) & atomicLoad(&outsides);
-        counts[block * COUNT_WORDS + 20u] = atomicLoad(&nears) | crossed;
+        write_surface(block);
     }
 }
 
-// The children whose samples `s` is one of, and the block (bit 8). Sample 9 is in both halves.
-fn regions_of(s: vec3<u32>) -> u32 {
-    var out = 1u << 8u;
-    for (var child = 0u; child < 8u; child++) {
-        var inside = true;
-        for (var a = 0u; a < 3u; a++) {
-            let high = ((child >> a) & 1u) != 0u;
-            inside = inside && select(s[a] <= 9u, s[a] >= 9u, high);
-        }
-        out |= select(0u, 1u << child, inside);
+// Where great-grandchild `r` starts, in 2-cell eighths of the tile: each level's octant bit per axis.
+fn eighth(r: u32) -> vec3<u32> {
+    var e = vec3<u32>(0u);
+    for (var a = 0u; a < 3u; a++) {
+        e[a] = 4u * ((r >> (6u + a)) & 1u) + 2u * ((r >> (3u + a)) & 1u) + ((r >> a) & 1u);
+    }
+    return e;
+}
+
+// Bit j: whether byte j of `v` has a bit set. A level's region is the next finer one's byte.
+fn bytes_any(v: u32) -> u32 {
+    var out = 0u;
+    for (var j = 0u; j < 4u; j++) {
+        out |= select(0u, 1u << j, ((v >> (8u * j)) & 0xffu) != 0u);
     }
     return out;
+}
+
+// Surface where a sample is near it, or where one is inside and another outside.
+fn holds(near: u32, inside: u32, outside: u32) -> u32 {
+    return near | (inside & outside);
+}
+
+// Word 20: children 0..8 and the block (bit 8); 21-22 the grandchildren; 23-38 the great ones.
+fn write_surface(block: u32) {
+    let base = block * COUNT_WORDS;
+    var grand = array<vec3<u32>, 2>(vec3<u32>(0u), vec3<u32>(0u));
+    for (var w = 0u; w < 16u; w++) {
+        let n = atomicLoad(&nears[w]);
+        let i = atomicLoad(&insides[w]);
+        let o = atomicLoad(&outsides[w]);
+        counts[base + 23u + w] = holds(n, i, o);
+        let shift = 4u * (w & 7u);
+        grand[w >> 3u] |= vec3<u32>(bytes_any(n), bytes_any(i), bytes_any(o)) << vec3<u32>(shift);
+    }
+    var child = vec3<u32>(0u);
+    for (var k = 0u; k < 2u; k++) {
+        counts[base + 21u + k] = holds(grand[k].x, grand[k].y, grand[k].z);
+        child |= vec3<u32>(bytes_any(grand[k].x), bytes_any(grand[k].y), bytes_any(grand[k].z))
+            << vec3<u32>(4u * k);
+    }
+    let children = holds(child.x, child.y, child.z);
+    let whole = holds(u32(child.x != 0u), u32(child.y != 0u), u32(child.z != 0u));
+    counts[base + 20u] = children | (whole << 8u);
 }

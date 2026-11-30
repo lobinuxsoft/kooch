@@ -19,8 +19,8 @@ const NETS_WGSL: &str = concat!(
 const COUNT_WGSL: &str = include_str!("../shaders/count.wgsl");
 const WRITE_WGSL: &str = include_str!("../shaders/write.wgsl");
 
-/// Words the count pass gives a block: vertices, meshlets, meshlet vertices, triangle bytes.
-pub(super) const COUNT_WORDS: u64 = 21;
+/// Words the count pass gives a block: its four counts, its regions' cuts and its surface answers.
+pub(super) const COUNT_WORDS: u64 = 39;
 
 /// Workgroup memory the write pass declares, summed by hand from `write.wgsl` + `nets.wgsl`. wgpu
 /// does not check a shader against the device's limit, so the terrain does (#1938).

@@ -27,7 +27,7 @@ use kooch_render::meshlet::GpuMeshes;
 use crate::component::Terrain;
 use crate::draw::{Blocks, Frame};
 use crate::eval::Generator;
-use crate::lod::{Base, root_level};
+use crate::lod::{Base, deep_level, root_level};
 use crate::rerun::{Inputs, Rerun};
 use crate::roster::{Roster, Signature};
 use crate::sight::Cone;
@@ -96,7 +96,8 @@ pub struct PlanetTerrain {
     wanted: Vec<BlockKey>,
     /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
     split: HashSet<BlockKey>,
-    /// Blocks the GPU counted, or whose parent's count answered; only [`known::KNOWN_CAP`] drops one.
+    /// What each counted block answered for itself and three levels under it; only
+    /// [`known::KNOWN_CAP`] drops one.
     known: HashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
@@ -282,6 +283,7 @@ pub fn sync_planets(resources: &mut Resources) {
                 false => {
                     let frame = state.frame;
                     let roots: Vec<u8> = state.planets.shape.iter().map(root_level).collect();
+                    let deeps: Vec<u8> = state.planets.shape.iter().map(deep_level).collect();
                     let started = std::time::Instant::now();
                     let worst = choose_lods(
                         &state.planets,
@@ -291,7 +293,9 @@ pub fn sync_planets(resources: &mut Resources) {
                             let planet = key.planet as usize;
                             let revision = revisions.get(planet).copied();
                             let root = roots.get(planet).copied().unwrap_or(0);
-                            answer(&mut state.known, &state.pool, key, revision, root, frame)
+                            let deep = deeps.get(planet).copied().unwrap_or(u8::MAX);
+                            let levels = (root, deep);
+                            answer(&mut state.known, &state.pool, key, revision, levels, frame)
                         },
                         |key| state.split.contains(&key),
                         &mut state.wanted,

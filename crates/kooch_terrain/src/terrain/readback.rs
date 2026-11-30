@@ -7,6 +7,34 @@ pub(super) fn stamps_at(batch: u32) -> u64 {
     crate::mesh::counts_bytes(batch) + 8
 }
 
+const SURFACE_WORDS: usize = 19;
+
+/// Which blocks under a counted one may hold surface, from its own samples (#2076). Word 0: its
+/// children and itself (bit 8); 1-2: its grandchildren; 3-18: its great-grandchildren. A
+/// descendant's bit is its octants from the coarsest, `child · 8 + grandchild` and so on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Surface(pub [u32; SURFACE_WORDS]);
+
+impl Surface {
+    /// Whether the block itself may hold surface.
+    pub fn whole(&self) -> bool {
+        self.0[0] & 0x100 != 0
+    }
+
+    /// Whether the descendant `depth` levels down (1 to 3) at `index` may hold surface; `None`
+    /// past what one tile answers.
+    pub fn below(&self, depth: u8, index: u32) -> Option<bool> {
+        let first = match depth {
+            1 if index < 8 => 0,
+            2 if index < 64 => 1,
+            3 if index < 512 => 3,
+            _ => return None,
+        };
+        let word = self.0.get(first + index as usize / 32)?;
+        Some(word >> (index % 32) & 1 != 0)
+    }
+}
+
 pub(super) struct Readback<'a> {
     pub bytes: &'a [u8],
     /// Where the dropped writes' word sits, after every block's counts.
@@ -38,10 +66,14 @@ impl Readback<'_> {
         self.word(self.counted).unwrap_or(0)
     }
 
-    /// Which of block `b`'s children may hold surface, and the block itself in bit 8 (#2073).
-    pub fn surface(&self, b: usize) -> Option<u16> {
-        let word = self.word(b as u64 * COUNT_WORDS * 4 + 80)?;
-        Some((word & 0x1ff) as u16)
+    /// Which of block `b` and its descendants may hold surface (#2073).
+    pub fn surface(&self, b: usize) -> Option<Surface> {
+        let entry = b as u64 * COUNT_WORDS * 4 + 80;
+        let mut words = [0; SURFACE_WORDS];
+        for (k, word) in words.iter_mut().enumerate() {
+            *word = self.word(entry + k as u64 * 4)?;
+        }
+        Some(Surface(words))
     }
 
     pub fn cuts(&self, b: usize) -> Option<Cuts> {

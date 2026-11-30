@@ -64,6 +64,18 @@ pub(crate) fn root_level(shape: &Shape) -> u8 {
     level
 }
 
+/// The finest level whose block is twice as tall as the band between the deepest cave and the
+/// highest relief: a deep answer wastes at most half a block a column there. Finer, its margin
+/// admits the empty blocks above and below the ground: 7.5k level-0 blocks for 2.7k (#2076).
+pub(crate) fn deep_level(shape: &Shape) -> u8 {
+    let band = shape.relief + shape.depth;
+    let mut level = 0;
+    while level < 62 && block_side(shape, level) < 2.0 * band {
+        level += 1;
+    }
+    level
+}
+
 /// Whether a block holds any of the band between the deepest cave and the highest relief; a block
 /// wholly in the core or wholly in the sky is uniform and needs no slot.
 pub(super) fn touches_shell(shape: &Shape, min: DVec3, max: DVec3) -> bool {

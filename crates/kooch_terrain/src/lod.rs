@@ -14,7 +14,9 @@ use crate::sight::Cone;
 mod shell;
 
 use shell::{behind_core, beyond_horizon, block_side, touches_shell};
-pub(crate) use shell::{bounding, bounds, nearest, outer, radial, root_level, voxel_size};
+pub(crate) use shell::{
+    bounding, bounds, deep_level, nearest, outer, radial, root_level, voxel_size,
+};
 
 /// How much a block split last frame overstates its error: it merges back only once it is well under
 /// the target, so a block at the threshold does not split and merge on alternate frames.
