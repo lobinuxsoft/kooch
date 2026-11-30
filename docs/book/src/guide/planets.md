@@ -108,6 +108,10 @@ Two limits keep the ground smooth:
 - **`distortion` folds.** A warp strong enough to fold the noise onto itself leaves knife ridges in
   the field, which no shading hides. Raise it a little at a time.
 
+The ground is meshed with dual marching cubes: a voxel that two surfaces pass through, such as a
+wall or a cave ceiling thinner than one voxel, keeps a vertex for each, so the wall stays two faces
+instead of pinching shut. Corners come out rounded: a sharp edge needs about two voxels to read.
+
 ## What the ground is made of
 
 The generator also says what the ground is made of: grass, rock, snow. Each layer is a **Layer** node

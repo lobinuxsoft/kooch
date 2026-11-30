@@ -15,8 +15,9 @@ const RADIUS: f64 = 6.0;
 #[test]
 fn both_passes_validate() {
     for source in [COUNT_WGSL, WRITE_WGSL] {
-        let module = naga::front::wgsl::parse_str(&format!("{NETS_WGSL}\n{source}"))
-            .unwrap_or_else(|why| panic!("{why}"));
+        let module =
+            naga::front::wgsl::parse_str(&format!("{}{NETS_WGSL}\n{source}", crate::dmc::wgsl()))
+                .unwrap_or_else(|why| panic!("{why}"));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),

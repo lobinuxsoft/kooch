@@ -15,6 +15,12 @@ struct CountJob {
 const COUNT_WORDS: u32 = 20u;
 
 var<workgroup> totals: array<atomic<u32>, 4>;
+// Per cell, whether it holds two sheets or more (#2073): 5832 bits.
+var<workgroup> multi: array<atomic<u32>, 183>;
+
+fn is_multi(i: u32) -> bool {
+    return ((atomicLoad(&multi[i >> 5u]) >> (i & 31u)) & 1u) != 0u;
+}
 
 @compute @workgroup_size(256)
 fn count_main(
@@ -30,6 +36,9 @@ fn count_main(
     if (lid < 4u) {
         atomicStore(&totals[lid], 0u);
     }
+    for (var w = lid; w < 183u; w += WORKGROUP) {
+        atomicStore(&multi[w], 0u);
+    }
     clear_edges(lid);
     workgroupBarrier();
     mark_edges(lid);
@@ -38,9 +47,14 @@ fn count_main(
     workgroupBarrier();
     for (var i = lid; i < CELL_COUNT; i += WORKGROUP) {
         if (has_vertex(cell_of(i))) {
-            atomicAdd(&totals[0], 1u);
+            let n = cell_sheets(cell_of(i));
+            atomicAdd(&totals[0], n);
+            if (n > 1u) {
+                atomicOr(&multi[i >> 5u], 1u << (i & 31u));
+            }
         }
     }
+    workgroupBarrier();
     if (lid < REGIONS) {
         var cuts = vec2<u32>(0u);
         let p = plan(lid, &cuts);

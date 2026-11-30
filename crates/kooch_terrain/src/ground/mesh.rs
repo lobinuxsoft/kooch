@@ -1,10 +1,11 @@
-//! Surface nets of one block on the CPU, as `nets.wgsl` does it for a block whose neighbours are
-//! all of its level: the same corners, the same vertex in f32, the same quads. Collision near a body is
+//! Dual marching cubes of one block on the CPU, as `nets.wgsl` does it for a block whose neighbours
+//! are all of its level: the same corners, the same sheets and vertices in f32, the same quads. Collision near a body is
 //! level 0 all around it, so the seams to coarser leaves never arise.
 
 use glam::Vec3;
 
 use crate::TILE_SAMPLES;
+use crate::dmc;
 
 const TILE: usize = TILE_SAMPLES as usize;
 /// Cells between the tile's samples; a cell's corners are samples `c..=c + 1`.
@@ -39,8 +40,11 @@ pub fn mesh_block(samples: &[f32], voxel: f32) -> GroundMesh {
                     if (a < 0.0) == (b < 0.0) {
                         continue;
                     }
-                    let q =
-                        quad(s, axis).map(|c| cell_vertex(c, &at, &mut vertex, &mut mesh, voxel));
+                    let q = quad(s, axis).map(|c| {
+                        let first = cell_vertex(c, &at, &mut vertex, &mut mesh, voxel);
+                        let k = (0..3).fold(0, |k, a| k | ((s[a] - c[a]) << a));
+                        first + dmc::sheet(dmc::TABLE[cell_case(c, &at)], dmc::edge(k, axis))
+                    });
                     // Starting inside, the surface faces +axis; outside, the other way.
                     mesh.indices.extend(match a < 0.0 {
                         true => [[q[0], q[1], q[2]], [q[0], q[2], q[3]]],
@@ -65,6 +69,15 @@ fn quad(s: [usize; 3], axis: usize) -> [[usize; 3]; 4] {
     [step(s, 1, 1), step(s, 0, 1), s, step(s, 1, 0)]
 }
 
+fn corners(c: [usize; 3], at: &impl Fn([usize; 3]) -> f32) -> [f32; 8] {
+    std::array::from_fn(|k| at([c[0] + (k & 1), c[1] + ((k >> 1) & 1), c[2] + (k >> 2)]))
+}
+
+fn cell_case(c: [usize; 3], at: &impl Fn([usize; 3]) -> f32) -> usize {
+    dmc::case(corners(c, at))
+}
+
+/// The first of cell `c`'s vertices, one a sheet, placed the first time a quad reaches it.
 fn cell_vertex(
     c: [usize; 3],
     at: &impl Fn([usize; 3]) -> f32,
@@ -74,18 +87,21 @@ fn cell_vertex(
 ) -> u32 {
     let i = c[0] + CELLS * (c[1] + CELLS * c[2]);
     if vertex[i] == NONE {
-        let v: [f32; 8] =
-            std::array::from_fn(|k| at([c[0] + (k & 1), c[1] + ((k >> 1) & 1), c[2] + (k >> 2)]));
+        let v = corners(c, at);
+        let word = dmc::TABLE[dmc::case(v)];
         let cell = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32);
         vertex[i] = mesh.vertices.len() as u32;
         // Sample 1 is the block's corner.
-        mesh.vertices.push((cell + place(v) - Vec3::ONE) * voxel);
+        for sheet in 0..dmc::sheets(word).max(1) {
+            mesh.vertices
+                .push((cell + place(v, word, sheet) - Vec3::ONE) * voxel);
+        }
     }
     vertex[i]
 }
 
-/// `place` in `nets.wgsl`, position only: the crossings' mean.
-fn place(v: [f32; 8]) -> Vec3 {
+/// `place` in `nets.wgsl`, position only: the mean of the crossings of `sheet`.
+fn place(v: [f32; 8], word: u32, sheet: u32) -> Vec3 {
     let (mut mass, mut count) = (Vec3::ZERO, 0.0_f32);
     for k in 0..8 {
         for axis in 0..3 {
@@ -94,7 +110,7 @@ fn place(v: [f32; 8]) -> Vec3 {
                 continue;
             }
             let (a, b) = (v[k], v[k | bit]);
-            if (a < 0.0) == (b < 0.0) {
+            if (a < 0.0) == (b < 0.0) || dmc::sheet(word, dmc::edge(k, axis)) != sheet {
                 continue;
             }
             let mut p = Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, (k >> 2) as f32);

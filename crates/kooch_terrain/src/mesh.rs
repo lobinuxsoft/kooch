@@ -13,6 +13,7 @@ mod tests;
 
 const NETS_WGSL: &str = concat!(
     include_str!("../shaders/nets.wgsl"),
+    include_str!("../shaders/dmc.wgsl"),
     include_str!("../shaders/pack.wgsl")
 );
 const COUNT_WGSL: &str = include_str!("../shaders/count.wgsl");
@@ -23,7 +24,7 @@ pub(super) const COUNT_WORDS: u64 = 20;
 
 /// Workgroup memory the write pass declares, summed by hand from `write.wgsl` + `nets.wgsl`. wgpu
 /// does not check a shader against the device's limit, so the terrain does (#1938).
-pub(super) const WRITE_SHARED_BYTES: u32 = 30_600;
+pub(super) const WRITE_SHARED_BYTES: u32 = 30_680;
 
 /// Per inner region, the bricks its meshlets start at: what the count pass packed, so the write
 /// pass does not pack again (#1938).
@@ -333,7 +334,9 @@ fn pipeline(
     });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(entry_point),
-        source: wgpu::ShaderSource::Wgsl(format!("{NETS_WGSL}\n{source}").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            format!("{}{NETS_WGSL}\n{source}", crate::dmc::wgsl()).into(),
+        ),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(entry_point),

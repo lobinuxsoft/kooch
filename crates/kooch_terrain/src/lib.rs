@@ -10,6 +10,7 @@
 mod atlas;
 mod budget;
 mod component;
+mod dmc;
 mod draw;
 mod eval;
 mod field;

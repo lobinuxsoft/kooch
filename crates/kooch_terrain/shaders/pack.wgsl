@@ -193,3 +193,36 @@ fn pack_row(slot: u32, row0: vec3<u32>, r: u32, cells: u32, add: bool) -> u32 {
     }
     return fresh;
 }
+
+// A meshlet's vertices per cell (#2073): its widest cell's sheets. Sheet `p` of a cell is meshlet
+// vertex `rank + p × cells`, so a meshlet with no multi cell is laid out as before.
+fn widest(origin: vec3<u32>, slot: u32) -> u32 {
+    var most = 1u;
+    for (var w = 0u; w < PACK_WORDS; w++) {
+        var word = masks[slot][w];
+        while (word != 0u) {
+            let bit = w * 32u + countTrailingZeros(word);
+            word &= word - 1u;
+            let c = origin - vec3<u32>(1u) + vec3<u32>(bit % 9u, (bit / 9u) % 9u, bit / 81u);
+            if (is_multi(cell_index(c))) {
+                most = max(most, cell_sheets(c));
+            }
+        }
+    }
+    return most;
+}
+
+// `widest` over a patch's mask.
+fn patch_widest(r: Region, mask: ptr<function, array<u32, 4>>) -> u32 {
+    var most = 1u;
+    for (var bit = 0u; bit < bits(r); bit++) {
+        if ((((*mask)[bit >> 5u] >> (bit & 31u)) & 1u) == 0u) {
+            continue;
+        }
+        let c = bit_cell(bit, r);
+        if (is_multi(cell_index(c))) {
+            most = max(most, cell_sheets(c));
+        }
+    }
+    return most;
+}
