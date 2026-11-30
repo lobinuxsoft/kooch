@@ -38,6 +38,12 @@ impl Readback<'_> {
         self.word(self.counted).unwrap_or(0)
     }
 
+    /// Which of block `b`'s children may hold surface, and the block itself in bit 8 (#2073).
+    pub fn surface(&self, b: usize) -> Option<u16> {
+        let word = self.word(b as u64 * COUNT_WORDS * 4 + 80)?;
+        Some((word & 0x1ff) as u16)
+    }
+
     pub fn cuts(&self, b: usize) -> Option<Cuts> {
         let entry = b as u64 * COUNT_WORDS * 4 + 16;
         let mut cuts = [0; 16];

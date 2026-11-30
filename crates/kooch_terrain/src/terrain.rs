@@ -56,6 +56,8 @@ pub struct CountedBlock {
     /// The neighbours it was counted with, which its write must use too.
     pub near: Near,
     pub cuts: Cuts,
+    /// Which children may hold surface, and the block itself in bit 8, from its tile (#2073).
+    pub surface: u16,
     pub part: Part,
     /// The pool change it answers; see [`Pipeline::frontier`].
     pub epoch: u64,
@@ -661,8 +663,8 @@ impl Pipeline {
             let Some(shape) = planets.shape.get(key.planet as usize) else {
                 continue;
             };
-            match read.counts(b).zip(read.cuts(b)) {
-                Some((counts, cuts)) => {
+            match (read.counts(b), read.cuts(b), read.surface(b)) {
+                (Some(counts), Some(cuts), Some(surface)) => {
                     self.meshed += 1;
                     out.push(CountedBlock {
                         slot,
@@ -673,11 +675,12 @@ impl Pipeline {
                         sizes: sizes_of(counts),
                         near,
                         cuts,
+                        surface,
                         part,
                         epoch,
                     });
                 }
-                None => self.backlog.retry(slot),
+                _ => self.backlog.retry(slot),
             }
         }
         drop(bytes);

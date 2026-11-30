@@ -178,13 +178,6 @@ fn point_input(shape: &Shape, point: DVec3, planet: u32, slope: f64) -> PlanetVa
     }
 }
 
-/// Whether a block whose samples the generator bounds by `range` can hold surface. The GPU stores
-/// `sdf / voxel` in f16, so a value within a hair of zero may land on either side.
-pub(crate) fn may_cross(range: Option<(f64, f64)>, voxel: f64) -> bool {
-    let margin = voxel * 1e-4;
-    range.is_none_or(|(lo, hi)| lo <= margin && hi >= -margin)
-}
-
 /// `PlanetInput` as intervals, by member name.
 struct PlanetValue {
     position: [Num; 3],

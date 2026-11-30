@@ -198,10 +198,9 @@ impl View {
 /// Writes into `out` the blocks to keep resident — at most `capacity` — and returns the worst
 /// error left, as in `Refine::error`, over blocks the budget kept from splitting.
 ///
-/// `surface(key, min, max)` is the generator's answer to "can this block hold surface?": false
-/// for a block it proves uniform (all rock or all air), which then takes no slot; `None` while it
-/// is still being bounded, which keeps the parent a leaf this pass (#2061). Zylann answers it with
-/// interval range analysis of the graph. `split(key)` says whether the block was split last frame,
+/// `surface(key, min, max)` answers "can this block hold surface?": false for a block found uniform
+/// (all rock or all air), which then takes no slot; `None` until its parent's count answers, which
+/// keeps the parent a leaf this pass. The counts answer on the GPU from each tile (#2073). `split(key)` says whether the block was split last frame,
 /// for the hysteresis.
 pub fn choose_lods(
     planets: &Planets,
@@ -420,7 +419,7 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
     }
 
     /// The children of a block that can hold surface; `None` while any is unanswered. All eight
-    /// are asked either way, so they are bounded together.
+    /// are asked either way, so they are answered together.
     fn children(&mut self, shape: &Shape, key: BlockKey) -> Option<([BlockKey; 8], usize)> {
         let mut out = [key; 8];
         let mut count = 0;

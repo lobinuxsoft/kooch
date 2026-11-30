@@ -1,6 +1,6 @@
 use glam::{DVec3, IVec3, Vec3};
 
-use super::{Generator, may_cross};
+use super::Generator;
 use crate::generate::{GeneratePass, Job};
 use crate::lod::{bounds, voxel_size};
 use crate::test_device::{read_tile, try_acquire};
@@ -109,11 +109,8 @@ fn a_sphere_is_bounded() {
     let ground = key_at(&shape, DVec3::new(0.0, 200.0, 0.0));
     let up = tile_range(&generator, &shape, sky).unwrap();
     assert!(up.0 > 0.0, "{up:?}");
-    assert!(!may_cross(Some(up), shape.voxel));
-    assert!(may_cross(
-        tile_range(&generator, &shape, ground),
-        shape.voxel
-    ));
+    let across = tile_range(&generator, &shape, ground).unwrap();
+    assert!(across.0 <= 0.0 && across.1 >= 0.0, "{across:?}");
 }
 
 /// Every sample the GPU generates lies in the range the CPU bounds its tile by; a block the

@@ -56,7 +56,7 @@ impl Rerun {
         self.worst = worst;
     }
 
-    /// Blocks were bounded or proved empty, which changes what the selection keeps.
+    /// Counts answered which blocks can hold surface, which changes what the selection keeps.
     pub fn force(&mut self) {
         self.forced = true;
     }

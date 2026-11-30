@@ -4,7 +4,7 @@
 //! 🔴 Runs where the frame is drawn, never where it is simulated: the editor's remote host has no
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
-mod bounder;
+mod known;
 mod pace;
 mod ray;
 mod stack;
@@ -32,29 +32,17 @@ use crate::rerun::{Inputs, Rerun};
 use crate::roster::{Roster, Signature};
 use crate::sight::Cone;
 use crate::stamp::Stack;
-use bounder::{Bounder, Twins, learn, trim};
+use known::{Known, answer, learn, trim};
 pub use ray::{GroundHit, ground_hit_without, ground_hits};
 use twin::{joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields};
 
 use crate::{
-    BARE_SPHERE, BlockKey, BlockPool, CountedBlock, DEFAULT_CAPACITY, Leaves, Limits, Part,
-    Pipeline, Planets, Residency, Shape, View, choose_lods,
+    BARE_SPHERE, BlockKey, BlockPool, CountedBlock, DEFAULT_CAPACITY, Leaves, Limits, Pipeline,
+    Planets, Residency, Shape, View, choose_lods,
 };
 
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
 const FLOOR: u32 = 64;
-
-/// Whether a block can hold surface, as the generator's range or its count answered.
-#[derive(Clone, Copy)]
-struct Known {
-    /// Its planet's revision when answered.
-    revision: u32,
-    /// The last frame the selection asked.
-    seen: u32,
-    surface: bool,
-    /// A stamp edit reached it: still answered with, so nothing flickers, until bounded again.
-    stale: bool,
-}
 
 /// What the planets cost this frame, for whatever shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -106,7 +94,7 @@ pub struct PlanetTerrain {
     wanted: Vec<BlockKey>,
     /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
     split: HashSet<BlockKey>,
-    /// Blocks the generator bounded or the GPU counted; only an edit or [`bounder::KNOWN_CAP`] drops one.
+    /// Blocks the GPU counted, or whose parent's count answered; only [`known::KNOWN_CAP`] drops one.
     known: HashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
@@ -128,7 +116,6 @@ pub struct PlanetTerrain {
     broken: bool,
     meshed: Vec<CountedBlock>,
     rerun: Rerun,
-    bounder: Bounder,
     pace: pace::Pace,
     pub(crate) blocks: Blocks,
 }
@@ -163,7 +150,6 @@ impl Default for PlanetTerrain {
             broken: false,
             meshed: Vec::new(),
             rerun: Rerun::default(),
-            bounder: Bounder::default(),
             pace: pace::Pace::default(),
             blocks: Blocks::default(),
         }
@@ -268,7 +254,6 @@ pub fn sync_planets(resources: &mut Resources) {
     let revisions: Vec<u32> = (0..state.planets.len() as u32)
         .map(|p| state.terrain.as_ref().map_or(0, |t| t.revision(p)))
         .collect();
-    learn(&mut state, &revisions);
     let inputs = Inputs {
         planets: &state.planets,
         view: &view,
@@ -287,34 +272,22 @@ pub fn sync_planets(resources: &mut Resources) {
                 }
                 false => {
                     let frame = state.frame;
+                    let roots: Vec<u8> = state.planets.shape.iter().map(root_level).collect();
                     let started = std::time::Instant::now();
                     let worst = choose_lods(
                         &state.planets,
                         &view,
                         budget,
-                        |key, min, max| {
-                            let revision = revisions.get(key.planet as usize).copied();
-                            let Some(known) = state.known.get_mut(&key) else {
-                                state.bounder.ask(key, min, max);
-                                return None;
-                            };
-                            known.seen = frame;
-                            // An outdated answer stands in for its own replacement.
-                            if Some(known.revision) != revision || known.stale {
-                                state.bounder.ask(key, min, max);
-                            }
-                            Some(known.surface)
+                        |key, _, _| {
+                            let planet = key.planet as usize;
+                            let revision = revisions.get(planet).copied();
+                            let root = roots.get(planet).copied().unwrap_or(0);
+                            answer(&mut state.known, &state.pool, key, revision, root, frame)
                         },
                         |key| state.split.contains(&key),
                         &mut state.wanted,
                     );
                     state.pace.chose(started.elapsed());
-                    state.bounder.send(&Twins {
-                        generators: &state.generators,
-                        stacks: &state.stacks,
-                        shapes: &state.planets.shape,
-                        revisions: &revisions,
-                    });
                     worst
                 }
             };
@@ -362,31 +335,8 @@ pub fn sync_planets(resources: &mut Resources) {
             &mut meshed,
         );
     }
-    // Only the finest level's empty count is final: a coarser one misses thin ridges (#1945).
-    let surfaced: HashSet<BlockKey> = meshed
-        .iter()
-        .filter(|b| b.sizes.meshlets != 0)
-        .map(|b| b.key)
-        .collect();
-    for block in meshed.iter().filter(|b| {
-        b.part == Part::Interior
-            && b.sizes.meshlets == 0
-            && b.key.level == 0
-            && !surfaced.contains(&b.key)
-    }) {
-        let known = Known {
-            revision: block.revision,
-            seen: state.frame,
-            surface: false,
-            stale: false,
-        };
-        if state
-            .known
-            .insert(block.key, known)
-            .is_none_or(|old| old.surface)
-        {
-            state.rerun.force();
-        }
+    if learn(&mut state.known, &meshed, state.frame) {
+        state.rerun.force();
     }
     let mut blocks = std::mem::take(&mut state.blocks);
     if !state.residency.added.is_empty() || !state.residency.removed.is_empty() {
