@@ -1,8 +1,8 @@
 //! The region's rows and descriptors (#2076): draw `d` is row `d`. The CPU still decides what
 //! shows, so it writes them; a new region generation means the GPU lost them, and all are written
-//! again. The payload is never lost.
+//! again. The payload survives a repack as the pool's region move.
 
-use glam::Mat4;
+use glam::{DMat4, DVec3, Mat4, Quat, Vec3};
 use kooch_core::resource::Resources;
 use kooch_ecs::MeshRenderer;
 use kooch_ecs::hierarchy::WorldOrigin;
@@ -17,7 +17,82 @@ use crate::sync::Found;
 pub(crate) struct Row {
     mesh: u32,
     planet: usize,
+    corner: DVec3,
     matrix: Mat4,
+}
+
+/// A planet's pose with its matrix decomposed once a frame, not once a row.
+struct Placer {
+    scale: Vec3,
+    rotation: Quat,
+    at: DVec3,
+    world: DMat4,
+    offset: DVec3,
+}
+
+impl Placer {
+    fn of(pose: &Pose) -> Self {
+        let (scale, rotation, _) = pose.world.to_scale_rotation_translation();
+        Self {
+            scale,
+            rotation,
+            at: pose.at,
+            world: pose.world.as_dmat4(),
+            offset: pose.origin.from(Some(&pose.cell)),
+        }
+    }
+
+    /// A block's matrix relative to the world origin, from its corner in the planet's space.
+    fn place(&self, corner: DVec3) -> Mat4 {
+        let corner = self.at + self.world.transform_vector3(corner) - self.offset;
+        Mat4::from_scale_rotation_translation(self.scale, self.rotation, corner.as_vec3())
+    }
+}
+
+/// Consecutive rows to write: one `write_buffer` each, not one a row, as moving the origin
+/// rewrites every row.
+#[derive(Default)]
+struct Run {
+    start: usize,
+    instances: Vec<MeshInstance>,
+    previous: Vec<f32>,
+}
+
+impl Run {
+    fn push(
+        &mut self,
+        queue: &wgpu::Queue,
+        region: &GpuRegion,
+        d: usize,
+        row: (MeshInstance, Mat4),
+    ) {
+        if self.start + self.instances.len() != d {
+            self.flush(queue, region);
+            self.start = d;
+        }
+        self.instances.push(row.0);
+        self.previous.extend_from_slice(&row.1.to_cols_array());
+    }
+
+    fn flush(&mut self, queue: &wgpu::Queue, region: &GpuRegion) {
+        if self.instances.is_empty() {
+            return;
+        }
+        let at = self.start as u64;
+        let bytes = bytemuck::cast_slice(&self.instances);
+        queue.write_buffer(
+            &region.instances,
+            at * size_of::<MeshInstance>() as u64,
+            bytes,
+        );
+        queue.write_buffer(
+            &region.previous,
+            at * 64,
+            bytemuck::cast_slice(&self.previous),
+        );
+        self.instances.clear();
+        self.previous.clear();
+    }
 }
 
 /// Writes mesh `id`'s descriptor and bounds into the region.
@@ -87,6 +162,11 @@ impl Blocks {
             .iter()
             .map(|at| at.and_then(|at| found.get(at)).map(|f| Pose::of(f, origin)))
             .collect();
+        let placers: Vec<Option<Placer>> =
+            poses.iter().map(|p| p.as_ref().map(Placer::of)).collect();
+        let still: Vec<bool> = (0..poses.len())
+            .map(|p| self.poses.get(p) == poses.get(p))
+            .collect();
         // A new region may hold rows the CPU wrote before it was reserved: every one is written.
         let rows = match lost {
             true => region.size.rows as usize,
@@ -94,6 +174,7 @@ impl Blocks {
         };
         self.sent.resize(rows, None);
         let mut moved = Vec::new();
+        let mut run = Run::default();
         for d in 0..rows {
             let s = d / PARTS;
             let planet = self
@@ -102,20 +183,34 @@ impl Blocks {
                 .copied()
                 .flatten()
                 .map(|key| key.planet as usize);
-            let pose = planet.and_then(|p| poses.get(p).copied().flatten());
             let shown = self.shown.get(s).copied().unwrap_or(false);
             let mesh = self.mesh.get(d).copied().flatten();
-            let want = match (shown, planet, pose, mesh) {
-                (true, Some(planet), Some(pose), Some(mesh)) => Some(Row {
-                    mesh,
-                    planet,
-                    matrix: pose.place(self.origin[s]),
-                }),
+            let corner = self.origin.get(s).copied().unwrap_or_default();
+            let placer = planet.and_then(|p| placers.get(p)?.as_ref());
+            let target = match (shown, planet, placer, mesh) {
+                (true, Some(planet), Some(placer), Some(mesh)) => Some((mesh, planet, placer)),
                 _ => None,
             };
-            if want == self.sent[d] && !lost {
+            // Compared before any matrix is built: most rows change nothing in a frame.
+            let kept = match (target, self.sent[d]) {
+                (Some((mesh, planet, _)), Some(row)) => {
+                    row.mesh == mesh
+                        && row.planet == planet
+                        && row.corner == corner
+                        && still.get(planet).copied().unwrap_or(false)
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if kept && !lost {
                 continue;
             }
+            let want = target.map(|(mesh, planet, placer)| Row {
+                mesh,
+                planet,
+                corner,
+                matrix: placer.place(corner),
+            });
             let was = std::mem::replace(&mut self.sent[d], want);
             moved.extend(was.and_then(|row| self.sphere(row)));
             moved.extend(want.and_then(|row| self.sphere(row)));
@@ -138,18 +233,10 @@ impl Blocks {
                 (Some(was), Some(now)) if was.mesh == now.mesh => was.matrix,
                 _ => Mat4::from_cols_array_2d(&instance.transform),
             };
-            let at = d as u64;
-            queue.write_buffer(
-                &region.instances,
-                at * size_of::<MeshInstance>() as u64,
-                bytemuck::bytes_of(&instance),
-            );
-            queue.write_buffer(
-                &region.previous,
-                at * 64,
-                bytemuck::cast_slice(&previous.to_cols_array()),
-            );
+            run.push(queue, &region, d, (instance, previous));
         }
+        run.flush(queue, &region);
+        self.poses = poses;
         meshes.moved(moved);
     }
 
