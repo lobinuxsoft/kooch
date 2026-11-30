@@ -65,6 +65,8 @@ pub struct PlanetStats {
     pub meshlets: u64,
     /// The last batch's GPU cost; `None` without timestamps.
     pub gpu: Option<crate::GpuTimes>,
+    /// The meshlet pool's fill that sets `budget`.
+    pub pool: Option<kooch_render::meshlet::PoolUsage>,
 }
 
 /// Which active cameras the octree refines for. A game leaves it at `Every`; a host that draws a
@@ -242,12 +244,10 @@ pub fn sync_planets(resources: &mut Resources) {
     // The distance rule decides how many blocks; the device's ceilings only cap it (#2073). The
     // meshlet pool's bytes run out first on dense relief (#1968).
     let ceiling = state.pool.ceiling();
-    let budget = resources
-        .get::<GpuMeshes>()
-        .and_then(GpuMeshes::usage)
-        .map_or(ceiling, |usage| {
-            crate::budget::blocks_within(state.pool.resident(), usage, ceiling)
-        });
+    let pool_usage = resources.get::<GpuMeshes>().and_then(GpuMeshes::usage);
+    let budget = pool_usage.map_or(ceiling, |usage| {
+        crate::budget::blocks_within(state.pool.resident(), usage, ceiling)
+    });
     fill_planets(
         &mut state.planets,
         &placed,
@@ -388,6 +388,7 @@ pub fn sync_planets(resources: &mut Resources) {
         triangles: blocks.triangles(),
         meshlets: blocks.meshlets(),
         gpu: state.terrain.as_ref().and_then(Pipeline::times),
+        pool: pool_usage,
     };
     // An idle editor sleeps between frames, and a level change spread over sleeping frames shows
     // its seams half done (#1999). Wakes only while meshing; a game has no request and spins anyway.

@@ -42,6 +42,8 @@ impl Pace {
                 generate_ms = gpu.generate_ms,
                 count_ms = gpu.mesh_ms,
                 write_ms = gpu.write_ms,
+                used = ?stats.pool.map(|p| p.used),
+                room = ?stats.pool.map(|p| p.room),
                 "terrain pace"
             );
         }
