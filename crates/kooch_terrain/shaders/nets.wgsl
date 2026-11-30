@@ -1,7 +1,7 @@
-// Dual contouring over one block's tile (#313, #393), shared by the count and write passes. Both walk the
+// Surface nets over one block's tile (#313, #393, #2073), shared by the count and write passes. Both walk the
 // same regions the same way, so the sizes one counts are the sizes the other fills.
 //
-// A cell holds a vertex when its eight samples change sign: dual contouring's QEF point (#393). Each
+// A cell holds a vertex when its eight samples change sign: the crossings' mean (#2073). Each
 // sign-changing edge whose start lies in the block gives a quad over the four cells around it, so
 // two blocks of one level share their border cells and the mesh closes between them.
 //
@@ -244,26 +244,11 @@ fn trilinear_gradient(v: array<f32, 8>, p: vec3<f32>) -> vec3<f32> {
     );
 }
 
-// Pull toward the crossings' mean, per crossing: keeps a flat or rank-deficient QEF from flinging
-// the vertex out, at a cost of under a hundredth of a voxel on a sharp corner.
-const QEF_BIAS: f32 = 0.05;
-
-// Dual contouring (#393): the point nearest every crossing's tangent plane, solved about the
-// crossings' mean with a small pull toward it, then kept in the cell. The normal is the mean of the
-// crossings'. A cell with no crossing, which only a finer neighbour borrows, takes one Newton step
-// from its centre.
+// Surface nets (#2073): the crossings' mean, and the cell's gradient there as its normal. No QEF:
+// planet ground has no hard corners worth its cost. A cell with no crossing, which only a finer
+// neighbour borrows, takes one Newton step from its centre.
 fn place(v: array<f32, 8>) -> array<vec3<f32>, 2> {
-    // AᵀA (symmetric: six entries), Aᵀb and the crossings' sum, gathered in one pass: a per-thread
-    // array indexed at run time would go to scratch (#1938).
-    var xx = 0.0;
-    var xy = 0.0;
-    var xz = 0.0;
-    var yy = 0.0;
-    var yz = 0.0;
-    var zz = 0.0;
-    var atb = vec3<f32>(0.0);
     var mass = vec3<f32>(0.0);
-    var normal = vec3<f32>(0.0);
     var count = 0.0;
     for (var k = 0u; k < 8u; k++) {
         for (var axis = 0u; axis < 3u; axis++) {
@@ -278,17 +263,7 @@ fn place(v: array<f32, 8>) -> array<vec3<f32>, 2> {
             }
             var p = vec3<f32>(f32(k & 1u), f32((k >> 1u) & 1u), f32(k >> 2u));
             p[axis] = a / (a - b);
-            let grad = trilinear_gradient(v, p);
-            let n = select(vec3<f32>(0.0), normalize(grad), dot(grad, grad) > 0.0);
-            xx += n.x * n.x;
-            xy += n.x * n.y;
-            xz += n.x * n.z;
-            yy += n.y * n.y;
-            yz += n.y * n.z;
-            zz += n.z * n.z;
-            atb += n * dot(n, p);
             mass += p;
-            normal += n;
             count += 1.0;
         }
     }
@@ -309,25 +284,9 @@ fn place(v: array<f32, 8>) -> array<vec3<f32>, 2> {
         let inside = clamp(vec3<f32>(0.5) - newton, vec3<f32>(0.0), vec3<f32>(1.0));
         return array<vec3<f32>, 2>(inside, fallback);
     }
-    mass /= count;
-    let ata = mat3x3<f32>(vec3<f32>(xx, xy, xz), vec3<f32>(xy, yy, yz), vec3<f32>(xz, yz, zz));
-    // Solved about the mean: (AᵀA + λI) y = Aᵀb − AᵀA·mass.
-    let rhs = atb - ata * mass;
-    let m = ata + mat3x3<f32>(
-        vec3<f32>(QEF_BIAS * count, 0.0, 0.0),
-        vec3<f32>(0.0, QEF_BIAS * count, 0.0),
-        vec3<f32>(0.0, 0.0, QEF_BIAS * count),
-    );
-    // Positive definite through the bias; the guard only catches a NaN sample.
-    let det = determinant(m);
-    var y = vec3<f32>(0.0);
-    if (det > 1e-12) {
-        // Cofactors: for a symmetric matrix, its inverse times the determinant.
-        let adj = mat3x3<f32>(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
-        y = (adj * rhs) / det;
-    }
-    let inside = clamp(mass + y, vec3<f32>(0.0), vec3<f32>(1.0));
-    let up = select(normalize(normal), fallback, !(dot(normal, normal) > 0.0));
+    let inside = mass / count;
+    let grad = trilinear_gradient(v, inside);
+    let up = select(normalize(grad), fallback, !(dot(grad, grad) > 0.0));
     return array<vec3<f32>, 2>(inside, up);
 }
 

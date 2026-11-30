@@ -1,16 +1,14 @@
-//! Dual contouring of one block on the CPU, as `nets.wgsl` does it for a block whose neighbours are
-//! all of its level: the same corners, the same QEF in f32, the same quads. Collision near a body is
+//! Surface nets of one block on the CPU, as `nets.wgsl` does it for a block whose neighbours are
+//! all of its level: the same corners, the same vertex in f32, the same quads. Collision near a body is
 //! level 0 all around it, so the seams to coarser leaves never arise.
 
-use glam::{Mat3, Vec3};
+use glam::Vec3;
 
 use crate::TILE_SAMPLES;
 
 const TILE: usize = TILE_SAMPLES as usize;
 /// Cells between the tile's samples; a cell's corners are samples `c..=c + 1`.
 const CELLS: usize = TILE - 1;
-/// Mirrors `QEF_BIAS` in `nets.wgsl`.
-const QEF_BIAS: f32 = 0.05;
 const NONE: u32 = u32::MAX;
 
 /// A block's ground as triangles, in metres from the block's corner (its sample 1).
@@ -86,29 +84,9 @@ fn cell_vertex(
     vertex[i]
 }
 
-/// `trilinear_gradient` in `nets.wgsl`.
-fn gradient(v: [f32; 8], p: Vec3) -> Vec3 {
-    let q = Vec3::ONE - p;
-    Vec3::new(
-        q.y * q.z * (v[1] - v[0])
-            + p.y * q.z * (v[3] - v[2])
-            + q.y * p.z * (v[5] - v[4])
-            + p.y * p.z * (v[7] - v[6]),
-        q.x * q.z * (v[2] - v[0])
-            + p.x * q.z * (v[3] - v[1])
-            + q.x * p.z * (v[6] - v[4])
-            + p.x * p.z * (v[7] - v[5]),
-        q.x * q.y * (v[4] - v[0])
-            + p.x * q.y * (v[5] - v[1])
-            + q.x * p.y * (v[6] - v[2])
-            + p.x * p.y * (v[7] - v[3]),
-    )
-}
-
-/// `place` in `nets.wgsl`, position only: the QEF point about the crossings' mean, kept in the cell.
+/// `place` in `nets.wgsl`, position only: the crossings' mean.
 fn place(v: [f32; 8]) -> Vec3 {
-    let mut ata = Mat3::ZERO;
-    let (mut atb, mut mass, mut count) = (Vec3::ZERO, Vec3::ZERO, 0.0_f32);
+    let (mut mass, mut count) = (Vec3::ZERO, 0.0_f32);
     for k in 0..8 {
         for axis in 0..3 {
             let bit = 1 << axis;
@@ -121,34 +99,14 @@ fn place(v: [f32; 8]) -> Vec3 {
             }
             let mut p = Vec3::new((k & 1) as f32, ((k >> 1) & 1) as f32, (k >> 2) as f32);
             p[axis] = a / (a - b);
-            let grad = gradient(v, p);
-            let n = match grad.dot(grad) > 0.0 {
-                true => grad.normalize(),
-                false => Vec3::ZERO,
-            };
-            ata += Mat3::from_cols(n * n.x, n * n.y, n * n.z);
-            atb += n * n.dot(p);
             mass += p;
             count += 1.0;
         }
     }
-    if count == 0.0 {
-        return Vec3::splat(0.5);
+    match count > 0.0 {
+        true => mass / count,
+        false => Vec3::splat(0.5),
     }
-    mass /= count;
-    let rhs = atb - ata * mass;
-    let m = ata + Mat3::from_diagonal(Vec3::splat(QEF_BIAS * count));
-    let det = m.determinant();
-    let mut y = Vec3::ZERO;
-    if det > 1e-12 {
-        let adj = Mat3::from_cols(
-            m.y_axis.cross(m.z_axis),
-            m.z_axis.cross(m.x_axis),
-            m.x_axis.cross(m.y_axis),
-        );
-        y = adj * rhs / det;
-    }
-    (mass + y).clamp(Vec3::ZERO, Vec3::ONE)
 }
 
 #[cfg(test)]
