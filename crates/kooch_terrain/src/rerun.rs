@@ -14,6 +14,8 @@ pub(crate) struct Rerun {
     limits: Vec<Limits>,
     view: Option<(f64, f64)>,
     budget: u32,
+    /// How many blocks the last choice kept.
+    selected: u32,
     revisions: Vec<u32>,
     /// Set when new answers about surface arrived.
     forced: bool,
@@ -34,7 +36,7 @@ impl Rerun {
     pub fn due(&self, inputs: &Inputs) -> bool {
         let planets = inputs.planets;
         self.forced
-            || self.budget != inputs.budget
+            || self.binds(inputs.budget)
             || self.view != Some(view_key(inputs.view))
             || self.revisions != inputs.revisions
             || self.shapes != planets.shape
@@ -43,17 +45,26 @@ impl Rerun {
     }
 
     /// Records the inputs a selection just ran on.
-    pub fn ran(&mut self, inputs: &Inputs, worst: f64) {
+    pub fn ran(&mut self, inputs: &Inputs, worst: f64, selected: u32) {
         let planets = inputs.planets;
         self.viewers = snapped_viewers(planets);
         self.shapes.clone_from(&planets.shape);
         self.limits.clone_from(&planets.limits);
         self.view = Some(view_key(inputs.view));
         self.budget = inputs.budget;
+        self.selected = selected;
         self.revisions.clear();
         self.revisions.extend_from_slice(inputs.revisions);
         self.forced = false;
         self.worst = worst;
+    }
+
+    /// Whether a new budget changes the choice: it does only below what was kept, or above a choice
+    /// it capped. The budget moves with every mesh written, and ran the choice every frame (#2076).
+    fn binds(&self, budget: u32) -> bool {
+        // A split adds at most seven blocks: closer than that, the last choice ran out of budget.
+        let capped = self.selected + 8 > self.budget;
+        budget != self.budget && (budget < self.selected || capped)
     }
 
     /// Counts answered which blocks can hold surface, which changes what the selection keeps.

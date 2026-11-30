@@ -306,7 +306,7 @@ pub fn sync_planets(resources: &mut Resources) {
                 budget,
                 revisions: &revisions,
             };
-            state.rerun.ran(&inputs, worst);
+            state.rerun.ran(&inputs, worst, state.wanted.len() as u32);
             // Only a selection refreshes `seen`, so a kept one must not age what it last met.
             let frame = state.frame;
             trim(&mut state.known, &state.pool, &state.split, frame);
