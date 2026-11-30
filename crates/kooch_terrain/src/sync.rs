@@ -399,7 +399,11 @@ pub fn sync_planets(resources: &mut Resources) {
         .terrain
         .as_ref()
         .is_some_and(|t| t.frontier() != u64::MAX);
-    state.pace.frame(&stats, meshing || !blocks.settled());
+    let held = pace::Held {
+        known: state.known.len(),
+        wanted: &state.wanted,
+    };
+    state.pace.frame(&stats, held, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);
     }
