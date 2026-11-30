@@ -631,7 +631,15 @@ impl Pipeline {
             counted: counts_bytes(self.mesh.batch),
             stamps: stamps_at(self.mesh.batch),
         };
-        self.dropped += u64::from(read.dropped());
+        let dropped = read.dropped();
+        self.dropped += u64::from(dropped);
+        if dropped > 0 {
+            tracing::warn!(
+                dropped,
+                total = self.dropped,
+                "terrain writes dropped, blocks left as holes"
+            );
+        }
         if self.timer.is_some() {
             let mut times = read.times(self.period_ns, blocks.len() as u32);
             times.mean = self.recent.push(times);
