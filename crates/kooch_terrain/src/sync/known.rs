@@ -2,7 +2,7 @@
 //! children from its own tile, on the GPU, as GDVoxelTerrain's `has_surface` does from a node's
 //! value: the selection never waits on a CPU bound, and splits one level per count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{BlockKey, BlockPool, CountedBlock, Part};
 
@@ -23,7 +23,8 @@ pub(super) struct Known {
 /// What the selection asks of `key`. An unknown block waits for its parent's count, so the levels
 /// split one per count instead of flooding the pool with blocks nobody proved; a root has no
 /// parent and answers itself once drawn. An outdated `false` waits too: its parent is drawn again
-/// and answers it, which is how an edit raises ground where there was none.
+/// and answers it, which is how an edit raises ground where there was none. Taking an unknown block
+/// as surface flooded a stamp's box with empty blocks past what `known` holds (#2076).
 pub(super) fn answer(
     known: &mut HashMap<BlockKey, Known>,
     pool: &BlockPool,
@@ -79,15 +80,39 @@ pub(super) fn learn(
 }
 
 /// Answers kept before the longest unmet are dropped, ~6 MB: an answer only changes with the data,
-/// so returning to a place must not count it again (#2061).
+/// so returning to a place must not count it again (#2061). A floor: the pool's own need scales it.
 pub(super) const KNOWN_CAP: usize = 1 << 17;
 
-/// Past [`KNOWN_CAP`], drops the least recently met quarter.
-pub(super) fn trim(known: &mut HashMap<BlockKey, Known>, frame: u32) {
-    if known.len() <= KNOWN_CAP {
+/// Answers per pool slot: a block's own and its eight children's, with room for the split blocks'.
+const PER_SLOT: usize = 16;
+
+/// Past the cap, drops the least recently met answers down to three quarters of it. What the next
+/// choice reads stays whatever its age: a resident or split block's answers and its children's.
+/// Dropping a split block's children's collapsed the tree to its roots every ~15 s (#2076).
+pub(super) fn trim(
+    known: &mut HashMap<BlockKey, Known>,
+    pool: &BlockPool,
+    split: &HashSet<BlockKey>,
+    frame: u32,
+) {
+    let cap = KNOWN_CAP.max(pool.capacity() as usize * PER_SLOT);
+    if known.len() <= cap {
         return;
     }
-    let mut ages: Vec<u32> = known.values().map(|k| frame.wrapping_sub(k.seen)).collect();
-    let (_, &mut cut, _) = ages.select_nth_unstable(KNOWN_CAP * 3 / 4);
-    known.retain(|_, k| frame.wrapping_sub(k.seen) < cut);
+    let read = |key: BlockKey| pool.slot(key).is_some() || split.contains(&key);
+    let mut old: Vec<(u32, BlockKey)> = known
+        .iter()
+        .filter(|(key, _)| !read(**key) && !read(key.parent()))
+        .map(|(key, k)| (frame.wrapping_sub(k.seen), *key))
+        .collect();
+    let drop = (known.len() - cap * 3 / 4).min(old.len());
+    if drop == 0 {
+        return;
+    }
+    // By rank, not by age: with ties at the cut, `age < cut` dropped every answer met this frame.
+    let keep = old.len() - drop;
+    old.select_nth_unstable_by_key(keep, |&(age, _)| age);
+    for (_, key) in old.get(keep..).unwrap_or_default() {
+        known.remove(key);
+    }
 }
