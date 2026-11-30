@@ -34,13 +34,13 @@ pub(crate) fn case(v: [f32; 8]) -> usize {
     (0..8).fold(0, |c, k| c | (usize::from(v[k] < 0.0) << k))
 }
 
-/// [`TABLE`] as a WGSL constant, prepended to the meshing shaders.
+/// Where the meshing shaders read [`TABLE`]: a buffer, as naga copies a `const` array into a
+/// local variable at every dynamic index.
+pub(crate) const BINDING: u32 = 8;
+
+/// [`TABLE`]'s binding, prepended to the meshing shaders.
 pub(crate) fn wgsl() -> String {
-    let words: Vec<String> = TABLE.iter().map(|w| format!("{w:#x}u")).collect();
-    format!(
-        "const DMC: array<u32, 256> = array<u32, 256>({});\n",
-        words.join(", ")
-    )
+    format!("@group(0) @binding({BINDING}) var<storage, read> DMC: array<u32, 256>;\n")
 }
 
 const fn start(e: usize) -> usize {

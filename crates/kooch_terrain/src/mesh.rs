@@ -140,6 +140,8 @@ pub struct MeshPass {
     pub(super) counts: wgpu::Buffer,
     /// Writes dropped since the last batch's readback took it; one word.
     pub(super) dropped: wgpu::Buffer,
+    /// The DMC table, uploaded once.
+    table: wgpu::Buffer,
     /// Grown to the largest frame of writes seen.
     jobs: Option<wgpu::Buffer>,
     pub(super) batch: u32,
@@ -186,6 +188,7 @@ impl MeshPass {
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST,
             ),
+            table: table(device),
             jobs: None,
             batch,
         }
@@ -213,6 +216,7 @@ impl MeshPass {
                 atlas_entry(atlas),
                 entry(1, &self.counting),
                 entry(2, &self.counts),
+                entry(crate::dmc::BINDING, &self.table),
             ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -266,6 +270,7 @@ impl MeshPass {
                     resource: wgpu::BindingResource::TextureView(atlas.material_view()),
                 },
                 entry(DROPPED, &self.dropped),
+                entry(crate::dmc::BINDING, &self.table),
             ],
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -336,6 +341,7 @@ fn pipeline(
         });
         entries.push(storage(DROPPED, false));
     }
+    entries.push(storage(crate::dmc::BINDING, true));
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(entry_point),
         entries: &entries,
@@ -363,6 +369,15 @@ fn pipeline(
         cache: None,
     });
     (pipeline, layout)
+}
+
+fn table(device: &wgpu::Device) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt;
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("kooch_terrain::mesh::dmc"),
+        contents: bytemuck::cast_slice(&crate::dmc::TABLE),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
 }
 
 fn atlas_entry(atlas: &BlockAtlas) -> wgpu::BindGroupEntry<'_> {
