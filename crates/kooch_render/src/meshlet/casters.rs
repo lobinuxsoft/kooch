@@ -156,6 +156,10 @@ impl Casters {
     }
 
     /// This frame's moved-caster spheres, old and new bounds alike, for the page cache (#477).
+    pub fn extend_moved(&mut self, spheres: impl IntoIterator<Item = [f32; 4]>) {
+        self.moved.extend(spheres);
+    }
+
     pub fn moved(&self) -> &[[f32; 4]] {
         &self.moved
     }

@@ -122,11 +122,31 @@ impl InstanceSlots {
         }
     }
 
+    /// Leads the opaque rows with `rows` the GPU writes (#2076): kept, never diffed, so the CPU
+    /// never writes over them. A new size starts the opaque rows over; true when it did.
+    pub fn reserve(&mut self, rows: u32, empty: u32) -> bool {
+        if self.opaque.reserved == rows {
+            return false;
+        }
+        self.opaque = Region::default();
+        for _ in 0..rows {
+            let slot = self.opaque.open();
+            self.opaque.kept[slot] = true;
+            self.opaque.rows[slot] = free_row(empty);
+            self.opaque.previous[slot] = free_row(empty).transform;
+        }
+        self.opaque.reserved = rows;
+        self.sent.clear();
+        self.sent_previous.clear();
+        true
+    }
+
     /// Compares the rows with what the GPU holds. Call after the last write to the rows.
     pub fn diff(&mut self) {
         self.moved.clear();
         self.dirty.clear();
-        for (i, row) in self.rows.iter().enumerate() {
+        let reserved = self.opaque.reserved as usize;
+        for (i, row) in self.rows.iter().enumerate().skip(reserved) {
             let moved = self
                 .sent
                 .get(i)
@@ -145,6 +165,14 @@ impl InstanceSlots {
         let len = self.rows.len();
         self.sent.truncate(len);
         self.sent_previous.truncate(len);
+        // The reserved rows hold a place in `sent`, so a push below still lands at its index.
+        while self.sent.len() < reserved.min(len) {
+            self.sent.push(self.rows[self.sent.len()]);
+        }
+        while self.sent_previous.len() < reserved.min(len) {
+            self.sent_previous
+                .push(self.previous[self.sent_previous.len()]);
+        }
         // Ascending, and every row past the old end is dirty, so a push lands at its index.
         for &i in &self.dirty {
             let i = i as usize;
@@ -245,6 +273,8 @@ struct Region {
     free: Holes,
     free_groups: Holes,
     group_end: u32,
+    /// Leading slots the GPU writes; see [`InstanceSlots::reserve`].
+    reserved: u32,
 }
 
 impl Default for Region {
@@ -261,6 +291,7 @@ impl Default for Region {
             free: Holes::aligned(1),
             free_groups: Holes::aligned(1),
             group_end: 0,
+            reserved: 0,
         }
     }
 }

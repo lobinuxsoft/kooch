@@ -42,10 +42,10 @@ impl GpuGlobalMeshPool {
     pub fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pool: &mut GlobalMeshPool) {
         self.mesh_count = pool.mesh_count();
         self.max_meshlets_per_mesh = pool.max_meshlets_per_mesh();
-        let moves = pool.take_moves();
-        if !moves.is_empty() {
+        let (moves, region) = pool.take_moves();
+        if !moves.is_empty() || region.is_some() {
             profiling::scope!("pool: relocate");
-            self.relocate(device, queue, pool, &moves);
+            self.relocate(device, queue, pool, &moves, region);
         }
         let mut dirty = pool.take_dirty();
         let pins = {
@@ -79,10 +79,16 @@ impl GpuGlobalMeshPool {
             "global_pool_meshlets",
         );
         let descriptors = dirty.descriptors.take();
+        // The region's descriptors and bounds are the GPU's, like its payload (#2076).
+        let region = [pool.region_ids()];
+        let region: &[Span] = match region[0].len {
+            0 => &[],
+            _ => &region,
+        };
         gpu.write(
             &mut self.mesh_descriptors,
             &pool.mesh_descriptors,
-            (descriptors.clone(), &[]),
+            (descriptors.clone(), region),
             "global_pool_mesh_descriptors",
         );
         profiling::scope!("pool: bounds");
@@ -96,7 +102,7 @@ impl GpuGlobalMeshPool {
         gpu.write(
             &mut self.mesh_bounds,
             &bounds,
-            (descriptors, &[]),
+            (descriptors, region),
             "global_pool_mesh_bounds",
         );
     }

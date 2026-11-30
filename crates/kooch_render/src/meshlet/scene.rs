@@ -126,7 +126,7 @@ impl MeshletScene {
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("meshlet_scene_instances"),
             size: capacity as u64 * std::mem::size_of::<MeshInstance>() as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: ROWS_USAGE,
             mapped_at_creation: false,
         });
         let previous_transform_buffer = create_previous_buffer(device, capacity);
@@ -147,17 +147,47 @@ impl MeshletScene {
     /// Grows the buffers to hold `required` rows; `true` when they were replaced, which leaves
     /// every row to upload again.
     pub fn ensure_capacity(&mut self, device: &wgpu::Device, required: u32) -> bool {
+        self.ensure_capacity_keeping(device, None, required)
+    }
+
+    /// [`Self::ensure_capacity`], copying the first `keep` rows of both buffers GPU to GPU: a
+    /// producer region's rows exist nowhere else (#2076).
+    pub fn ensure_capacity_keeping(
+        &mut self,
+        device: &wgpu::Device,
+        keep: Option<(&wgpu::Queue, u32)>,
+        required: u32,
+    ) -> bool {
         if required <= self.capacity {
             return false;
         }
         let new_capacity = kooch_core::gpu::grown(required, self.capacity);
-        self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("meshlet_scene_instances"),
             size: new_capacity as u64 * std::mem::size_of::<MeshInstance>() as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: ROWS_USAGE,
             mapped_at_creation: false,
         });
-        self.previous_transform_buffer = create_previous_buffer(device, new_capacity);
+        let previous = create_previous_buffer(device, new_capacity);
+        if let Some((queue, rows)) = keep.filter(|&(_, rows)| rows > 0) {
+            let rows = u64::from(rows.min(self.capacity));
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("meshlet_scene_keep"),
+            });
+            let row = std::mem::size_of::<MeshInstance>() as u64;
+            let matrix = std::mem::size_of::<[[f32; 4]; 4]>() as u64;
+            encoder.copy_buffer_to_buffer(&self.instance_buffer, 0, &instances, 0, rows * row);
+            encoder.copy_buffer_to_buffer(
+                &self.previous_transform_buffer,
+                0,
+                &previous,
+                0,
+                rows * matrix,
+            );
+            queue.submit([encoder.finish()]);
+        }
+        self.instance_buffer = instances;
+        self.previous_transform_buffer = previous;
         tracing::debug!(
             target: "kooch_render::meshlet::scene",
             from = self.capacity,
@@ -273,11 +303,16 @@ mod tests;
 #[cfg(test)]
 mod capacity_tests;
 
+/// A producer writes its rows in place and a grown buffer carries them over (#2076).
+const ROWS_USAGE: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE
+    .union(wgpu::BufferUsages::COPY_DST)
+    .union(wgpu::BufferUsages::COPY_SRC);
+
 fn create_previous_buffer(device: &wgpu::Device, capacity: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("meshlet_scene_previous_transforms"),
         size: capacity as u64 * std::mem::size_of::<[[f32; 4]; 4]>() as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        usage: ROWS_USAGE,
         mapped_at_creation: false,
     })
 }

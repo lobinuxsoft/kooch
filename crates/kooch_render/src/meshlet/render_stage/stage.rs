@@ -71,6 +71,8 @@ pub struct MeshletRenderStage {
     pub(super) slots: crate::meshlet::instance_slots::InstanceSlots,
     /// Where the slots are in the submitted rows' log (#2014).
     pub(super) kept: super::frame::kept::Kept,
+    /// The producer region as last published (#2076).
+    pub(super) region: super::frame::region::RegionMirror,
     pub(super) point_cube_cache: Vec<Option<crate::shadow::CubeKey>>,
 
     /// GPU mirror of [`MeshletPipeline::pool`]. Lazy-rebuilt by [`Self::render_with_assets`] when

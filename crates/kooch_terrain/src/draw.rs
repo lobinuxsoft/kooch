@@ -3,13 +3,16 @@
 //! changes level stays on screen until what replaces it has its mesh, as Zylann's octree does: see
 //! [`swap`].
 //!
-//! A block's mesh is counted, asked of the meshlet pool, granted the frame after and written in
-//! place by the GPU, under a GUID of its own per ask, so a stale grant never meets a newer ask.
+//! A block's mesh is counted, given ranges of the terrain's region of the meshlet pool by
+//! [`arena`] and written in place by the GPU in the same frame; its row and descriptor are the
+//! region's too, so no mesh is asked of the renderer (#2076).
 //!
 //! Each block has [`PARTS`] meshes, its interior, seam and overlap (#1999): a draw `d` is index
 //! `d / PARTS`'s [`Part`] `d % PARTS`. A neighbour's change re-meshes the seam alone, and a new
 //! block is shown once all are in hand.
 
+mod arena;
+mod rows;
 mod swap;
 
 use std::collections::HashMap;
@@ -17,20 +20,18 @@ use std::collections::HashMap;
 use glam::{DVec3, Mat4, Vec3};
 use kooch_core::Guid;
 use kooch_core::resource::Resources;
-use kooch_ecs::MeshRenderer;
 use kooch_ecs::entity::Entity;
 use kooch_ecs::hierarchy::{GridCell, WorldOrigin};
-use kooch_render::meshlet::{DrawKey, GpuMeshes, MeshBounds, Submitted};
+use kooch_render::meshlet::{GpuMeshes, MeshBounds};
 
 use crate::mesh::{PARTS, Part};
 use crate::seam::levels;
 use crate::sync::Found;
 use crate::{BLOCK_SAMPLES, BlockKey, BlockPool, CountedBlock, Near, Pipeline, WriteJob};
 
-/// A mesh asked of the pool and not granted yet.
+/// A counted mesh waiting for room in the region and its write.
 #[derive(Clone, Copy)]
 struct Asked {
-    mesh: Guid,
     block: CountedBlock,
 }
 
@@ -39,18 +40,15 @@ struct Asked {
 #[derive(Default)]
 pub(crate) struct Blocks {
     key: Vec<Option<BlockKey>>,
-    /// Which of the planet's meshes its interior is to the renderer, the seam the next: new per
-    /// block, never per index, so a reused index never inherits a gone block's last matrix.
-    part: Vec<u32>,
     /// The block's corner in its planet's space.
     origin: Vec<DVec3>,
     /// Per mesh, about how many: counted from triangle bytes, which round up per meshlet.
     triangles: Vec<u32>,
     meshlets: Vec<u32>,
-    /// Per mesh, the one on screen.
-    mesh: Vec<Option<Guid>>,
-    /// Per mesh, written and waiting for its swap, the epoch it answers and the frame it came.
-    staged: Vec<Option<Guid>>,
+    /// Per mesh, the region mesh id on screen.
+    mesh: Vec<Option<u32>>,
+    /// Per mesh, written and waiting for its swap, and the epoch it answers.
+    staged: Vec<Option<u32>>,
     staged_epoch: Vec<u64>,
     /// Per mesh, whether a change waits: `staged`, or with none, taking the mesh away.
     pending: Vec<bool>,
@@ -61,18 +59,15 @@ pub(crate) struct Blocks {
     free: Vec<u32>,
     /// Every block holding an index. Streaming bookkeeping, CPU only.
     of_key: HashMap<BlockKey, u32>,
-    /// Bumped per ask; half of every mesh GUID.
-    asks: u32,
-    /// Bumped by [`PARTS`] per block given an index.
-    parts: u32,
     /// Nothing waits and nothing lingers, so [`Blocks::swap`] has nothing to do.
     settled: bool,
     /// The earliest epoch still being counted or written, this frame; see [`Pipeline::frontier`].
     frontier: u64,
-    /// Per mesh, the row the renderer holds for it (#2014).
-    sent: Vec<Option<(DrawKey, Guid)>>,
-    /// Per planet, what its rows were placed from.
-    poses: Vec<Option<Pose>>,
+    /// Per mesh, what its region row holds: draw `d` is row `d`.
+    sent: Vec<Option<rows::Row>>,
+    arena: arena::Arena,
+    /// The region generation the rows and descriptors were written for.
+    generation: Option<u32>,
 }
 
 /// What [`Blocks::draw`] reads of the frame.
@@ -95,7 +90,7 @@ impl Blocks {
         self.settled
     }
 
-    /// Writes the meshes the pool granted since last frame, then asks for the ones just counted.
+    /// Takes the meshes just counted and writes every one the region has room for.
     /// A block already on screen takes its new mesh at once; a new one waits hidden for
     /// [`Blocks::swap`], which needs its transform propagated first.
     pub(crate) fn draw(
@@ -109,14 +104,14 @@ impl Blocks {
             counted.clear();
             return;
         };
-        self.write(frame, terrain, &mut meshes);
         for block in counted.drain(..) {
-            self.ask(block, &mut meshes);
+            self.ask(block);
         }
+        self.write(frame, terrain, &mut meshes);
         resources.insert(meshes);
     }
 
-    fn ask(&mut self, block: CountedBlock, meshes: &mut GpuMeshes) {
+    fn ask(&mut self, block: CountedBlock) {
         self.settled = false;
         let s = self.index_of(block.key) as usize;
         let d = s * PARTS + block.part as usize;
@@ -126,56 +121,53 @@ impl Blocks {
             self.held[d] = true;
             self.triangles[d] = 0;
             self.meshlets[d] = 0;
-            self.stage(d, None, block.epoch, meshes);
+            self.stage(d, None, block.epoch);
             return;
         }
-        self.asks = self.asks.wrapping_add(1);
-        let mesh = Guid::from_bytes(slot_guid(d as u32, self.asks));
-        self.asked[d] = Some(Asked { mesh, block });
-        meshes.reserve(mesh, block.sizes, bounds_of(block.voxel, &block.near));
+        self.asked[d] = Some(Asked { block });
     }
 
+    /// Gives every asked mesh its ranges and writes it, in one pass; one that does not fit waits for
+    /// the region to grow.
     fn write(&mut self, frame: &Frame, terrain: &mut Pipeline, meshes: &mut GpuMeshes) {
-        // A refused ask would cross a binding: its block is counted again once the budget has
-        // made room, instead of waiting for a grant that never comes (#1968).
-        for mesh in meshes.take_refused() {
-            let Some(d) = index_in(mesh) else {
-                continue;
-            };
-            if let Some(Some(asked)) = self.asked.get(d).copied()
-                && asked.mesh == mesh
-            {
-                self.asked[d] = None;
-                terrain.remesh(asked.block.slot, asked.block.part, asked.block.epoch);
-            }
+        // No block has ever been counted: a scene without planets reserves nothing.
+        let rows = self.mesh.len() as u32;
+        if rows == 0 {
+            return;
         }
-        let granted = meshes.take_granted();
-        let buffers = meshes.buffers().cloned();
-        let mut jobs = Vec::with_capacity(granted.len());
-        let mut done = Vec::with_capacity(granted.len());
-        for (mesh, at) in granted {
-            let asked = index_in(mesh)
-                .and_then(|d| Some((d, self.asked.get(d).copied().flatten()?)))
-                .filter(|(_, asked)| asked.mesh == mesh);
-            let Some((d, Asked { block, .. })) = asked else {
-                meshes.release(mesh);
+        meshes.ask_region(Some(kooch_render::meshlet::RegionAsk {
+            size: self.arena.want(rows),
+            renderers: self.renderers(frame),
+        }));
+        let (Some(region), Some(buffers)) = (meshes.region().cloned(), meshes.buffers().cloned())
+        else {
+            return;
+        };
+        let mut jobs = Vec::new();
+        let mut done = Vec::new();
+        for d in 0..self.asked.len() {
+            let Some(Asked { block }) = self.asked[d] else {
                 continue;
             };
-            self.asked[d] = None;
             // Its slot went to another block, or its planet regenerated: the tile is not its mesh.
             let fresh = frame.pool.key(block.slot) == Some(block.key)
                 && terrain.revision(block.key.planet) == block.revision;
-            if !fresh || buffers.is_none() {
-                meshes.release(mesh);
+            if !fresh {
+                self.asked[d] = None;
                 continue;
             }
             // A tile it borrowed changed hands since the count: the write would mesh otherwise.
             if block.part == Part::Seam && !block.near.holds(frame.pool, block.key) {
-                meshes.release(mesh);
+                self.asked[d] = None;
                 terrain.remesh(block.slot, Part::Seam, block.epoch);
                 continue;
             }
-            let job = WriteJob::new(
+            let bounds = bounds_of(block.voxel, &block.near);
+            let Some((id, at)) = self.arena.alloc(block.sizes, bounds, region.size) else {
+                continue;
+            };
+            self.asked[d] = None;
+            jobs.push(WriteJob::new(
                 block.slot,
                 block.voxel,
                 block.sizes,
@@ -183,33 +175,24 @@ impl Blocks {
                 block.near,
                 block.cuts,
                 block.part,
-            );
-            jobs.push(job);
-            done.push((d, mesh, block));
+            ));
+            rows::describe(frame.queue, &region, &self.arena, id);
+            done.push((d, id, block));
         }
-        if let Some(buffers) = &buffers {
-            terrain.write(frame.device, frame.queue, buffers, &jobs);
-        }
-        for (d, mesh, block) in done {
-            self.written(frame, d, mesh, block, meshes);
+        terrain.write(frame.device, frame.queue, &buffers, &jobs);
+        for (d, id, block) in done {
+            self.written(frame, d, id, block);
         }
     }
 
-    fn written(
-        &mut self,
-        frame: &Frame,
-        d: usize,
-        mesh: Guid,
-        block: CountedBlock,
-        meshes: &mut GpuMeshes,
-    ) {
+    fn written(&mut self, frame: &Frame, d: usize, id: u32, block: CountedBlock) {
         let placed = frame.placed.get(block.key.planet as usize).copied();
         if placed
             .flatten()
             .and_then(|at| frame.found.get(at))
             .is_none()
         {
-            meshes.release(mesh);
+            self.arena.free(id);
             return;
         }
         self.settled = false;
@@ -217,86 +200,35 @@ impl Blocks {
         self.triangles[d] = block.sizes.triangle_bytes / 3;
         self.meshlets[d] = block.sizes.meshlets;
         // Staged even on screen: a seam counted for its neighbours' change waits for them (#1999).
-        self.stage(d, Some(mesh), block.epoch, meshes);
+        self.stage(d, Some(id), block.epoch);
     }
 
-    fn stage(&mut self, d: usize, mesh: Option<Guid>, epoch: u64, meshes: &mut GpuMeshes) {
+    fn stage(&mut self, d: usize, mesh: Option<u32>, epoch: u64) {
         self.settled = false;
         self.pending[d] = true;
         self.staged_epoch[d] = epoch;
-        let old = std::mem::replace(&mut self.staged[d], mesh);
-        if let Some(old) = old {
-            meshes.release(old);
+        if let Some(old) = std::mem::replace(&mut self.staged[d], mesh) {
+            self.arena.free(old);
         }
     }
 
     /// Hides the index and gives its meshes back.
-    fn drop_meshes(&mut self, s: usize, meshes: &mut GpuMeshes) {
+    fn drop_meshes(&mut self, s: usize) {
         for d in s * PARTS..(s + 1) * PARTS {
             for mesh in [self.mesh[d].take(), self.staged[d].take()]
                 .into_iter()
                 .flatten()
             {
-                meshes.release(mesh);
+                self.arena.free(mesh);
             }
             self.pending[d] = false;
         }
         self.shown[s] = false;
     }
 
-    /// Hands the renderer the rows that changed: a block shown, hidden or given another mesh, and
-    /// every block of a planet that moved, turned, changed material or saw the origin move.
-    pub(crate) fn submit(
-        &mut self,
-        resources: &mut Resources,
-        placed: &[Option<usize>],
-        found: &[Found],
-    ) {
-        let origin = WorldOrigin::get(resources);
-        let Some(submitted) = resources.get_mut::<Submitted>() else {
-            return;
-        };
-        submitted.begin();
-        let poses: Vec<Option<Pose>> = placed
-            .iter()
-            .map(|at| at.and_then(|at| found.get(at)).map(|f| Pose::of(f, origin)))
-            .collect();
-        let moved: Vec<bool> = (0..poses.len())
-            .map(|i| poses[i] != self.poses.get(i).copied().flatten())
-            .collect();
-        self.sent.resize(self.mesh.len(), None);
-        for s in 0..self.key.len() {
-            let planet = self.key[s].map(|key| key.planet as usize);
-            let pose = planet.and_then(|p| poses.get(p).copied().flatten());
-            let moved = planet.is_some_and(|p| moved.get(p).copied().unwrap_or(true));
-            for p in 0..PARTS {
-                let d = s * PARTS + p;
-                let want = match (self.shown[s], pose, self.mesh[d]) {
-                    (true, Some(pose), Some(mesh)) => {
-                        Some(((pose.entity, self.part[s] + p as u32), mesh))
-                    }
-                    _ => None,
-                };
-                if want == self.sent[d] && !(moved && want.is_some()) {
-                    continue;
-                }
-                if let Some((old, _)) = self.sent[d]
-                    && want.map(|(key, _)| key) != Some(old)
-                {
-                    submitted.remove(old);
-                }
-                if let (Some((key, mesh)), Some(pose)) = (want, pose) {
-                    let renderer = MeshRenderer {
-                        mesh: Some(mesh),
-                        material: pose.material,
-                        ..Default::default()
-                    };
-                    submitted.set(key, pose.place(self.origin[s]), renderer);
-                }
-                self.sent[d] = want;
-            }
-        }
-        self.poses = poses;
+    /// What the terrain's meshes hold of the region, holes left out.
+    pub(crate) fn used(&self) -> kooch_render::meshlet::GpuMeshSizes {
+        self.arena.used()
     }
 
     /// Triangles on screen, lingering blocks included.
@@ -348,7 +280,6 @@ impl Blocks {
         }
         let i = self.free.pop().unwrap_or_else(|| {
             self.key.push(None);
-            self.part.push(0);
             self.origin.push(DVec3::ZERO);
             self.shown.push(false);
             for _ in 0..PARTS {
@@ -364,8 +295,6 @@ impl Blocks {
             (self.key.len() - 1) as u32
         });
         self.key[i as usize] = Some(key);
-        self.parts = self.parts.wrapping_add(PARTS as u32);
-        self.part[i as usize] = self.parts;
         self.of_key.insert(key, i);
         i
     }
@@ -421,26 +350,4 @@ impl Pose {
         let corner = corner - self.origin.from(Some(&self.cell));
         Mat4::from_scale_rotation_translation(scale, rotation, corner.as_vec3())
     }
-}
-
-const PREFIX: &[u8; 8] = b"kooch:pl";
-
-/// A mesh id of the draw's own ask, in a namespace no asset's GUID uses.
-fn slot_guid(index: u32, ask: u32) -> [u8; 16] {
-    let mut bytes = [0u8; 16];
-    bytes[..8].copy_from_slice(PREFIX);
-    bytes[8..12].copy_from_slice(&index.to_le_bytes());
-    bytes[12..].copy_from_slice(&ask.to_le_bytes());
-    bytes
-}
-
-/// The draw a [`slot_guid`] names: index `d / PARTS`, mesh `d % PARTS`.
-fn index_in(mesh: Guid) -> Option<usize> {
-    let uuid = mesh.as_uuid();
-    let bytes = uuid.as_bytes();
-    if bytes.get(..8)? != PREFIX {
-        return None;
-    }
-    let index = bytes.get(8..12)?.try_into().ok()?;
-    Some(u32::from_le_bytes(index) as usize)
 }

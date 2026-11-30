@@ -112,6 +112,7 @@ impl GpuGlobalMeshPool {
         queue: &wgpu::Queue,
         pool: &GlobalMeshPool,
         moves: &[Move],
+        region: Option<Move>,
     ) {
         // The slack stops at the binding limit, as in `grow`: a compaction doubling 70 MB of
         // vertices asked for a buffer no bind group accepts (#1968).
@@ -145,6 +146,34 @@ impl GpuGlobalMeshPool {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("pool_move"),
         });
+        // The region keeps its offsets, so nothing in it needs rebasing.
+        if let Some(m) = region {
+            let meshlet = std::mem::size_of::<MeshletDescriptor>() as u64;
+            copy(
+                &mut encoder,
+                (&self.vertices, m.from.vertices),
+                (&vertices, m.to.vertices),
+                vertex as u64,
+            );
+            copy(
+                &mut encoder,
+                (&self.meshlet_vertices, m.from.meshlet_vertices),
+                (&meshlet_vertices, m.to.meshlet_vertices),
+                4,
+            );
+            copy(
+                &mut encoder,
+                (&self.meshlet_triangles, m.from.triangles),
+                (&triangles, m.to.triangles),
+                1,
+            );
+            copy(
+                &mut encoder,
+                (&self.meshlets, m.from.meshlets),
+                (&meshlets, m.to.meshlets),
+                meshlet,
+            );
+        }
         for m in moves {
             let stride = vertex as u64;
             copy(
