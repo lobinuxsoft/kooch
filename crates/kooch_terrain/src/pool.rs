@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use glam::IVec3;
 
 use super::BlockKey;
+use super::atlas::LAYER;
 
 /// Which slots changed in one [`BlockPool::apply`]: `added` need generating, `removed` are free.
 #[derive(Clone, Debug, Default)]
@@ -24,7 +25,7 @@ impl Residency {
     }
 }
 
-/// A fixed number of block slots shared by every planet. The key → slot map is CPU-side
+/// Block slots shared by every planet, grown a layer of atlas tiles at a time up to `ceiling`. The key → slot map is CPU-side
 /// streaming bookkeeping; the GPU only ever sees slot indices.
 pub struct BlockPool {
     planet: Vec<u32>,
@@ -35,6 +36,7 @@ pub struct BlockPool {
     frame: u32,
     free: Vec<u32>,
     slots: HashMap<BlockKey, u32>,
+    ceiling: u32,
 }
 
 impl BlockPool {
@@ -48,7 +50,35 @@ impl BlockPool {
             frame: 0,
             free: (0..capacity).rev().collect(),
             slots: HashMap::with_capacity(len),
+            ceiling: capacity,
         }
+    }
+
+    /// The most slots the pool may grow to: what the device's atlas can hold.
+    pub fn set_ceiling(&mut self, ceiling: u32) {
+        self.ceiling = ceiling.max(self.capacity());
+    }
+
+    pub fn ceiling(&self) -> u32 {
+        self.ceiling
+    }
+
+    /// Room for `needed` slots, in whole atlas layers, up to the ceiling.
+    fn grow(&mut self, needed: usize) {
+        let old = self.capacity();
+        let target = (needed as u64)
+            .next_multiple_of(u64::from(LAYER))
+            .min(u64::from(self.ceiling)) as u32;
+        if target <= old {
+            return;
+        }
+        let len = target as usize;
+        self.planet.resize(len, 0);
+        self.level.resize(len, 0);
+        self.cell.resize(len, IVec3::ZERO);
+        self.stamp.resize(len, 0);
+        // Popped from the back, so the lowest new slot goes first.
+        self.free.splice(0..0, (old..target).rev());
     }
 
     pub fn capacity(&self) -> u32 {
@@ -88,7 +118,8 @@ impl BlockPool {
     }
 
     /// Makes `wanted` resident and frees every other slot. Frees before it allocates, so a full
-    /// pool can swap its blocks; a key beyond the capacity is left out.
+    /// pool can swap its blocks; grows when `wanted` needs more, and leaves out a key past the
+    /// ceiling.
     pub fn apply(&mut self, wanted: &[BlockKey], out: &mut Residency) {
         out.clear();
         self.frame = self.frame.wrapping_add(1);
@@ -108,6 +139,11 @@ impl BlockPool {
             }
             keep
         });
+        let missing = wanted
+            .iter()
+            .filter(|key| !self.slots.contains_key(key))
+            .count();
+        self.grow(self.slots.len() + missing);
         for &key in wanted {
             if self.slots.contains_key(&key) {
                 continue;

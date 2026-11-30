@@ -134,7 +134,9 @@ today, arrives with #2047.
 The material is measured on the surface, with the slope over the finest `voxel`, so a block looks
 the same at every level of detail: only how fine the pattern is changes. That costs seven generator
 calls per sample near the surface, and none for the rest. Each sample stores its layers in 4 bytes,
-twice its distance: the material atlas is 137 MiB at the default 6144 blocks. On the CPU,
+twice its distance: the material atlas is 137 MiB at the starting 6144 blocks. The atlas grows a
+layer of 1024 blocks at a time when the distance rule asks for more, up to what the device's 3D
+textures hold; the block count is the rule's, not a fixed budget. On the CPU,
 `Generator::material` answers the same question at any point, for footsteps or friction.
 
 ## Stamps
@@ -221,7 +223,7 @@ The texels stay on the CPU as well and both sides filter them by hand, with the 
 ball collides with what is drawn. A field keeps its steepest slope from the bake, and the stamp scales
 its value by it, so a squashed map stays a true distance for the range analysis. A field is 2 bytes a
 texel: a 2048² map is 8 MiB, a 64³ volume 512 KiB. Every field in the scene shares one storage
-buffer capped at 128 MiB; past it the editor logs an error and keeps the fields it had, so bake at
+buffer capped at the device's binding limit (128 MiB on the smallest, up to 2 GiB); past it the editor logs an error and keeps the fields it had, so bake at
 the resolution the voxels can show — 256 texels over a 100 m stamp is already finer than a 0.5 m
 voxel.
 

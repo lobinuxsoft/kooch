@@ -36,6 +36,7 @@ impl Pace {
                 in_flight = stats.in_flight,
                 meshed = stats.meshed.saturating_sub(self.meshed),
                 resident = stats.resident,
+                capacity = stats.capacity,
                 budget = stats.budget,
                 worst = stats.worst,
                 generate_ms = gpu.generate_ms,

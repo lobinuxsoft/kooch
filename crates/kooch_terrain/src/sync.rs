@@ -185,7 +185,10 @@ pub fn sync_planets(resources: &mut Resources) {
         && !state.broken
     {
         match Pipeline::new(device, queue, DEFAULT_CAPACITY) {
-            Ok(terrain) => state.terrain = Some(terrain),
+            Ok(terrain) => {
+                state.pool.set_ceiling(crate::BlockAtlas::ceiling(device));
+                state.terrain = Some(terrain);
+            }
             Err(why) => {
                 tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
                 state.broken = true;
@@ -236,12 +239,14 @@ pub fn sync_planets(resources: &mut Resources) {
         return;
     };
     let (viewers, cones, view) = viewers(resources);
-    // The pool's bytes, not its block count, are what runs out first on dense relief (#1968).
+    // The distance rule decides how many blocks; the device's ceilings only cap it (#2073). The
+    // meshlet pool's bytes run out first on dense relief (#1968).
+    let ceiling = state.pool.ceiling();
     let budget = resources
         .get::<GpuMeshes>()
         .and_then(GpuMeshes::usage)
-        .map_or(DEFAULT_CAPACITY, |usage| {
-            crate::budget::blocks_within(state.pool.resident(), usage, DEFAULT_CAPACITY)
+        .map_or(ceiling, |usage| {
+            crate::budget::blocks_within(state.pool.resident(), usage, ceiling)
         });
     fill_planets(
         &mut state.planets,
@@ -499,7 +504,7 @@ fn fill_planets(
     for (index, at) in placed.iter().enumerate() {
         let limits = Limits {
             floor: FLOOR,
-            ceiling: DEFAULT_CAPACITY,
+            ceiling: u32::MAX,
         };
         let Some(planet) = at.and_then(|at| found.get(at)) else {
             planets.push(

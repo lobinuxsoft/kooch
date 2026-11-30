@@ -286,6 +286,12 @@ impl Pipeline {
         out: &mut Vec<CountedBlock>,
     ) {
         out.clear();
+        let capacity = leaves.pool.capacity();
+        if self.atlas.grow(device, queue, capacity) {
+            self.generated.resize(self.atlas.capacity() as usize, None);
+        } else {
+            tracing::warn!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
+        }
         if !residency.added.is_empty() || !residency.removed.is_empty() {
             self.epoch += 1;
             self.stale.touch(leaves.pool);
