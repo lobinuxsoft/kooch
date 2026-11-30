@@ -18,7 +18,7 @@ use super::recent::{BatchMean, Recent};
 use super::seam::{OWN, Stale, near, touching};
 use readback::{Readback, stamps_at};
 
-mod readback;
+pub(crate) mod readback;
 mod stamps;
 use super::lod::{bounds, root_level, voxel_size};
 use super::{BlockKey, BlockPool, Leaves, Near, Planets, Residency};
@@ -56,8 +56,8 @@ pub struct CountedBlock {
     /// The neighbours it was counted with, which its write must use too.
     pub near: Near,
     pub cuts: Cuts,
-    /// Which children may hold surface, and the block itself in bit 8, from its tile (#2073).
-    pub surface: u16,
+    /// Which of the block and its descendants three levels down may hold surface (#2073).
+    pub surface: readback::Surface,
     pub part: Part,
     /// The pool change it answers; see [`Pipeline::frontier`].
     pub epoch: u64,

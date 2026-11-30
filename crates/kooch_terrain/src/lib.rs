@@ -65,6 +65,7 @@ pub use sync::{
     GroundHit, PlanetStats, PlanetTerrain, PlanetViewers, ground_hit_without, ground_hits,
     sync_planets,
 };
+pub use terrain::readback::Surface;
 pub use terrain::{CountedBlock, GpuTimes, MESH_BATCH, Pipeline};
 pub use volume::{join as join_volumes, validate_volume};
 
