@@ -69,7 +69,6 @@ impl MeshletRenderStage {
         if let Some(casters) = casters {
             self.page_casters = Some(casters);
         }
-        self.casters.report(scene_changed || caster_lost);
         if (scene_changed || caster_lost)
             && let Some(marker) = self.page_marker.as_mut()
         {
