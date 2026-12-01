@@ -14,6 +14,8 @@ kooch_ecs.workspace = true
 kooch_ecs_macros.workspace = true
 # The meshes a planet's blocks become, and the shader asset its generator is.
 kooch_render.workspace = true
+# The planets' cores the sun's shading is occluded by (#2027).
+kooch_lighting.workspace = true
 # The voxel format the atlas shares with the streaming grid.
 kooch_world.workspace = true
 wgpu.workspace = true

@@ -1,6 +1,6 @@
 # ADR 0004 — Sombras a escala planetaria: dos bandas, no seis
 
-**Status:** Proposed
+**Status:** Proposed; band 2 implemented in #2027 (uniform array of 16 bodies, two-disc overlap)
 **Date:** 2026-11-26
 **Issue:** #782
 **Relacionado:** #477 (VSM), #2009 (ancla del sol), #2022 (span por nivel), #2008 (bias de Unreal),

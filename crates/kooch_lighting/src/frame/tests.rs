@@ -16,12 +16,23 @@ fn frame_size_matches_shader() {
     const CLUSTERS: usize = 4 * 16;
     // #826's sample count: a whole 16 for one word, since the previous four closed their group.
     const SAMPLES: usize = 16;
+    // The bodies' spheres (#2027), one vec4 each.
+    const BODIES: usize = MAX_BODIES * 16;
     assert_eq!(
         std::mem::size_of::<IntiFrame>(),
-        HEADER + CASCADES + TAIL + SPOT_SHADOWS + SPOT_TAIL + POINT_SHADOWS + CLUSTERS + SAMPLES,
+        HEADER
+            + CASCADES
+            + TAIL
+            + SPOT_SHADOWS
+            + SPOT_TAIL
+            + POINT_SHADOWS
+            + CLUSTERS
+            + SAMPLES
+            + BODIES,
     );
-    // The literal, so a layout change is noticed: 1008 at 4 point shadows, 1456 at 32 (#849).
-    assert_eq!(std::mem::size_of::<IntiFrame>(), 1456);
+    // The literal, so a layout change is noticed: 1008 at 4 point shadows, 1456 at 32 (#849), 1712
+    // with 16 bodies.
+    assert_eq!(std::mem::size_of::<IntiFrame>(), 1712);
 }
 
 /// Array strides must be multiples of 16, or every cascade after the first is read mid-record.

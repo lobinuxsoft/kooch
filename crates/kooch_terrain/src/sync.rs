@@ -4,6 +4,7 @@
 //! 🔴 Runs where the frame is drawn, never where it is simulated: the editor's remote host has no
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
+mod bodies;
 mod known;
 mod pace;
 mod ray;
@@ -237,6 +238,7 @@ pub fn sync_planets(resources: &mut Resources) {
     }
     placed.truncate(state.roster.len());
     stack::sync_stacks(&mut state, &placed, &found);
+    bodies::publish(resources, &found, &state);
     let Some((device, queue)) = gpu else {
         resources.insert(state);
         return;

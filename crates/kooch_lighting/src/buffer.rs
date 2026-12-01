@@ -300,6 +300,10 @@ impl GpuLights {
                     .0,
             )
             .with_directionals(light_frame.lights().directional_count);
+        if let Some(bodies) = resources.get::<crate::Bodies>() {
+            let origin = kooch_ecs::hierarchy::WorldOrigin::get(resources).cell;
+            frame = frame.with_bodies(bodies.packed(origin, camera.position));
+        }
         if let Some(view) = clustered {
             frame = frame.with_clusters(self.clusters.grid(), view, self.clusters.index_capacity());
         }

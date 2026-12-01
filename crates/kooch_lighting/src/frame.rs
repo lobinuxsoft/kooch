@@ -4,6 +4,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
+use crate::bodies::MAX_BODIES;
+
 /// Hemisphere ambient standing in for IBL (#450) — without it a metal away from lights is black.
 /// Insert one into [`Resources`](kooch_core::resource::Resources) to override.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -237,9 +239,11 @@ pub struct IntiFrame {
     /// Count at which `LightsPerPixel` reads full red (#817) — a uniform, since a useful top
     /// depends on the scene. Zero reads as [`LIGHTS_HOT_DEFAULT`].
     pub debug_lights_hot: u32,
-    /// To 16: `debug_lights_hot` closed a group of four. Four pad words since #826's
-    /// `light_samples` left, ready for the next scalar.
-    pub _pad_samples: [u32; 4],
+    /// How many of `bodies` the shading tests (#2027), in a pad word #826's `light_samples` left.
+    pub body_count: u32,
+    pub _pad_samples: [u32; 3],
+    /// The bodies' cores from the origin: xyz the centre, w the radius ([`crate::Bodies`]).
+    pub bodies: [[f32; 4]; MAX_BODIES],
 }
 
 /// Initial top of scale for the lights-per-pixel view: sixteen quarters readably; the editor moves
@@ -373,8 +377,17 @@ impl IntiFrame {
             directional_count: 0,
             clustered: 0,
             debug_lights_hot: LIGHTS_HOT_DEFAULT,
-            _pad_samples: [0; 4],
+            body_count: 0,
+            _pad_samples: [0; 3],
+            bodies: [[0.0; 4]; MAX_BODIES],
         }
+    }
+
+    /// The bodies the sun's analytic occlusion tests, as [`crate::Bodies::packed`] gives them.
+    pub fn with_bodies(mut self, (bodies, count): ([[f32; 4]; MAX_BODIES], u32)) -> Self {
+        self.bodies = bodies;
+        self.body_count = count;
+        self
     }
 
     /// How many of the buffer's leading entries are directional lights.

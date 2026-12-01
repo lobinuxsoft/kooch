@@ -156,10 +156,12 @@ struct IntiFrame {
     // Top of scale for the lights-per-pixel debug view (#817). Read only
     // by `inti_debug.wgsl`; the production pipeline never touches it.
     debug_lights_hot: u32,
-    _pad_samples0: u32,
+    body_count: u32,
     _pad_samples1: u32,
     _pad_samples2: u32,
     _pad_samples3: u32,
+    // The bodies' cores from the origin (#2027): xyz the centre, w the radius.
+    bodies: array<vec4<f32>, {{INTI_MAX_BODIES}}>,
 }
 
 // One froxel's record. Mirrors `ClusterCell` in `cluster_common.wgsl`,

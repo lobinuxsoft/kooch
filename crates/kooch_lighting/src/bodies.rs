@@ -1,0 +1,63 @@
+//! The planets' solid cores, for the sun's analytic occlusion: band 2 of ADR 0004 (#2027). What no
+//! shadow page can hold: the night side, the exact terminator, an eclipse.
+
+use glam::{DVec3, I64Vec3, Vec3};
+use kooch_ecs::hierarchy::CELL;
+
+/// Bodies the shading tests, at most: each costs every lit pixel one sphere test.
+pub const MAX_BODIES: usize = 16;
+
+/// Every body's core this frame, filled by whoever owns the bodies (`kooch_terrain`). A centre is
+/// kept as its grid cell and a position in it, so a rebase never moves it.
+#[derive(Default)]
+pub struct Bodies {
+    cells: Vec<I64Vec3>,
+    centres: Vec<DVec3>,
+    radii: Vec<f64>,
+}
+
+impl Bodies {
+    pub fn clear(&mut self) {
+        self.cells.clear();
+        self.centres.clear();
+        self.radii.clear();
+    }
+
+    /// A sphere the ground never dips below, so it never shades twice what the pages already do.
+    pub fn push(&mut self, cell: I64Vec3, centre: DVec3, radius: f64) {
+        self.cells.push(cell);
+        self.centres.push(centre);
+        self.radii.push(radius);
+    }
+
+    /// Up to [`MAX_BODIES`] as the shading reads them: xyz the centre from the origin's cell, w the
+    /// radius. Past the cap, the ones whose ground is nearest `eye`.
+    pub(crate) fn packed(&self, origin: I64Vec3, eye: Vec3) -> ([[f32; 4]; MAX_BODIES], u32) {
+        let mut near: Vec<(f64, [f32; 4])> = self
+            .cells
+            .iter()
+            .zip(&self.centres)
+            .zip(&self.radii)
+            .map(|((&cell, &centre), &radius)| {
+                // In integers first, so it stays exact however far both are from zero.
+                let at = (cell - origin).as_dvec3() * CELL + centre;
+                let gap = (at - eye.as_dvec3()).length() - radius;
+                (gap, [at.x as f32, at.y as f32, at.z as f32, radius as f32])
+            })
+            .collect();
+        if near.len() > MAX_BODIES {
+            kooch_core::warn_once!(
+                bodies = near.len(),
+                kept = MAX_BODIES,
+                "more bodies than the shading tests; the farthest cast no analytic shadow"
+            );
+            near.select_nth_unstable_by(MAX_BODIES - 1, |a, b| a.0.total_cmp(&b.0));
+            near.truncate(MAX_BODIES);
+        }
+        let mut out = [[0.0; 4]; MAX_BODIES];
+        for (slot, (_, sphere)) in out.iter_mut().zip(&near) {
+            *slot = *sphere;
+        }
+        (out, near.len() as u32)
+    }
+}
