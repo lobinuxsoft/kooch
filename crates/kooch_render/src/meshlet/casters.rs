@@ -124,6 +124,9 @@ impl Casters {
 
     /// Counts this frame toward the once-a-second report; `voided` when the whole table went.
     pub fn report(&mut self, voided: bool) {
+        if !tracing::enabled!(target: "kooch_render::shadow", tracing::Level::TRACE) {
+            return;
+        }
         let tally = &mut self.tally;
         let now = std::time::Instant::now();
         let since = *tally.since.get_or_insert(now);

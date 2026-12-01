@@ -100,22 +100,9 @@ const AGE_FRAMES_MAX: u32 = 1024;
 
 /// The scene epoch, as the page machine can see it from here.
 fn read_epoch(resources: &Resources) -> u32 {
-    let manager = resources.get::<kooch_ecs::SceneManager>();
-    let epoch = manager.map(|m| m.epoch()).unwrap_or(0);
-    let at = manager.map_or(0, |m| m as *const _ as usize);
-    // Packed so one atomic carries both halves: a reader that found
-    // nothing and a reader that found zero must not collapse.
-    let seen = (u64::from(manager.is_some()) << 32) | u64::from(epoch);
-    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-    if LAST.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
-        tracing::debug!(
-            target: "kooch_render::shadow",
-            found = manager.is_some(),
-            epoch,
-            manager = at,
-            "the page machine read the scene epoch",
-        );
-    }
+    let epoch = resources
+        .get::<kooch_ecs::SceneManager>()
+        .map_or(0, |m| m.epoch());
     // A rebase does not void the cache: the sun's pages are keyed from an absolute anchor (#2009).
     epoch
 }
@@ -268,7 +255,7 @@ impl MeshletRenderStage {
         // 🔴 On a MEANINGFUL change, not on any change. The count moves every frame even with the
         // camera still — the temporal jitter shifts sub-pixel samples into other pages — and the
         // cameras alternate, so an equality check against one shared slot fired twice a frame.
-        let before = logged(&mut self.page_marking_logged, counts.view);
+        let before = *logged(&mut self.page_marking_logged, counts.view);
         let notable = before.is_none_or(|last| {
             moved(last.resident, counts.resident)
                 || (last.overflow > 0) != (counts.overflow > 0)
@@ -279,6 +266,10 @@ impl MeshletRenderStage {
         }
         *logged(&mut self.page_marking_logged, counts.view) = Some(counts);
         if counts.overflow > 0 {
+            // Once when it starts: `resident` moving under an overflow made this fire every frame.
+            if before.is_some_and(|last| last.overflow > 0) {
+                return;
+            }
             tracing::warn!(
                 resident = counts.resident,
                 overflow = counts.overflow,
