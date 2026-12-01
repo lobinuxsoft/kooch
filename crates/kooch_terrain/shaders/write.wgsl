@@ -407,14 +407,10 @@ fn write_main(
         if (is_multi(i)) {
             sheets = sheet_count(word);
         }
-        let c = vec3<i32>(cell_of(i));
-        let past = max(max(vec3<i32>(2) - c, c - vec3<i32>(15)), vec3<i32>(0));
-        let depth = f32(max(past.x, max(past.y, past.z))) * SINK;
         for (var sheet = 0u; sheet < sheets; sheet++) {
             let placed = frame_vertex(f, word, sheet);
-            let sunk = placed[0] - placed[1] * select(0.0, depth, part == OVERLAP);
             // Sample 1 is the block's corner.
-            let p = (sunk - vec3<f32>(1.0)) * job.voxel;
+            let p = (placed[0] - vec3<f32>(1.0)) * job.voxel;
             let o = (job.first_vertex + n - 1u + sheet) * VERTEX_FLOATS;
             pool_vertices[o] = p.x;
             pool_vertices[o + 1u] = p.y;

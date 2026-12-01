@@ -15,7 +15,7 @@ use super::mesh::{
     counts_bytes, sizes_of,
 };
 use super::recent::{BatchMean, Recent};
-use super::seam::{OWN, Stale, near, touching};
+use super::seam::{Stale, near, touching};
 use readback::{Ran, Readback, stamps_at};
 
 pub(crate) mod readback;
@@ -343,7 +343,7 @@ impl Pipeline {
         self.mark(slot, epoch);
         match part {
             Part::Seam => self.stale.queue(slot),
-            Part::Interior | Part::Overlap => self.backlog.retry(slot),
+            Part::Interior => self.backlog.retry(slot),
         }
     }
 
@@ -570,14 +570,7 @@ impl Pipeline {
                 .shape
                 .get(sent.key.planet as usize)
                 .map_or(0, root_level);
-            // The overlap reads only its own tile, as if every side were its own.
-            sent.near = match sent.part {
-                Part::Overlap => Near {
-                    cell: sent.key.cell.to_array(),
-                    sides: [OWN; 26],
-                },
-                _ => near(leaves, root, sent.key, ready),
-            };
+            sent.near = near(leaves, root, sent.key, ready);
             if sent.part == Part::Seam {
                 self.stale.counted(sent.slot, sent.near);
             }

@@ -7,7 +7,7 @@
 //! [`arena`] and written in place by the GPU in the same frame; its row and descriptor are the
 //! region's too, so no mesh is asked of the renderer (#2076).
 //!
-//! Each block has [`PARTS`] meshes, its interior, seam and overlap (#1999): a draw `d` is index
+//! Each block has [`PARTS`] meshes, its interior and its seam (#1999): a draw `d` is index
 //! `d / PARTS`'s [`Part`] `d % PARTS`. A neighbour's change re-meshes the seam alone, and a new
 //! block is shown once all are in hand.
 
