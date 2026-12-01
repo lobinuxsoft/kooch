@@ -315,7 +315,8 @@ fn bounds_of(voxel: f32, near: &Near) -> MeshBounds {
     let side = BLOCK_SAMPLES as f32;
     MeshBounds {
         center: Vec3::splat(side * 0.5 * voxel),
-        radius: (side * 0.5 + reach) * voxel * 3f32.sqrt(),
+        // The overlap sinks up to two voxels past the block (`SINK` in nets.wgsl).
+        radius: (side * 0.5 + reach + 2.0) * voxel * 3f32.sqrt(),
     }
 }
 

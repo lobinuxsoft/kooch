@@ -58,8 +58,9 @@ const INTERIOR: u32 = 0u;
 const SEAM: u32 = 1u;
 const OVERLAP: u32 = 2u;
 // How far the overlap sinks along its normal per cell past the interior, in voxels: none where it
-// meets the interior, so a grazing view finds no slit; deeper outwards, so it stays under the seam.
-const SINK: f32 = 0.1;
+// meets the interior, so a grazing view finds no slit. A neighbour of another level lies up to a
+// fine voxel off this surface, and 0.1 left the overlap poking through it (#2084).
+const SINK: f32 = 1.0;
 var<workgroup> part: u32;
 
 var<workgroup> near: Near;
