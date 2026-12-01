@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use glam::IVec3;
 
@@ -30,7 +30,7 @@ fn a_block_sees_its_neighbours() {
     let resident = [block, coarse, key(0, 0, 0), key(1, 1, 1)];
     let mut pool = BlockPool::new(8);
     pool.apply(&resident, &mut Residency::default());
-    let split: HashSet<BlockKey> = resident.iter().flat_map(|k| k.ancestors(ROOT)).collect();
+    let split: FxHashSet<BlockKey> = resident.iter().flat_map(|k| k.ancestors(ROOT)).collect();
     let leaves = Leaves {
         pool: &pool,
         split: &split,

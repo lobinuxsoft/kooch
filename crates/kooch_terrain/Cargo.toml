@@ -22,6 +22,8 @@ naga = { version = "30", features = ["wgsl-in"] }
 glam.workspace = true
 bytemuck.workspace = true
 tracing.workspace = true
+# `BlockKey` maps in the selection's and the seam's inner loops (#2088).
+rustc-hash.workspace = true
 # The atlas's f16, so the CPU mesher reads the samples the GPU does.
 half = "2"
 # Ground colliders near bodies (#1949).

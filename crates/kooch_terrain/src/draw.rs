@@ -15,7 +15,7 @@ mod arena;
 mod rows;
 mod swap;
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use glam::{DVec3, Mat4, Vec3};
 use kooch_core::Guid;
@@ -58,7 +58,7 @@ pub(crate) struct Blocks {
     shown: Vec<bool>,
     free: Vec<u32>,
     /// Every block holding an index. Streaming bookkeeping, CPU only.
-    of_key: HashMap<BlockKey, u32>,
+    of_key: FxHashMap<BlockKey, u32>,
     /// Nothing waits and nothing lingers, so [`Blocks::swap`] has nothing to do.
     settled: bool,
     /// The earliest epoch still being counted or written, this frame; see [`Pipeline::frontier`].
