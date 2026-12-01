@@ -1,5 +1,5 @@
 //! Once a second while the levels change, where the time goes: the CPU selection, the queue, the
-//! GPU passes (#2073). Read from the log, so a smoke run answers without the editor's panel.
+//! GPU passes (#2073). At trace (`RUST_LOG=kooch_terrain=trace`), so it stays out of the Console.
 
 use std::time::{Duration, Instant};
 
@@ -89,7 +89,7 @@ impl Pace {
         if now.duration_since(since) < Duration::from_secs(1) {
             return;
         }
-        if changing {
+        if changing && tracing::enabled!(target: "kooch_terrain", tracing::Level::TRACE) {
             let gpu = stats.gpu.map(|g| g.mean).unwrap_or_default();
             // Blocks per level, finest first: where the selection spends the pool.
             let mut levels = [0u32; 32];
@@ -102,7 +102,7 @@ impl Pace {
             // Mean ms a frame, to the hundredth: generate and count, swap, write, submit.
             let per_frame = |ms: f32| (ms * 100.0 / self.frames as f32).round() / 100.0;
             let cpu = self.spent.map(|d| per_frame(d.as_secs_f32() * 1000.0));
-            tracing::info!(
+            tracing::trace!(
                 target: "kooch_terrain",
                 frames = self.frames,
                 choose_ms = self.choose.as_secs_f32() * 1000.0,

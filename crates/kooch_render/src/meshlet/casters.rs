@@ -19,18 +19,6 @@ pub(crate) struct Casters {
     moved: Vec<[f32; 4]>,
     /// The floating origin the bounds are relative to.
     origin: DVec3,
-    tally: Tally,
-}
-
-/// One second of page invalidation, said once a second (#2009): whole-table voids against moved
-/// spheres, which redraw only the pages they reach.
-#[derive(Default)]
-struct Tally {
-    since: Option<std::time::Instant>,
-    frames: u32,
-    voids: u32,
-    spheres: u64,
-    widest: f32,
 }
 
 impl Casters {
@@ -120,37 +108,6 @@ impl Casters {
                 push(&mut self.moved, *bounds);
             }
         }
-    }
-
-    /// Counts this frame toward the once-a-second report; `voided` when the whole table went.
-    pub fn report(&mut self, voided: bool) {
-        if !tracing::enabled!(target: "kooch_render::shadow", tracing::Level::TRACE) {
-            return;
-        }
-        let tally = &mut self.tally;
-        let now = std::time::Instant::now();
-        let since = *tally.since.get_or_insert(now);
-        tally.frames += 1;
-        tally.voids += u32::from(voided);
-        tally.spheres += self.moved.len() as u64;
-        for sphere in &self.moved {
-            tally.widest = tally.widest.max(sphere[3]);
-        }
-        if now.duration_since(since).as_secs_f32() < 1.0 {
-            return;
-        }
-        tracing::trace!(
-            target: "kooch_render::shadow",
-            frames = tally.frames,
-            voids = tally.voids,
-            spheres_per_frame = tally.spheres / u64::from(tally.frames.max(1)),
-            widest_m = tally.widest,
-            "page invalidation, last second",
-        );
-        *tally = Tally {
-            since: Some(now),
-            ..Tally::default()
-        };
     }
 
     /// One per row, in row order.
