@@ -547,9 +547,6 @@ impl Pipeline {
                 }
             }
         }
-        if !self.jobs.is_empty() {
-            self.stale.touch(pool);
-        }
         let (generated, revisions) = (&self.generated, &self.revision);
         let ready = |slot: u32| is_ready(generated, revisions, pool, slot);
         // Only a block whose tile is current meshes from it; one queued since is generated anyway.

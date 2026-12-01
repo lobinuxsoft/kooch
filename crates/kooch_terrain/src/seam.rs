@@ -2,7 +2,7 @@
 //! block, so per each of its 26 neighbour directions a block needs only the leaf there: one of its
 //! own level, a coarser one whose tile it borrows, or finer ones that stitch the seam themselves.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use bytemuck::{Pod, Zeroable};
 use glam::IVec3;
@@ -33,7 +33,7 @@ const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
 #[derive(Clone, Copy)]
 pub struct Leaves<'a> {
     pub pool: &'a BlockPool,
-    pub split: &'a HashSet<BlockKey>,
+    pub split: &'a FxHashSet<BlockKey>,
 }
 
 /// A block's 26 neighbours, as the mesh passes read them. Mirrors `Near` in `nets.wgsl`.
@@ -81,8 +81,8 @@ pub fn levels(side: u32) -> u32 {
 }
 
 /// Meshed blocks whose neighbours changed since they were counted (#313 step 4c piece 5): a leaf
-/// that appeared, left or finished generating. A sweep finds them while anything changes, so a
-/// still pool costs nothing; they mesh again from the tile they hold, never generated again.
+/// that appeared or left. A sweep finds them while the leaves change, so a still pool costs nothing;
+/// one that finished generating queues its neighbours itself (`touching`, #2088).
 #[derive(Default)]
 pub(crate) struct Stale {
     /// Per slot, the neighbours its mesh was counted with.
