@@ -181,7 +181,6 @@ pub fn sync_planets(resources: &mut Resources) {
         profiling::scope!("planet: gather");
         gather(resources)
     };
-    bodies::publish(resources, &found);
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
@@ -239,6 +238,7 @@ pub fn sync_planets(resources: &mut Resources) {
     }
     placed.truncate(state.roster.len());
     stack::sync_stacks(&mut state, &placed, &found);
+    bodies::publish(resources, &found, &state);
     let Some((device, queue)) = gpu else {
         resources.insert(state);
         return;

@@ -3,14 +3,19 @@
 use kooch_core::resource::Resources;
 use kooch_lighting::Bodies;
 
-use super::Found;
+use super::{Found, PlanetTerrain};
+use crate::Base;
 
 /// Every planet's core under its lowest relief, where the lighting reads it. Kept by cell and
 /// position, so the shading measures it from whatever origin it renders with.
-pub(super) fn publish(resources: &mut Resources, found: &[Found]) {
+pub(super) fn publish(resources: &mut Resources, found: &[Found], state: &PlanetTerrain) {
     let mut bodies = resources.remove::<Bodies>().unwrap_or_default();
     bodies.clear();
-    for planet in found {
+    // A plane has no core; one whose generator has not loaded draws the bare sphere, so it has one.
+    let rounds = found
+        .iter()
+        .filter(|planet| state.base(planet.entity) != Some(Base::Plane));
+    for planet in rounds {
         let world = planet.world;
         // The narrowest axis: a stretched planet's core must stay under all of its ground.
         let scale = [world.x_axis, world.y_axis, world.z_axis]

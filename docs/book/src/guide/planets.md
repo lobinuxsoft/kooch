@@ -33,7 +33,7 @@ regenerates; a generator that does not compile draws the bare sphere and says wh
 and `radius + relief`, so a mountain taller than `relief` is cut flat at the top. Bigger costs
 blocks, so keep them as small as the shape allows.
 
-The solid core under `radius − depth` also hides the sun. The lighting tests every lit point against
+A round planet's solid core, under `radius − depth`, also hides the sun (a plane has none). The lighting tests every lit point against
 that sphere, so the night side is dark, the terminator falls where it should and one planet eclipses
 another, with a soft edge as wide as the shadows' sun disc. No block on the far side is needed for
 it: the ones past the horizon are never made.
