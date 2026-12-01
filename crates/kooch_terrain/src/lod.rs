@@ -24,8 +24,8 @@ pub(crate) use shell::{
 /// the target, so a block at the threshold does not split and merge on alternate frames.
 const KEEP_SPLIT: f64 = 1.5;
 
-/// How far past the horizon a block is still taken, so it is meshed before it rises into view; and
-/// how far one already taken stays.
+/// How far past the horizon a block still splits, so its detail is meshed before it rises into view;
+/// and how far one already split stays split.
 const HORIZON_LEAD: f64 = 1.05;
 const HORIZON_KEEP: f64 = 1.15;
 
@@ -342,10 +342,7 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
                 level,
                 cell,
             };
-            if self.total < self.capacity
-                && self.touches(&shape, key) == Some(true)
-                && !self.hidden(key, (self.split)(key))
-            {
+            if self.total < self.capacity && self.touches(&shape, key) == Some(true) {
                 self.total += 1;
                 self.counts[planet] += 1;
                 self.leaves.insert(key);
@@ -441,11 +438,9 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         let mut out = [key; 8];
         let mut count = 0;
         let mut answered = true;
-        let kept = (self.split)(key);
         for i in 0..8 {
             let child = key.child(i);
             match self.touches(shape, child) {
-                Some(true) if self.hidden(child, kept) => {}
                 Some(true) => {
                     out[count] = child;
                     count += 1;
@@ -475,15 +470,15 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
             false => self.error(key),
         };
         // 🔴 Never by where the camera looks: turning it would re-level every block it sweeps (#1999).
-        if key.level > 0 && error > 1.0 {
+        if key.level > 0 && error > 1.0 && !self.hidden(key, kept) {
             heap.push(Node { error, key });
         }
     }
 
     /// Whether the solid core hides the whole block from every viewer: past the horizon, or its
-    /// bounding sphere behind the core. Such a block takes no slot and nothing meshes or draws it;
-    /// physics generates its own blocks near bodies (#1949). A block whose parent was split last
-    /// frame leaves only further out, so a viewer on the horizon does not drop and take it back.
+    /// bounding sphere behind the core. Such a block never splits: the far side stays as coarse as
+    /// the balance allows, the cheapest mesh that still casts the planet's shadow (#2090). One split
+    /// last frame stops only further out, so a viewer on the horizon does not merge and split it.
     fn hidden(&self, key: BlockKey, kept: bool) -> bool {
         let planet = key.planet as usize;
         let shape = self.planets.shape[planet];
