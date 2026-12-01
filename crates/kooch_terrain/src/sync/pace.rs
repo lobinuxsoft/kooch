@@ -13,6 +13,35 @@ pub(super) struct Held<'a> {
     pub wanted: &'a [BlockKey],
 }
 
+/// The terrain's CPU phases in a frame: generate and count, swap, write, submit (#2082).
+const PHASES: usize = 4;
+
+/// Times the phases of one frame, a lap each.
+pub(super) struct Clock {
+    last: Instant,
+    laps: [Duration; PHASES],
+    at: usize,
+}
+
+impl Clock {
+    pub fn start() -> Self {
+        Self {
+            last: Instant::now(),
+            laps: [Duration::ZERO; PHASES],
+            at: 0,
+        }
+    }
+
+    pub fn lap(&mut self) {
+        let now = Instant::now();
+        if let Some(lap) = self.laps.get_mut(self.at) {
+            *lap = now.duration_since(self.last);
+        }
+        self.last = now;
+        self.at += 1;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pace {
     since: Option<Instant>,
@@ -20,11 +49,22 @@ pub(super) struct Pace {
     /// The slowest selection in the window.
     choose: Duration,
     meshed: u64,
+    /// Per phase, summed over the window.
+    spent: [Duration; PHASES],
+    /// The slowest frame, all phases together.
+    worst: Duration,
 }
 
 impl Pace {
     pub fn chose(&mut self, took: Duration) {
         self.choose = self.choose.max(took);
+    }
+
+    pub fn spent(&mut self, clock: Clock) {
+        for (sum, lap) in self.spent.iter_mut().zip(clock.laps) {
+            *sum += lap;
+        }
+        self.worst = self.worst.max(clock.laps.iter().sum());
     }
 
     pub fn frame(&mut self, stats: &PlanetStats, held: Held, changing: bool) {
@@ -44,10 +84,16 @@ impl Pace {
                 }
             }
             let top = levels.iter().rposition(|&n| n > 0).map_or(0, |i| i + 1);
+            // Mean ms a frame, to the hundredth: generate and count, swap, write, submit.
+            let cpu = self
+                .spent
+                .map(|d| (d.as_secs_f32() * 1e5 / self.frames as f32).round() / 100.0);
             tracing::info!(
                 target: "kooch_terrain",
                 frames = self.frames,
                 choose_ms = self.choose.as_secs_f32() * 1000.0,
+                cpu_ms = ?cpu,
+                cpu_worst_ms = self.worst.as_secs_f32() * 1000.0,
                 waiting = stats.waiting,
                 in_flight = stats.in_flight,
                 meshed = stats.meshed.saturating_sub(self.meshed),

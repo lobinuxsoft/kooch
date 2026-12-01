@@ -333,6 +333,7 @@ pub fn sync_planets(resources: &mut Resources) {
         }
     }
     let mut meshed = std::mem::take(&mut state.meshed);
+    let mut clock = pace::Clock::start();
     if let Some(terrain) = &mut state.terrain {
         profiling::scope!("planet: generate and count");
         let leaves = Leaves {
@@ -355,6 +356,7 @@ pub fn sync_planets(resources: &mut Resources) {
     if !state.residency.added.is_empty() || !state.residency.removed.is_empty() {
         blocks.unsettle();
     }
+    clock.lap();
     let counting = meshed.iter().map(|b| b.epoch);
     let frontier = state.terrain.as_ref().map_or(u64::MAX, Pipeline::frontier);
     {
@@ -365,6 +367,7 @@ pub fn sync_planets(resources: &mut Resources) {
             counting.fold(frontier, u64::min),
         );
     }
+    clock.lap();
     match &mut state.terrain {
         Some(terrain) => {
             let frame = Frame {
@@ -379,10 +382,12 @@ pub fn sync_planets(resources: &mut Resources) {
         }
         None => meshed.clear(),
     }
+    clock.lap();
     {
         profiling::scope!("planet: submit");
         blocks.submit(resources, &queue, &placed, &found);
     }
+    clock.lap();
     let stats = PlanetStats {
         resident: state.pool.resident(),
         capacity: state.pool.capacity(),
@@ -407,6 +412,7 @@ pub fn sync_planets(resources: &mut Resources) {
         known: state.known.len(),
         wanted: &state.wanted,
     };
+    state.pace.spent(clock);
     state.pace.frame(&stats, held, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);

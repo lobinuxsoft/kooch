@@ -450,12 +450,10 @@ impl Pipeline {
         planets: &Planets,
     ) {
         let pool = leaves.pool;
-        let fit = self.recent.fit(MESH_BATCH as usize);
         self.backlog
-            .take(pool, planets, fit.blocks(), &mut self.jobs);
+            .take(pool, planets, MESH_BATCH as usize, &mut self.jobs);
         self.again.clear();
-        let seams = fit.seams(self.jobs.len());
-        while self.jobs.len() + self.again.len() < MESH_BATCH as usize && self.again.len() < seams {
+        while self.jobs.len() + self.again.len() < MESH_BATCH as usize {
             let Some(slot) = self.stale.pop() else {
                 break;
             };
