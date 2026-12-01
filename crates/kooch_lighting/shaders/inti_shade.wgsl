@@ -215,7 +215,12 @@ fn inti_light_lit(
     var shadow = 1.0;
     if ((surf.flags & INTI_SURFACE_RECEIVES_SHADOWS) != 0u) {
         if (light.kind == INTI_KIND_DIRECTIONAL) {
-            shadow = inti_shadow(surf.world_position, surf.n, s.to_light, surf.view_depth, n_dot_l);
+            // A body first (#2027): where a planet hides the sun, the pages have nothing to add.
+            shadow = inti_bodies(surf.world_position, s.to_light);
+            if (shadow > 0.0) {
+                shadow = min(shadow, inti_shadow(
+                    surf.world_position, surf.n, s.to_light, surf.view_depth, n_dot_l));
+            }
         } else if (light.kind == INTI_KIND_POINT) {
             // 🔴 Pages are not gated on `shadow_slot`, a cube index capped at 32; page-backed lamps
             // are keyed by light index.

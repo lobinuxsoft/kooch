@@ -2,12 +2,14 @@
 //! [`GpuLight`], [`LightFrame`], [`GpuLights`] and [`inti_pbr_shader`]; binding and `inti_shade`
 //! calls are `kooch_render`'s.
 
+mod bodies;
 mod buffer;
 mod cluster;
 mod extract;
 mod frame;
 mod gpu_light;
 
+pub use bodies::{Bodies, MAX_BODIES};
 pub use buffer::{GpuLights, PageBinding};
 pub use cluster::{
     ClusterCamera, ClusterDraw, ClusterGrid, ClusterSettings, ClusterViewUniform, GpuClusters,
@@ -32,6 +34,7 @@ pub use light_frame::LightFrame;
 const INTI_PBR_TEMPLATE: &str = concat!(
     include_str!("../shaders/inti_pbr.wgsl"),
     include_str!("../shaders/inti_pages.wgsl"),
+    include_str!("../shaders/inti_bodies.wgsl"),
     include_str!("../shaders/inti_shade.wgsl"),
 );
 
@@ -41,6 +44,9 @@ const GROUP_PLACEHOLDER: &str = "{{INTI_GROUP}}";
 /// Placeholder for [`MAX_POINT_SHADOWS`], substituted so WGSL and Rust cannot disagree — a mismatch
 /// shifts every later field and still compiles.
 const POINT_SHADOWS_PLACEHOLDER: &str = "{{INTI_MAX_POINT_SHADOWS}}";
+
+/// Placeholder for [`MAX_BODIES`], for the same reason.
+const BODIES_PLACEHOLDER: &str = "{{INTI_MAX_BODIES}}";
 
 /// The debug views. Concatenated only by a pipeline that can show them.
 const INTI_DEBUG_SOURCE: &str = include_str!("../shaders/inti_debug.wgsl");
@@ -69,7 +75,8 @@ pub fn inti_pbr_shader(group: u32) -> String {
     out.push_str(
         &INTI_PBR_TEMPLATE
             .replace(GROUP_PLACEHOLDER, &group.to_string())
-            .replace(POINT_SHADOWS_PLACEHOLDER, &MAX_POINT_SHADOWS.to_string()),
+            .replace(POINT_SHADOWS_PLACEHOLDER, &MAX_POINT_SHADOWS.to_string())
+            .replace(BODIES_PLACEHOLDER, &MAX_BODIES.to_string()),
     );
     out
 }

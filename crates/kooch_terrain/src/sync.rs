@@ -4,6 +4,7 @@
 //! 🔴 Runs where the frame is drawn, never where it is simulated: the editor's remote host has no
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
+mod bodies;
 mod known;
 mod pace;
 mod ray;
@@ -180,6 +181,7 @@ pub fn sync_planets(resources: &mut Resources) {
         profiling::scope!("planet: gather");
         gather(resources)
     };
+    bodies::publish(resources, &found);
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
