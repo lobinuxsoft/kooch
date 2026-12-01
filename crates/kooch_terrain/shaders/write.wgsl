@@ -142,7 +142,11 @@ fn end_strip(t: ptr<function, Strip>) {
 // it has fewer, grown into the bounds.
 fn put_vertex(first_mv: u32, r: u32, c: vec3<u32>, sheet: u32, lo: ptr<function, vec3<f32>>, hi: ptr<function, vec3<f32>>) {
     let i = cell_index(c);
-    let last = select(0u, cell_sheets(c) - 1u, sheet > 0u && is_multi(i));
+    // An `if`, not `select()`: that would build the cell's frame for every vertex (#2088).
+    var last = 0u;
+    if (sheet > 0u && is_multi(i)) {
+        last = cell_sheets(c) - 1u;
+    }
     let v = job.first_vertex + vertex_of(i) - 1u + min(sheet, last);
     pool_meshlet_vertices[first_mv + r] = v;
     let p = position(v);
@@ -329,8 +333,8 @@ fn write_main(
     workgroupBarrier();
 
     for (var i = lid; i < CELL_COUNT; i += WORKGROUP) {
-        if (has_vertex(cell_of(i))) {
-            let sheets = cell_sheets(cell_of(i));
+        let sheets = vertex_sheets(cell_of(i));
+        if (sheets > 0u) {
             let n = atomicAdd(&counter, sheets) + 1u;
             let entry = (n & 0x7fffu) | select(0u, 0x8000u, sheets > 1u);
             atomicOr(&map[i >> 1u], entry << ((i & 1u) * 16u));
@@ -396,12 +400,18 @@ fn write_main(
         if (n == 0u) {
             continue;
         }
-        let sheets = select(1u, cell_sheets(cell_of(i)), is_multi(i));
+        // One frame and word for all the cell's sheets (#2088).
+        let f = cell_frame(cell_of(i));
+        let word = dmc_word(f.v);
+        var sheets = 1u;
+        if (is_multi(i)) {
+            sheets = sheet_count(word);
+        }
         let c = vec3<i32>(cell_of(i));
         let past = max(max(vec3<i32>(2) - c, c - vec3<i32>(15)), vec3<i32>(0));
         let depth = f32(max(past.x, max(past.y, past.z))) * SINK;
         for (var sheet = 0u; sheet < sheets; sheet++) {
-            let placed = cell_vertex(cell_of(i), sheet);
+            let placed = frame_vertex(f, word, sheet);
             let sunk = placed[0] - placed[1] * select(0.0, depth, part == OVERLAP);
             // Sample 1 is the block's corner.
             let p = (sunk - vec3<f32>(1.0)) * job.voxel;

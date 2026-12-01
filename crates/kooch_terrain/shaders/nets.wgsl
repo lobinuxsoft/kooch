@@ -300,7 +300,7 @@ fn owns(s: vec3<u32>, axis: u32) -> bool {
 }
 
 // Whether no sample the edge's quad reads is a border one: its samples, and its four cells'
-// corners, lie in 2..16, where `at` reads the block's own tile and `cell_vertex` places in it.
+// corners, lie in 2..16, where `at` reads the block's own tile and `frame_vertex` places in it.
 fn inner_edge(s: vec3<u32>, axis: u32) -> bool {
     var lo = vec3<u32>(3u);
     lo[axis] = 2u;

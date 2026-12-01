@@ -62,8 +62,8 @@ fn count_main(
     mark_bricks(lid);
     workgroupBarrier();
     for (var i = lid; i < CELL_COUNT; i += WORKGROUP) {
-        if (has_vertex(cell_of(i))) {
-            let n = cell_sheets(cell_of(i));
+        let n = vertex_sheets(cell_of(i));
+        if (n > 0u) {
             atomicAdd(&totals[0], n);
             if (n > 1u) {
                 atomicOr(&multi[i >> 5u], 1u << (i & 31u));
