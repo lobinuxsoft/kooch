@@ -35,6 +35,15 @@ impl Surface {
     }
 }
 
+/// The jobs each timed pass of a batch ran.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Ran {
+    pub generated: u32,
+    pub counted: u32,
+    /// The last write since the batch before, the only one its timestamps hold.
+    pub written: u32,
+}
+
 pub(super) struct Readback<'a> {
     pub bytes: &'a [u8],
     /// Where the dropped writes' word sits, after every block's counts.
@@ -85,18 +94,24 @@ impl Readback<'_> {
         Some(cuts)
     }
 
-    pub fn times(&self, period_ns: f32, blocks: u32) -> GpuTimes {
+    /// A pass that ran no job left its timestamps from the pass before: it took nothing (#2082).
+    pub fn times(&self, period_ns: f32, ran: Ran) -> GpuTimes {
         let stamp = |k: u64| {
             let lo = self.word(self.stamps + k * 8).unwrap_or(0);
             let hi = self.word(self.stamps + k * 8 + 4).unwrap_or(0);
             u64::from(lo) | (u64::from(hi) << 32)
         };
-        let ms = |from: u64, to: u64| (to.saturating_sub(from)) as f32 * period_ns / 1e6;
+        let ms = |first: u64, jobs: u32| match jobs {
+            0 => 0.0,
+            _ => stamp(first + 1).saturating_sub(stamp(first)) as f32 * period_ns / 1e6,
+        };
         GpuTimes {
-            generate_ms: ms(stamp(0), stamp(1)),
-            mesh_ms: ms(stamp(2), stamp(3)),
-            write_ms: ms(stamp(4), stamp(5)),
-            blocks,
+            generate_ms: ms(0, ran.generated),
+            mesh_ms: ms(2, ran.counted),
+            write_ms: ms(4, ran.written),
+            blocks: ran.counted,
+            generated: ran.generated,
+            written: ran.written,
             mean: BatchMean::default(),
         }
     }

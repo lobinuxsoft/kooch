@@ -16,7 +16,7 @@ use super::mesh::{
 };
 use super::recent::{BatchMean, Recent};
 use super::seam::{OWN, Stale, near, touching};
-use readback::{Readback, stamps_at};
+use readback::{Ran, Readback, stamps_at};
 
 pub(crate) mod readback;
 mod stamps;
@@ -70,9 +70,13 @@ pub struct GpuTimes {
     pub generate_ms: f32,
     /// The count pass.
     pub mesh_ms: f32,
-    /// The write pass of the batch before, which may have held other blocks.
+    /// The last write pass since the batch before, which may have held other blocks.
     pub write_ms: f32,
+    /// Count jobs: a generated block's [`PARTS`] meshes and the seams counted again.
     pub blocks: u32,
+    pub generated: u32,
+    /// The jobs of the write pass timed.
+    pub written: u32,
     pub mean: BatchMean,
 }
 
@@ -90,6 +94,7 @@ struct Sent {
 struct Flight {
     staging: wgpu::Buffer,
     blocks: Vec<Sent>,
+    ran: Ran,
     state: Arc<AtomicU8>,
     busy: bool,
 }
@@ -123,9 +128,13 @@ pub struct Pipeline {
     period_ns: f32,
     times: Option<GpuTimes>,
     recent: Recent,
+    /// The jobs of the last write since the batch before.
+    wrote: u32,
     meshed: u64,
     /// Blocks whose write was dropped since the start: a nonzero count is holes (#2073).
     dropped: u64,
+    /// The last batch dropped writes.
+    dropping: bool,
     stamps: crate::StampBuffer,
 }
 
@@ -154,6 +163,7 @@ impl Pipeline {
                     mapped_at_creation: false,
                 }),
                 blocks: Vec::new(),
+                ran: Ran::default(),
                 state: Arc::new(AtomicU8::new(MAPPING)),
                 busy: false,
             })
@@ -197,8 +207,10 @@ impl Pipeline {
             period_ns: queue.get_timestamp_period(),
             times: None,
             recent: Recent::default(),
+            wrote: 0,
             meshed: 0,
             dropped: 0,
+            dropping: false,
             stamps: crate::StampBuffer::new(device),
         })
     }
@@ -290,7 +302,7 @@ impl Pipeline {
         if self.atlas.grow(device, queue, capacity) {
             self.generated.resize(self.atlas.capacity() as usize, None);
         } else {
-            tracing::warn!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
+            kooch_core::warn_once!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
         }
         if !residency.added.is_empty() || !residency.removed.is_empty() {
             self.epoch += 1;
@@ -392,6 +404,9 @@ impl Pipeline {
             });
         self.mesh
             .write(device, queue, &self.atlas, pool, jobs, stamps);
+        if !jobs.is_empty() {
+            self.wrote = jobs.len() as u32;
+        }
     }
 
     /// A count bumped whenever `planet`'s generator or shape changes.
@@ -584,6 +599,11 @@ impl Pipeline {
             self.queue_seam(slot, epoch);
         }
         let flight = &mut self.flights[at];
+        flight.ran = Ran {
+            generated: self.jobs.len() as u32,
+            counted: blocks.len() as u32,
+            written: std::mem::take(&mut self.wrote),
+        };
         flight.blocks = blocks;
         let counted = counts_bytes(self.mesh.batch);
         encoder.copy_buffer_to_buffer(&self.mesh.counts, 0, &flight.staging, 0, counted);
@@ -625,6 +645,7 @@ impl Pipeline {
         }
         flight.busy = false;
         let blocks = std::mem::take(&mut flight.blocks);
+        let ran = flight.ran;
         let mapped = (state == MAPPED)
             .then(|| flight.staging.slice(..).get_mapped_range().ok())
             .flatten();
@@ -641,15 +662,17 @@ impl Pipeline {
         };
         let dropped = read.dropped();
         self.dropped += u64::from(dropped);
-        if dropped > 0 {
+        // When it starts dropping, not every batch it goes on dropping.
+        if dropped > 0 && !self.dropping {
             tracing::warn!(
                 dropped,
                 total = self.dropped,
                 "terrain writes dropped, blocks left as holes"
             );
         }
+        self.dropping = dropped > 0;
         if self.timer.is_some() {
-            let mut times = read.times(self.period_ns, blocks.len() as u32);
+            let mut times = read.times(self.period_ns, ran);
             times.mean = self.recent.push(times);
             self.times = Some(times);
         }
