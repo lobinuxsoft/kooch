@@ -188,7 +188,10 @@ impl Blocks {
             let corner = self.origin.get(s).copied().unwrap_or_default();
             let placer = planet.and_then(|p| placers.get(p)?.as_ref());
             let target = match (shown, planet, placer, mesh) {
-                (true, Some(planet), Some(placer), Some(mesh)) => Some((mesh, planet, placer)),
+                // DIAGNOSTIC (#2084), not to merge: hide the overlap, so the burrs show whose they are.
+                (true, Some(planet), Some(placer), Some(mesh)) if d % PARTS != 2 => {
+                    Some((mesh, planet, placer))
+                }
                 _ => None,
             };
             // Compared before any matrix is built: most rows change nothing in a frame.
