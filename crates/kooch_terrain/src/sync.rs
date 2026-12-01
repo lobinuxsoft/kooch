@@ -419,6 +419,11 @@ pub fn sync_planets(resources: &mut Resources) {
     if let Some(metrics) = resources.get::<kooch_core::frame_metrics::FrameMetrics>() {
         state.pace.whole(metrics.frame_ms, metrics.cpu_frame_ms);
     }
+    if let Some(scopes) = resources.get::<kooch_core::gpu::GpuScopes>()
+        && pace::wanted()
+    {
+        state.pace.gpu(scopes);
+    }
     state.pace.frame(&stats, held, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);
