@@ -2925,6 +2925,7 @@ dependencies = [
  "kooch_core",
  "kooch_ecs",
  "kooch_ecs_macros",
+ "kooch_lighting",
  "kooch_physics",
  "kooch_render",
  "kooch_world",
