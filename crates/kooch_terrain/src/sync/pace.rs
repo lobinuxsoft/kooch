@@ -57,6 +57,7 @@ impl Pace {
                 worst = stats.worst,
                 known = held.known,
                 levels = ?&levels[..top],
+                jobs = gpu.blocks,
                 generate_ms = gpu.generate_ms,
                 count_ms = gpu.mesh_ms,
                 write_ms = gpu.write_ms,
