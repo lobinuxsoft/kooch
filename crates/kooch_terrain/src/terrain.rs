@@ -133,6 +133,8 @@ pub struct Pipeline {
     meshed: u64,
     /// Blocks whose write was dropped since the start: a nonzero count is holes (#2073).
     dropped: u64,
+    /// The last batch dropped writes.
+    dropping: bool,
     stamps: crate::StampBuffer,
 }
 
@@ -208,6 +210,7 @@ impl Pipeline {
             wrote: 0,
             meshed: 0,
             dropped: 0,
+            dropping: false,
             stamps: crate::StampBuffer::new(device),
         })
     }
@@ -299,7 +302,7 @@ impl Pipeline {
         if self.atlas.grow(device, queue, capacity) {
             self.generated.resize(self.atlas.capacity() as usize, None);
         } else {
-            tracing::warn!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
+            kooch_core::warn_once!(target: "kooch_terrain", capacity, "terrain atlas at the device's ceiling");
         }
         if !residency.added.is_empty() || !residency.removed.is_empty() {
             self.epoch += 1;
@@ -659,13 +662,15 @@ impl Pipeline {
         };
         let dropped = read.dropped();
         self.dropped += u64::from(dropped);
-        if dropped > 0 {
+        // When it starts dropping, not every batch it goes on dropping.
+        if dropped > 0 && !self.dropping {
             tracing::warn!(
                 dropped,
                 total = self.dropped,
                 "terrain writes dropped, blocks left as holes"
             );
         }
+        self.dropping = dropped > 0;
         if self.timer.is_some() {
             let mut times = read.times(self.period_ns, ran);
             times.mean = self.recent.push(times);
