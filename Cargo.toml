@@ -33,7 +33,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.98.249"
+version = "0.98.250"
 edition = "2024"
 license = "LicenseRef-Proprietary"
 repository = "https://github.com/lobinuxsoft/kooch"
