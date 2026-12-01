@@ -10,7 +10,7 @@ mod ray;
 mod stack;
 mod twin;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4};
@@ -95,10 +95,10 @@ pub struct PlanetTerrain {
     residency: Residency,
     wanted: Vec<BlockKey>,
     /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
-    split: HashSet<BlockKey>,
+    split: FxHashSet<BlockKey>,
     /// What each counted block answered for itself and three levels under it; only
     /// [`known::KNOWN_CAP`] drops one.
-    known: HashMap<BlockKey, Known>,
+    known: FxHashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
     /// Per planet index, its generator's WGSL, which the ground's GPU pass compiles.
@@ -138,8 +138,8 @@ impl Default for PlanetTerrain {
             pool: BlockPool::new(DEFAULT_CAPACITY),
             residency: Residency::default(),
             wanted: Vec::new(),
-            split: HashSet::new(),
-            known: HashMap::new(),
+            split: FxHashSet::default(),
+            known: FxHashMap::default(),
             generators: Vec::new(),
             sources: Vec::new(),
             twins: Vec::new(),
@@ -498,7 +498,7 @@ fn viewers(resources: &Resources) -> (Vec<DVec3>, Vec<Cone>, View) {
 }
 
 /// Every block the pool holds a descendant of: what the selection split last frame.
-fn fill_split(split: &mut HashSet<BlockKey>, pool: &BlockPool, planets: &Planets) {
+fn fill_split(split: &mut FxHashSet<BlockKey>, pool: &BlockPool, planets: &Planets) {
     split.clear();
     for key in pool.keys() {
         let root = planets.shape.get(key.planet as usize).map_or(0, root_level);

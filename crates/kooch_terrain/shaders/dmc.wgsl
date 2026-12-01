@@ -105,10 +105,29 @@ fn cell_sheets(c: vec3<u32>) -> u32 {
     return sheet_count(dmc_word(cell_frame(c).v));
 }
 
-// Sheet `sheet` of cell `c`: its vertex, in our samples, and its normal.
-fn cell_vertex(c: vec3<u32>, sheet: u32) -> array<vec3<f32>, 2> {
-    let f = cell_frame(c);
-    let placed = place(f.v, dmc_word(f.v), sheet);
+// `cell_sheets` of a cell that takes a vertex, else 0. Clear of the tile's faces, `has_vertex` and
+// the frame read the same eight corners: read once (#2088).
+fn vertex_sheets(c: vec3<u32>) -> u32 {
+    if (all(c > vec3<u32>(0u)) && all(c < vec3<u32>(CELLS - 1u))) {
+        if (!in_part(c)) {
+            return 0u;
+        }
+        let v = corners(c);
+        if (!crosses(v)) {
+            return 0u;
+        }
+        return sheet_count(dmc_word(v));
+    }
+    if (!has_vertex(c)) {
+        return 0u;
+    }
+    return cell_sheets(c);
+}
+
+// Sheet `sheet` of the cell framed by `f`, whose DMC word is `word`: its vertex, in our samples,
+// and its normal.
+fn frame_vertex(f: Frame, word: u32, sheet: u32) -> array<vec3<f32>, 2> {
+    let placed = place(f.v, word, sheet);
     return array<vec3<f32>, 2>(f.first + placed[0] * f.scale, placed[1]);
 }
 

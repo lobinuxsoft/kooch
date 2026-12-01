@@ -1,3 +1,4 @@
+use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet};
 
 use glam::{DVec3, IVec3, Vec3};
@@ -70,7 +71,7 @@ fn count_all(
     queue: &wgpu::Queue,
     planets: &Planets,
     keys: &[BlockKey],
-    split: &HashSet<BlockKey>,
+    split: &FxHashSet<BlockKey>,
 ) -> (Pipeline, Vec<CountedBlock>) {
     let mut pool = BlockPool::new(64);
     let mut residency = Residency::default();
@@ -120,14 +121,14 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Ve
 #[test]
 fn a_meshed_sphere_is_watertight() {
     let (planets, keys) = sphere(0.5, 0);
-    let faults = mesh_faults(&planets, &keys, &HashSet::new());
+    let faults = mesh_faults(&planets, &keys, &FxHashSet::default());
     assert!(faults.is_empty(), "faults: {faults:#?}");
 }
 
 /// The sphere at level 1 with `octants` split into their eight level-0 blocks, and those parents.
-fn split_sphere(octants: &[usize]) -> (Planets, Vec<BlockKey>, HashSet<BlockKey>) {
+fn split_sphere(octants: &[usize]) -> (Planets, Vec<BlockKey>, FxHashSet<BlockKey>) {
     let (planets, coarse) = sphere(0.25, 1);
-    let parents: HashSet<BlockKey> = octants.iter().map(|&o| coarse[o]).collect();
+    let parents: FxHashSet<BlockKey> = octants.iter().map(|&o| coarse[o]).collect();
     let children = parents.iter().flat_map(|parent| {
         (0..8).map(|i| BlockKey {
             level: 0,
@@ -335,7 +336,7 @@ fn hits(from: DVec3, along: DVec3, tri: [DVec3; 3], reach: f64) -> bool {
 fn meshed(
     planets: &Planets,
     keys: &[BlockKey],
-    split: &HashSet<BlockKey>,
+    split: &FxHashSet<BlockKey>,
 ) -> Option<Vec<(CountedBlock, Vec<[DVec3; 3]>)>> {
     let (device, queue) = try_acquire()?;
     let (mut terrain, blocks) = count_all(&device, &queue, planets, keys, split);
@@ -411,7 +412,7 @@ fn meshed(
 fn mesh_faults(
     planets: &Planets,
     keys: &[BlockKey],
-    split: &HashSet<BlockKey>,
+    split: &FxHashSet<BlockKey>,
 ) -> Vec<(String, u32)> {
     let Some(mut blocks) = meshed(planets, keys, split) else {
         return Vec::new();

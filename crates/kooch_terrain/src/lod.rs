@@ -3,7 +3,9 @@
 //! so a seam between blocks meets at most one level change (#393).
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::BinaryHeap;
+
+use rustc_hash::FxHashSet;
 
 use glam::{DVec3, IVec3};
 
@@ -236,7 +238,7 @@ pub fn choose_lods(
         split,
         counts: vec![0; planets.len()],
         total: 0,
-        leaves: HashSet::new(),
+        leaves: FxHashSet::default(),
     };
     // Floors first, planet by planet, so a near planet cannot starve a visible far one.
     let mut global = BinaryHeap::new();
@@ -313,7 +315,7 @@ struct Refine<'a, S, K> {
     counts: Vec<u32>,
     total: u32,
     /// Every leaf so far: in the heap, finished or held. CPU-only bookkeeping.
-    leaves: HashSet<BlockKey>,
+    leaves: FxHashSet<BlockKey>,
 }
 
 impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> Refine<'_, S, K> {

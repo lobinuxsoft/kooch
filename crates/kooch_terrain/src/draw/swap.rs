@@ -2,7 +2,7 @@
 //! lingers until every block replacing it has its mesh, and a new block waits hidden while an old
 //! one still overlaps it, so a level change never opens a hole or draws two levels at once.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use super::{Blocks, PARTS};
 use crate::lod::root_level;
@@ -24,7 +24,7 @@ impl Blocks {
         let roots: Vec<u8> = planets.shape.iter().map(root_level).collect();
         let root = |key: BlockKey| roots.get(key.planet as usize).copied().unwrap_or(0);
         // Every block holding a resident one that has no mesh yet.
-        let mut awaited = HashSet::new();
+        let mut awaited = FxHashSet::default();
         for key in pool.keys().filter(|key| !self.built(*key)) {
             for up in key.ancestors(root(key)) {
                 if !awaited.insert(up) {
@@ -33,7 +33,7 @@ impl Blocks {
             }
         }
         let mut gone = Vec::new();
-        let mut lingering = HashSet::new();
+        let mut lingering = FxHashSet::default();
         for (&key, &i) in &self.of_key {
             let s = i as usize;
             if pool.slot(key).is_some() {
@@ -56,7 +56,7 @@ impl Blocks {
             self.retire(i);
         }
         // Every block holding a lingering one: a new block over or under it waits for it to go.
-        let mut over = HashSet::new();
+        let mut over = FxHashSet::default();
         for &key in &lingering {
             for up in key.ancestors(root(key)) {
                 if !over.insert(up) {
@@ -68,7 +68,7 @@ impl Blocks {
         let mut ready = Vec::new();
         // The seams meeting a new block that waits hidden: changed now, they would fit a block not
         // yet drawn and open a hole against the one still there (#1999).
-        let mut meets = HashSet::new();
+        let mut meets = FxHashSet::default();
         for (&key, &i) in &self.of_key {
             // A new block waits for both its meshes: an interior shown without its seam is a hole.
             let s = i as usize;

@@ -2,7 +2,7 @@
 //! for itself and its descendants three levels down (#2076), as GDVoxelTerrain's `has_surface`
 //! does for a node's children: the selection descends three levels per count, never on a CPU bound.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{BlockKey, BlockPool, CountedBlock, Part, Surface};
 
@@ -28,7 +28,7 @@ const DEPTH: u8 = 3;
 /// drawn again and answers it, which is how an edit raises ground where there was none. Taking an
 /// unknown block as surface flooded a stamp's box with empty blocks past what `known` holds.
 pub(super) fn answer(
-    known: &mut HashMap<BlockKey, Known>,
+    known: &mut FxHashMap<BlockKey, Known>,
     pool: &BlockPool,
     key: BlockKey,
     revision: Option<u32>,
@@ -72,7 +72,7 @@ fn octant_of(key: BlockKey) -> u32 {
 
 /// Takes in what the counts just read answered; whether any answer changed.
 pub(super) fn learn(
-    known: &mut HashMap<BlockKey, Known>,
+    known: &mut FxHashMap<BlockKey, Known>,
     meshed: &[CountedBlock],
     frame: u32,
 ) -> bool {
@@ -103,9 +103,9 @@ const PER_SLOT: usize = 4;
 /// set holds every resident block's ancestors. Dropping a split block's children's collapsed the
 /// tree to its roots every ~15 s (#2076).
 pub(super) fn trim(
-    known: &mut HashMap<BlockKey, Known>,
+    known: &mut FxHashMap<BlockKey, Known>,
     pool: &BlockPool,
-    split: &HashSet<BlockKey>,
+    split: &FxHashSet<BlockKey>,
     frame: u32,
 ) {
     let cap = KNOWN_CAP.max(pool.capacity() as usize * PER_SLOT);

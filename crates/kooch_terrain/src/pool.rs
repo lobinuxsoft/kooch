@@ -1,6 +1,6 @@
 //! The shared block pool: slots as parallel arrays, handed out by a free-list.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use glam::IVec3;
 
@@ -35,7 +35,7 @@ pub struct BlockPool {
     stamp: Vec<u32>,
     frame: u32,
     free: Vec<u32>,
-    slots: HashMap<BlockKey, u32>,
+    slots: FxHashMap<BlockKey, u32>,
     ceiling: u32,
 }
 
@@ -49,7 +49,7 @@ impl BlockPool {
             stamp: vec![0; len],
             frame: 0,
             free: (0..capacity).rev().collect(),
-            slots: HashMap::with_capacity(len),
+            slots: FxHashMap::with_capacity_and_hasher(len, Default::default()),
             ceiling: capacity,
         }
     }

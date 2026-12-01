@@ -89,6 +89,8 @@ encase = "0.13"
 pollster = "1"
 # Logging
 tracing = "0.1"
+# Fast hashing for keys no attacker chooses (grid coordinates, slots).
+rustc-hash = "2"
 strfmt = "0.2.6"
 # SVG images (#1700): parsed and drawn to RGBA on the CPU. No text or embedded rasters in an SVG.
 resvg = { version = "0.49", default-features = false }
