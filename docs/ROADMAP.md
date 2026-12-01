@@ -9,7 +9,7 @@ disagree, `MEMORY.md` wins on *decisions* and this file wins on *order*.
 **There is exactly one "Next" heading.** Everything else is `Backlog` or `Done`. Three sections
 called Next is how a roadmap stops being read.
 
-Last updated 2026-11-24 — 🎯 **Planets you can fly to, closed and cheap.** Earth-size voxel planets are generated and meshed on the GPU, positions are f64 so 6 400 km out nothing snaps, detail follows distance to the camera, a planet is one entity however many blocks it shows, and dual contouring closes every level change. `planets` went from 78.8 to 8.3 ms a frame. Next: ask — #1996 (the far surface), #1999 (seams while LOD changes), #2002 (clicking the ground).
+Last updated 2026-12-01 — 🎯 **Terrain you can shape, meshed and lit on the GPU.** Stamps (shapes, volume graphs, heightmaps) layer over the generator, voxels carry materials, dual marching cubes meshes every block, the far side of a planet costs nothing, and each planet's core puts its night side in shadow. Next: #2082 (the fps drop while the LOD changes), then phase 2 of #2076 (allocation on the GPU).
 
 
 ---
@@ -207,6 +207,45 @@ what the engine did before any of this existed, for the reason
 `settings.rs:510` argues at length: a serde default is not a
 recommendation, it is what an old file silently becomes. A project that
 wants these values sets them.
+
+---
+
+## 🎯 2026-12-01 — terrain you can shape, meshed and lit on the GPU
+
+**What the user gets:** a `Terrain`, round or flat, shaped by a stack of stamps over its generator and
+painted per voxel. It holds ~113 FPS on `earth_test_100` against a 120 Hz display, and its night
+side is dark.
+
+- **Terrain, not Planet** (#2039, #2041, #2045): the component and crate are renamed, and old scenes
+  load by alias. A Plane Base node gives flat ground, and the terrain graph kind has a Sphere Base
+  node (#2042).
+- **Stamps** (#1954, #1957, #709): sphere, box, capsule, torus, cone, `volume` shader-graph shapes
+  and `.kfield` heightmaps or mesh SDFs, added, subtracted or intersected. A stamp only adds blocks
+  inside its box (#2055, #2056). Atlas heightmaps and layers ship with an example (#2052, #2053).
+- **Material per voxel** (#1951): `Layer` nodes, the top layers per sample, rules by slope and
+  height.
+- **Dual marching cubes** (#2073): one vertex per sheet, with no QEF. A block meshes its interior
+  and its seam apart (#2010). The overlap skirt is gone (#2084), because the epoch swap (#1999)
+  already keeps a level change off screen until it closes.
+- **GPU runtime, phases 1 and 3** (epic #2076): the terrain writes its own rows and descriptors in a
+  GPU producer region (#2077). No block past the horizon is generated or drawn, and planets are
+  picked at Earth scale (#2079). One count answers three levels down (#2081). Hashing, seam sweeps
+  and corner reads got cheaper (#2088).
+- **The night side** (#2027, ADR 0004 band 2): each round terrain's core, under its lowest relief,
+  hides the sun analytically in the shading, with an exact two-disc penumbra (after CosmoScout VR,
+  MIT). It also gives eclipses, and needs no far-side mesh.
+- **Shadows at planet scale** (#2009, #2023, #2024): a floating-origin rebase keeps the page cache,
+  depth spans scale per clipmap level, and lookups are biased the way Unreal does.
+- **Also:** ground colliders near moving bodies (#2036), and relief and depth sized by hand from the
+  generator (#2072).
+
+**Decided:** the sphere (#2027) stays for the night side. A far-side mesh at the coarsest LOD
+(#2091) and two-sided shadow casters were weighed and set aside. LOD follows distance to the
+camera.
+
+**Open:** the fps drop while the LOD changes (#2082); height field stamps can't be inverted, show
+their box and show their texels (#2093, #2094, #2095); the log write stalls a frame a second
+(#2031).
 
 ---
 
