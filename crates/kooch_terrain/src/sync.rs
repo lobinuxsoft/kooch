@@ -413,6 +413,10 @@ pub fn sync_planets(resources: &mut Resources) {
         wanted: &state.wanted,
     };
     state.pace.spent(clock);
+    // The editor silences the engine's frame line; this one says what the whole frame cost.
+    if let Some(metrics) = resources.get::<kooch_core::frame_metrics::FrameMetrics>() {
+        state.pace.whole(metrics.frame_ms, metrics.cpu_frame_ms);
+    }
     state.pace.frame(&stats, held, meshing || !blocks.settled());
     if meshing || !blocks.settled() {
         FrameRequest::raise(resources, FramePace::Continuous);
