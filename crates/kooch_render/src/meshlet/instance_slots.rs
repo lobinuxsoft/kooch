@@ -141,6 +141,16 @@ impl InstanceSlots {
         true
     }
 
+    /// The reserved rows as [`Self::reserve`] left them. [`Self::rows`] is last frame's layout
+    /// until this frame lays the rows out, and may not reach them yet.
+    pub fn reserved(&self) -> (&[MeshInstance], &[Matrix]) {
+        let n = self.opaque.reserved as usize;
+        (
+            self.opaque.rows.get(..n).unwrap_or_default(),
+            self.opaque.previous.get(..n).unwrap_or_default(),
+        )
+    }
+
     /// Compares the rows with what the GPU holds. Call after the last write to the rows.
     pub fn diff(&mut self) {
         self.moved.clear();

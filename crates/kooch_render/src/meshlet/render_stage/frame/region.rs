@@ -61,12 +61,9 @@ impl MeshletRenderStage {
         if restarted {
             // The buffer still holds the last region's rows or another scene's, which the producer
             // overwrites only for the draws it takes: the rest drew stale meshes for good.
-            self.scene.upload_rows(
-                queue,
-                self.slots.rows(),
-                self.slots.previous(),
-                &[0..size.rows as usize],
-            );
+            let (rows, previous) = self.slots.reserved();
+            self.scene
+                .upload_rows(queue, rows, previous, &[0..size.rows as usize]);
             self.region.resized();
         }
         self.instance_capacity = self.scene.capacity();
