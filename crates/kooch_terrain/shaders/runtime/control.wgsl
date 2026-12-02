@@ -176,47 +176,6 @@ fn begin_main() {
     seed();
 }
 
-// A trim (#2078), between generations so no job holds a slot it popped: the slot stack keeps
-// what lies under the limit and the bump stops at it. The sweep then gives up what nodes hold.
-@compute @workgroup_size(1)
-fn trim_main() {
-    if ((frame.flags & F_TRIM) == 0u || control.phase != IDLE) {
-        return;
-    }
-    let top = min(atomicLoad(&control.slot_top), frame.stack_draw - frame.stack_slot);
-    var kept = 0u;
-    for (var i = 0u; i < top; i++) {
-        let slot = stacks[frame.stack_slot + i];
-        if (slot < frame.slot_limit) {
-            stacks[frame.stack_slot + kept] = slot;
-            kept++;
-        }
-    }
-    atomicStore(&control.slot_top, kept);
-    atomicStore(&control.slot_bump, min(atomicLoad(&control.slot_bump), frame.slot_limit));
-    control.trims += 1u;
-}
-
-// A leaf whose tile lies past the limit keeps its mesh and is generated again under it.
-@compute @workgroup_size(64)
-fn sweep_main(
-    @builtin(workgroup_id) wid: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-    @builtin(local_invocation_index) lid: u32,
-) {
-    let x = flat(wid, groups) * 64u + lid;
-    if (x >= frame.nodes || (frame.flags & F_TRIM) == 0u || control.phase != IDLE) {
-        return;
-    }
-    let slot = nodes[x].slot;
-    if (slot != NONE && slot >= frame.slot_limit) {
-        nodes[x].slot = NONE;
-        if ((nodes[x].flags & PRESENT) != 0u) {
-            nodes[x].flags |= TILELESS;
-        }
-    }
-}
-
 // Before `begin`: the slots each planet holds, which its floor is measured against.
 @compute @workgroup_size(64)
 fn census_main(

@@ -77,8 +77,13 @@ fn push_range(a: u32, c: u32, r: u32) {
 fn free_range(a: u32, r: u32, n: u32) {
     if (n > 0u && r != NONE) {
         let c = class_of(n);
-        push_range(a, c, r);
-        atomicSub(&heap.live[a], class_size(c));
+        let size = class_size(c);
+        // Past a trim's limit it is dropped instead: the region is about to lose it.
+        let cap = capacity(a);
+        if (r <= cap && cap - r >= size) {
+            push_range(a, c, r);
+        }
+        atomicSub(&heap.live[a], size);
     }
 }
 

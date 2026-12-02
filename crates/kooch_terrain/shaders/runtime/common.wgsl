@@ -274,6 +274,8 @@ struct Frame {
     frame: u32,
     // No slot at or past it is handed out or kept: the atlas is shrinking to it (#2078).
     slot_limit: u32,
+    // Bumped by the CPU for each trim, so its filters run once.
+    trim_id: u32,
 }
 
 // Per planet, what the GPU keeps of it: its roots, and the tree it is letting go of.
@@ -329,8 +331,11 @@ struct Control {
     // Slots the planets under their floor may still take, as the plan began.
     deficit: u32,
     held: atomic<u32>,
-    // Trims run, so the CPU knows when the slots past the limit are gone.
-    trims: u32,
+    // The last trim whose filters ran, set when the trim pass this frame filtered the heap, and
+    // meshes the last sweep found past the limits.
+    trimmed: u32,
+    trim_heap: u32,
+    above: atomic<u32>,
 }
 
 // Size classes a payload array's free ranges are kept in: 1..16 exactly, then four a doubling.

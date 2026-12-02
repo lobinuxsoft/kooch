@@ -8,8 +8,12 @@ use super::budget;
 use super::groups::Bound;
 use super::layout::{F_ABORT, F_EDIT, F_PLACE, F_REPUBLISH, F_TRIM, Frame, IDLE, StampBox};
 use super::record::{Recording, record};
-use super::run::{LINGER, MAX_MPM, MESHES_FRAME, Runtime, TILES_FRAME, templates_buffer};
+use super::run::{
+    INITIAL_SIZES, LINGER, MAX_MPM, MESHES_FRAME, Runtime, TILES_FRAME, templates_buffer,
+};
 use super::tables::Scene;
+use super::trim::Limits;
+use crate::DEFAULT_CAPACITY;
 use crate::sync::Found;
 use crate::{Planets, View};
 
@@ -23,6 +27,12 @@ pub(crate) struct Inputs<'a> {
     /// Per planet index, what its rows draw with.
     pub renderers: Vec<MeshRenderer>,
 }
+
+/// The least a trim leaves: the atlas and the region as they start.
+const LEAST: Limits = Limits {
+    slots: DEFAULT_CAPACITY,
+    sizes: budget::arrays(INITIAL_SIZES),
+};
 
 /// Over three quarters of `room` used.
 fn full(used: u32, room: u32) -> bool {
@@ -107,7 +117,7 @@ impl Runtime {
             && !self.abort
             && !republish
             && !t.placed
-            && !self.trim.armed();
+            && self.trim.armed().is_none();
         let busy = self
             .ring
             .last
@@ -127,14 +137,19 @@ impl Runtime {
             (self.abort, F_ABORT),
             (self.tables.placed, F_PLACE),
             (republish, F_REPUBLISH),
-            (self.trim.armed(), F_TRIM),
+            (self.trim.armed().is_some(), F_TRIM),
         ] {
             flags |= if on { flag } else { 0 };
         }
         let (lists, stacks) = c.offsets();
         let size = region.size;
         let atlas = self.atlas.capacity();
-        let limit = self.trim.limit(atlas);
+        let armed = self.trim.armed();
+        let limit = armed.map_or(atlas, |l| l.slots);
+        // What the region holds now, never past what was asked: a shrink asked is in force at once.
+        let asked = budget::arrays(self.sizes);
+        let held: [u32; 4] = std::array::from_fn(|a| budget::arrays(size.sizes)[a].min(asked[a]));
+        let sizes = armed.map_or(held, |l| std::array::from_fn(|a| l.sizes[a].min(held[a])));
         let frame = Frame {
             nodes: c.nodes,
             draws: c.slots.min(size.rows / 2),
@@ -152,12 +167,7 @@ impl Runtime {
             target_tiles: c.gen_tiles,
             flags,
             jobs: c.jobs,
-            sizes: [
-                size.sizes.vertices,
-                size.sizes.meshlet_vertices,
-                size.sizes.triangle_bytes,
-                size.sizes.meshlets,
-            ],
+            sizes,
             list_a: lists[0],
             list_b: lists[1],
             list_g: lists[2],
@@ -170,6 +180,8 @@ impl Runtime {
             moved: c.moved,
             frame: self.frame,
             slot_limit: limit,
+            trim_id: self.trim.id(),
+            _pad: [0; 3],
         };
         queue.write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let bound = Bound {
@@ -259,11 +271,17 @@ impl Runtime {
             let live = [s.live[0], s.live[1], s.live[2].saturating_mul(4), s.live[3]];
             self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
             let atlas = self.atlas.capacity();
-            if let Some(limit) = self.trim.watch(slots, atlas, s.trims) {
-                self.atlas.shrink(device, queue, limit);
+            let now = Limits {
+                slots: atlas,
+                sizes: budget::arrays(self.sizes),
+            };
+            if let Some(to) = self.trim.watch(&s, now, LEAST) {
+                self.atlas.shrink(device, queue, to.slots);
+                self.sizes = budget::sizes_of(to.sizes);
             }
+            let trimming = self.trim.armed().is_some();
             // Only while the atlas, not the pool's bytes, is what stops the ground.
-            let bound = self.budget > atlas && !self.trim.armed();
+            let bound = self.budget > atlas && !trimming;
             if bound && s.worst > 1.0 && u64::from(slots) * 8 > u64::from(atlas) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
@@ -293,8 +311,13 @@ impl Runtime {
                 s.bumps[2].saturating_mul(4),
                 s.bumps[3],
             ];
-            for ((room, used), most) in room.into_iter().zip(used).zip(ceiling) {
-                if full(used, *room) {
+            let failing = s.dropped != self.dropped;
+            self.dropped = s.dropped;
+            for (((room, used), live), most) in room.into_iter().zip(used).zip(live).zip(ceiling) {
+                // A trim leaves the bump at its limit: only live use or a mesh that found no room
+                // grows the array again, so a trim is not undone at once.
+                let needed = failing || u64::from(live) * 2 > u64::from(*room);
+                if !trimming && needed && full(used, *room) {
                     *room = room.saturating_mul(2).min(most).max(*room);
                 }
             }
