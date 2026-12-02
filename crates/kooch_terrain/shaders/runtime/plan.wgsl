@@ -117,16 +117,11 @@ fn claim(keep: u32, slots: u32, tiles: u32) -> bool {
 // A brood from the free stack, else past the bump; NONE when the pool is full. No brood is pushed
 // during a plan, so a popped entry is stable.
 fn pop_brood() -> u32 {
-    for (var guard = 0u; guard < 64u; guard++) {
-        let top = atomicLoad(&control.brood_top);
-        if (top == 0u) {
-            break;
-        }
-        let r = atomicCompareExchangeWeak(&control.brood_top, top, top - 1u);
-        if (r.exchanged) {
-            return stacks[frame.stack_brood + top - 1u];
-        }
+    let top = atomicSub(&control.brood_top, 1u);
+    if (top - 1u < STACK_LIMIT) {
+        return stacks[frame.stack_brood + top - 1u];
     }
+    atomicAdd(&control.brood_top, 1u);
     let b = atomicAdd(&control.brood_bump, 1u);
     if (b >= frame.nodes / 8u) {
         atomicSub(&control.brood_bump, 1u);

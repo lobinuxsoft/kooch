@@ -187,15 +187,11 @@ fn free_main(
 }
 
 fn pop_draw() -> u32 {
-    for (var guard = 0u; guard < 64u; guard++) {
-        let top = atomicLoad(&control.draw_top);
-        if (top == 0u) {
-            break;
-        }
-        if (atomicCompareExchangeWeak(&control.draw_top, top, top - 1u).exchanged) {
-            return stacks[frame.stack_draw + top - 1u];
-        }
+    let top = atomicSub(&control.draw_top, 1u);
+    if (top - 1u < STACK_LIMIT) {
+        return stacks[frame.stack_draw + top - 1u];
     }
+    atomicAdd(&control.draw_top, 1u);
     let d = atomicAdd(&control.draw_bump, 1u);
     if (d >= frame.draws) {
         atomicSub(&control.draw_bump, 1u);

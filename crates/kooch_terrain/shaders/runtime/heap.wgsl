@@ -84,7 +84,8 @@ fn free_range(a: u32, r: u32, n: u32) {
 
 fn pop_class(a: u32, c: u32) -> u32 {
     let head = &heap.heads[a * CLASSES + c];
-    for (var guard = 0u; guard < 64u; guard++) {
+    // Every other job can win the head first: a bound below that fails with ranges left.
+    for (var guard = 0u; guard <= frame.jobs; guard++) {
         let h = atomicLoad(head);
         if (h == NONE) {
             return NONE;
@@ -98,16 +99,13 @@ fn pop_class(a: u32, c: u32) -> u32 {
 
 fn bump_by(a: u32, size: u32) -> u32 {
     let cap = capacity(a);
-    for (var guard = 0u; guard < 64u; guard++) {
-        let b = atomicLoad(&heap.bump[a]);
-        if (b > cap || cap - b < size) {
-            return NONE;
-        }
-        if (atomicCompareExchangeWeak(&heap.bump[a], b, b + size).exchanged) {
-            return b;
-        }
+    // One add, given back on a miss: a CAS loop under contention failed with room left.
+    let b = atomicAdd(&heap.bump[a], size);
+    if (b > cap || cap - b < size) {
+        atomicSub(&heap.bump[a], size);
+        return NONE;
     }
-    return NONE;
+    return b;
 }
 
 // A range for `n` > 0 elements: its class, else fresh room, else a larger range split.

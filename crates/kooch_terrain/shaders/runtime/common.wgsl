@@ -63,6 +63,9 @@ const NEED_HOLD: u32 = 16u;
 const NEED_HELD: u32 = 32u;
 // A mesh id for a part with nothing to draw; NONE is a part whose mesh got no room.
 const EMPTY_MESH: u32 = 0xfffffffeu;
+// A stack top above this went below zero. Pops take with one atomicSub and give back a miss, so
+// contention never fails a pop while the stack holds entries; passes that pop never push.
+const STACK_LIMIT: u32 = 0x7fffffffu;
 
 fn holds_mesh(m: u32) -> bool {
     return m < EMPTY_MESH;

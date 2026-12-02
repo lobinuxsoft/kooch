@@ -16,16 +16,11 @@
 const ANCHOR: i32 = 32;
 
 fn pop_slot() -> u32 {
-    for (var guard = 0u; guard < 64u; guard++) {
-        let top = atomicLoad(&control.slot_top);
-        if (top == 0u) {
-            break;
-        }
-        let r = atomicCompareExchangeWeak(&control.slot_top, top, top - 1u);
-        if (r.exchanged) {
-            return stacks[frame.stack_slot + top - 1u];
-        }
+    let top = atomicSub(&control.slot_top, 1u);
+    if (top - 1u < STACK_LIMIT) {
+        return stacks[frame.stack_slot + top - 1u];
     }
+    atomicAdd(&control.slot_top, 1u);
     let s = atomicAdd(&control.slot_bump, 1u);
     if (s >= frame.slots) {
         atomicSub(&control.slot_bump, 1u);

@@ -36,7 +36,8 @@ fn learn(j: u32, x: u32) {
 }
 
 fn pop_id() -> u32 {
-    for (var guard = 0u; guard < 64u; guard++) {
+    // Every other job can win the head first: a bound below that drops a mesh with ids left.
+    for (var guard = 0u; guard <= frame.jobs; guard++) {
         let h = atomicLoad(&heap.ids);
         if (h == NONE) {
             break;
