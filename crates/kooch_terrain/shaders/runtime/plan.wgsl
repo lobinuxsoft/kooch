@@ -50,10 +50,6 @@ fn free_slot(x: u32) {
         return;
     }
     nodes[x].op |= S_FREE_SLOT;
-    // Past a trim's limit it is dropped: the atlas is about to lose it.
-    if (slot >= frame.slot_limit) {
-        return;
-    }
     let i = atomicAdd(&control.slot_top, 1u);
     stacks[frame.stack_slot + i] = slot;
 }

@@ -142,18 +142,8 @@ pub(crate) const STATS: Module = Module {
     entries: &["stats_main"],
 };
 
-pub(crate) const TRIM: Module = Module {
-    name: "terrain_trim",
-    parts: &[
-        COMMON,
-        HEAP,
-        include_str!("../../shaders/runtime/trim.wgsl"),
-    ],
-    entries: &["trim_main", "trim_heap_main", "sweep_main"],
-};
-
-pub(crate) const MODULES: [&Module; 12] = [
-    &MARK, &CONTROL, &PLAN, &TOUCH, &ENTER, &JOBS, &ALLOC, &COMMIT, &ABORT, &PLACE, &STATS, &TRIM,
+pub(crate) const MODULES: [&Module; 11] = [
+    &MARK, &CONTROL, &PLAN, &TOUCH, &ENTER, &JOBS, &ALLOC, &COMMIT, &ABORT, &PLACE, &STATS,
 ];
 
 #[cfg(test)]

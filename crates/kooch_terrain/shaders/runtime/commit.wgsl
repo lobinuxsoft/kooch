@@ -26,13 +26,6 @@ fn listed() -> u32 {
     return min(atomicLoad(&control.listed), frame.nodes);
 }
 
-// A slot past a trim's limit is dropped instead: the atlas is about to lose it.
-fn give_slot(slot: u32) {
-    if (slot < frame.slot_limit) {
-        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = slot;
-    }
-}
-
 fn job_total() -> u32 {
     return min(atomicLoad(&control.jobs), frame.jobs);
 }
@@ -88,7 +81,7 @@ fn keep(x: u32) {
         nodes[x].next_brood = NONE;
     }
     if ((op & S_SLOT) != 0u && nodes[x].slot != NONE) {
-        give_slot(nodes[x].slot);
+        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
         nodes[x].slot = NONE;
     }
     // Its tile went back during the plan and may be written over: the mesh stays, the tile does not.
@@ -141,7 +134,7 @@ fn free_node(x: u32) {
         stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = brood;
     }
     if ((op & S_EMPTY) != 0u && nodes[x].slot != NONE) {
-        give_slot(nodes[x].slot);
+        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
         nodes[x].slot = NONE;
     }
 }

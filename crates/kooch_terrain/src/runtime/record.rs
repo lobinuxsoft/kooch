@@ -4,17 +4,14 @@
 use super::groups::Groups;
 use super::layout::{
     A_ABORT, A_ABORT_JOBS, A_ALLOC, A_COMMIT, A_COUNT, A_ENTER, A_FREE, A_GEN, A_JOBS, A_NEAR,
-    A_PLAN, A_TOUCH, A_WRITE, F_EDIT, F_PLACE, F_REPUBLISH, F_TRIM, Frame, HEAP_LISTS,
+    A_PLAN, A_TOUCH, A_WRITE, F_EDIT, F_PLACE, F_REPUBLISH, Frame,
 };
 use super::passes::Pass;
 
 /// Every runtime entry point, in the order `Step` names them.
-pub(crate) const STEPS: [&str; 30] = [
+pub(crate) const STEPS: [&str; 27] = [
     "settle_main",
     "mark_main",
-    "trim_main",
-    "trim_heap_main",
-    "sweep_main",
     "census_main",
     "begin_main",
     "abort_main",
@@ -46,9 +43,6 @@ pub(crate) const STEPS: [&str; 30] = [
 enum Step {
     Settle,
     Mark,
-    Trim,
-    TrimHeap,
-    Sweep,
     Census,
     Begin,
     Abort,
@@ -155,11 +149,6 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
     step(&mut pass, Step::Settle, Run::Over(f.rows));
     if f.flags & F_EDIT != 0 {
         step(&mut pass, Step::Mark, Run::Over(f.nodes));
-    }
-    if f.flags & F_TRIM != 0 {
-        step(&mut pass, Step::Trim, Run::Once);
-        step(&mut pass, Step::TrimHeap, Run::Over(HEAP_LISTS));
-        step(&mut pass, Step::Sweep, Run::Over(f.nodes));
     }
     step(&mut pass, Step::Census, Run::Over(f.nodes));
     step(&mut pass, Step::Begin, Run::Once);

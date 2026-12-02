@@ -68,39 +68,25 @@ impl BlockAtlas {
         if capacity > max_blocks(device) {
             return false;
         }
+        let grown = Self::new(device, capacity);
         let size = self.tiles * TILE_SAMPLES;
-        self.replace(device, queue, Self::new(device, capacity), size);
-        true
-    }
-
-    /// Drops every tile from `capacity` on, none of which a block may hold any more (#2078).
-    pub fn shrink(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, capacity: u32) {
-        if capacity >= self.capacity() {
-            return;
-        }
-        let kept = Self::new(device, capacity);
-        let size = kept.tiles * TILE_SAMPLES;
-        self.replace(device, queue, kept, size);
-    }
-
-    /// Becomes `next`, carrying the first `size` texels of each axis.
-    fn replace(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, next: Self, size: UVec3) {
         let extent = wgpu::Extent3d {
             width: size.x,
             height: size.y,
             depth_or_array_layers: size.z,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("kooch_terrain::atlas::resize"),
+            label: Some("kooch_terrain::atlas::grow"),
         });
         for (from, to) in [
-            (&self.texture, &next.texture),
-            (&self.material, &next.material),
+            (&self.texture, &grown.texture),
+            (&self.material, &grown.material),
         ] {
             encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), extent);
         }
         queue.submit([encoder.finish()]);
-        *self = next;
+        *self = grown;
+        true
     }
 
     /// The most blocks the device's 3D textures can hold.

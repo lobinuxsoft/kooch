@@ -7,7 +7,7 @@ use super::widgets::{grid, metric, metric_with_tooltip};
 pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
     grid(ui, "perf_grid_planets", |ui| {
         let mib = |n: u64| n as f64 / 1_048_576.0;
-        let block = kooch_terrain::BLOCK_BYTES;
+        let block = kooch_terrain::BLOCK_BYTES as u64;
         let (used, reserved) = (u64::from(stats.resident), u64::from(stats.capacity));
         metric_with_tooltip(
             ui,

@@ -260,12 +260,6 @@ blocks go where they do the most good on screen, so the planet you stand on take
 ones do not need. A planet in view keeps 64 blocks before the others compete, so a near planet cannot
 starve a visible far one. A planet too small on screen to matter gets none.
 
-The memory goes back too. After ten seconds with under a quarter of the blocks in use, or under an
-eighth of the terrain's mesh memory, the atlas and the terrain's region in the meshlet pool shrink:
-what sits past the new end is generated again below it first, so nothing disappears while it moves.
-Ten seconds without any planet in the scene free the whole terrain runtime. **Blocks** and **Region**
-in the Performance tab show what is in use against what is reserved.
-
 Detail falls with distance from the camera. The finest voxels reach the Terrain's **LOD
 distance** (32 m by default), and each coarser level reaches twice as far, with voxels twice as
 big. Raise it for more detail further out, at the cost of blocks. To see the blocks, set the Debug

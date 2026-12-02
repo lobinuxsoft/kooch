@@ -26,14 +26,6 @@ pub(super) const MESHES_FRAME: u32 = 256;
 /// Meshlets one mesh may hold: the cull's arena per mesh.
 pub(super) const MAX_MPM: u32 = 312;
 
-/// The region's payload as it starts, and the least a trim shrinks it to.
-pub(super) const INITIAL_SIZES: GpuMeshSizes = GpuMeshSizes {
-    vertices: 1 << 20,
-    meshlet_vertices: 1 << 21,
-    triangle_bytes: 1 << 23,
-    meshlets: 1 << 16,
-};
-
 pub(crate) struct Runtime {
     pub(super) atlas: BlockAtlas,
     /// One generate pass per distinct generator; the first is the bare sphere and always stays.
@@ -66,10 +58,6 @@ pub(crate) struct Runtime {
     pub(super) recorded: bool,
     /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
     pub(super) budget: u32,
-    /// Shrinks the atlas back after a long stretch of low use (#2078).
-    pub(super) trim: super::trim::Trim,
-    /// `dropped` as the last stats said, to tell a mesh that found no room.
-    pub(super) dropped: u32,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -161,15 +149,18 @@ impl Runtime {
             uploaded: Vec::new(),
             frame: 0,
             quiet: 0,
-            sizes: INITIAL_SIZES,
+            sizes: GpuMeshSizes {
+                vertices: 1 << 20,
+                meshlet_vertices: 1 << 21,
+                triangle_bytes: 1 << 23,
+                meshlets: 1 << 16,
+            },
             mpm: 64,
             abort: false,
             edits: Vec::new(),
             grew: 0,
             recorded: false,
             budget: u32::MAX,
-            trim: super::trim::Trim::default(),
-            dropped: 0,
         })
     }
 
@@ -266,12 +257,12 @@ impl Runtime {
 
     /// Atlas tiles: the most blocks drawn at once.
     pub fn capacity(&self) -> u32 {
-        self.atlas.capacity()
+        self.buffers.capacity.slots
     }
 
     /// Blocks the meshlet pool's bytes allow, at most the atlas.
     pub fn budget(&self) -> u32 {
-        self.budget.min(self.atlas.capacity())
+        self.budget.min(self.buffers.capacity.slots)
     }
 
     /// The newest stats read back, a few frames old.

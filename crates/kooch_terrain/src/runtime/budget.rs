@@ -11,17 +11,8 @@ const FILL: f64 = 0.85;
 /// triangle words, meshlets. Mirrors `VERTEX_FLOATS` and `MESHLET_WORDS` in heap.wgsl.
 pub(super) const ELEMENT_BYTES: [u64; 4] = [32, 4, 4, 112];
 
-pub(super) const fn arrays(s: GpuMeshSizes) -> [u32; 4] {
+fn arrays(s: GpuMeshSizes) -> [u32; 4] {
     [s.vertices, s.meshlet_vertices, s.triangle_bytes, s.meshlets]
-}
-
-pub(super) const fn sizes_of(a: [u32; 4]) -> GpuMeshSizes {
-    GpuMeshSizes {
-        vertices: a[0],
-        meshlet_vertices: a[1],
-        triangle_bytes: a[2],
-        meshlets: a[3],
-    }
 }
 
 /// Per payload array, the most the region may hold: `FILL` of its binding, less the other meshes.

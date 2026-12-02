@@ -12,7 +12,6 @@ mod ring;
 mod run;
 mod shaders;
 mod tables;
-mod trim;
 
 pub(crate) use frame::Inputs;
 pub(crate) use run::Runtime;

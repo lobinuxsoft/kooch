@@ -38,10 +38,6 @@ struct Stats {
     held: u32,
     // Payload elements meshes hold now.
     live: vec4<u32>,
-    trimmed: u32,
-    above: u32,
-    _pad0: u32,
-    _pad1: u32,
 }
 
 @compute @workgroup_size(1)
@@ -83,7 +79,5 @@ fn stats_main() {
     s.free_slots = atomicLoad(&control.slot_top);
     s.free_draws = atomicLoad(&control.draw_top);
     s.held = atomicLoad(&control.held);
-    s.trimmed = control.trimmed;
-    s.above = atomicLoad(&control.above);
     stats[frame.frame % 3u] = s;
 }

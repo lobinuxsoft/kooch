@@ -26,11 +26,8 @@ fn abort_main(
         stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = nodes[x].next_brood;
         nodes[x].next_brood = NONE;
     }
-    // A slot past a trim's limit is dropped instead: the atlas is about to lose it.
-    if ((op & S_SLOT) != 0u && nodes[x].slot != NONE && nodes[x].slot < frame.slot_limit) {
+    if ((op & S_SLOT) != 0u && nodes[x].slot != NONE) {
         stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
-    }
-    if ((op & S_SLOT) != 0u) {
         nodes[x].slot = NONE;
     }
     if ((op & S_FREE_SLOT) != 0u) {
