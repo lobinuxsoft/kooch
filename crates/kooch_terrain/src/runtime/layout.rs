@@ -45,13 +45,14 @@ pub const F_EDIT: u32 = 1;
 pub const F_REPUBLISH: u32 = 2;
 pub const F_ABORT: u32 = 4;
 pub const F_PLACE: u32 = 8;
+pub const F_TRIM: u32 = 16;
 /// `Control.phase` while no generation is in flight.
 pub const IDLE: u32 = 0;
 
 /// Bytes of the GPU-only records the CPU only sizes.
 pub const NODE_BYTES: u64 = 160;
 pub const DRAW_BYTES: u64 = 112;
-pub const CONTROL_BYTES: u64 = 125 * 4;
+pub const CONTROL_BYTES: u64 = 126 * 4;
 pub const HEAP_WORDS: usize = 512 + 4 + 2 + 4 + 768;
 pub const JOB_META_BYTES: u64 = 16;
 pub const MESH_BYTES: u64 = 32;
@@ -90,7 +91,8 @@ pub struct Frame {
     pub edits: u32,
     pub moved: u32,
     pub frame: u32,
-    pub _pad: u32,
+    /// No slot at or past it is handed out or kept: the atlas is shrinking to it (#2078).
+    pub slot_limit: u32,
 }
 
 #[repr(C)]
@@ -195,6 +197,9 @@ pub struct RuntimeStats {
     pub held: u32,
     /// Payload elements meshes hold now: vertices, meshlet vertices, triangle words, meshlets.
     pub live: [u32; 4],
+    /// Trims run, so the CPU knows when the slots past the limit are gone.
+    pub trims: u32,
+    pub _pad: [u32; 3],
 }
 
 /// The heap as it starts: every free list and the id list empty.

@@ -58,6 +58,8 @@ pub(crate) struct Runtime {
     pub(super) recorded: bool,
     /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
     pub(super) budget: u32,
+    /// Shrinks the atlas back after a long stretch of low use (#2078).
+    pub(super) trim: super::trim::Trim,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -161,6 +163,7 @@ impl Runtime {
             grew: 0,
             recorded: false,
             budget: u32::MAX,
+            trim: super::trim::Trim::default(),
         })
     }
 
@@ -257,12 +260,12 @@ impl Runtime {
 
     /// Atlas tiles: the most blocks drawn at once.
     pub fn capacity(&self) -> u32 {
-        self.buffers.capacity.slots
+        self.atlas.capacity()
     }
 
     /// Blocks the meshlet pool's bytes allow, at most the atlas.
     pub fn budget(&self) -> u32 {
-        self.budget.min(self.buffers.capacity.slots)
+        self.budget.min(self.atlas.capacity())
     }
 
     /// The newest stats read back, a few frames old.

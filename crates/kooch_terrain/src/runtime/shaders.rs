@@ -40,6 +40,8 @@ pub(crate) const CONTROL: Module = Module {
     ],
     entries: &[
         "begin_main",
+        "trim_main",
+        "sweep_main",
         "census_main",
         "step_main",
         "plan_end_main",

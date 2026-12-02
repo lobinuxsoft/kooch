@@ -6,7 +6,7 @@ use kooch_render::meshlet::{GpuMeshes, RegionAsk, RegionSize};
 
 use super::budget;
 use super::groups::Bound;
-use super::layout::{F_ABORT, F_EDIT, F_PLACE, F_REPUBLISH, Frame, IDLE, StampBox};
+use super::layout::{F_ABORT, F_EDIT, F_PLACE, F_REPUBLISH, F_TRIM, Frame, IDLE, StampBox};
 use super::record::{Recording, record};
 use super::run::{LINGER, MAX_MPM, MESHES_FRAME, Runtime, TILES_FRAME, templates_buffer};
 use super::tables::Scene;
@@ -102,8 +102,12 @@ impl Runtime {
             bytemuck::cast_slice(&t.boxes),
         ]
         .concat();
-        let still =
-            bytes == self.uploaded && edits.is_empty() && !self.abort && !republish && !t.placed;
+        let still = bytes == self.uploaded
+            && edits.is_empty()
+            && !self.abort
+            && !republish
+            && !t.placed
+            && !self.trim.armed();
         let busy = self
             .ring
             .last
@@ -123,15 +127,18 @@ impl Runtime {
             (self.abort, F_ABORT),
             (self.tables.placed, F_PLACE),
             (republish, F_REPUBLISH),
+            (self.trim.armed(), F_TRIM),
         ] {
             flags |= if on { flag } else { 0 };
         }
         let (lists, stacks) = c.offsets();
         let size = region.size;
+        let atlas = self.atlas.capacity();
+        let limit = self.trim.limit(atlas);
         let frame = Frame {
             nodes: c.nodes,
             draws: c.slots.min(size.rows / 2),
-            slots: c.slots.min(self.budget),
+            slots: atlas.min(self.budget).min(limit),
             meshes: c.meshes.min(size.meshes),
             rows: size.rows,
             mpm: size.meshlets_per_mesh.min(MAX_MPM),
@@ -162,7 +169,7 @@ impl Runtime {
             edits: self.tables.edits,
             moved: c.moved,
             frame: self.frame,
-            _pad: 0,
+            slot_limit: limit,
         };
         queue.write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let bound = Bound {
@@ -251,9 +258,13 @@ impl Runtime {
             let slots = s.slots.saturating_sub(s.free_slots);
             let live = [s.live[0], s.live[1], s.live[2].saturating_mul(4), s.live[3]];
             self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
+            let atlas = self.atlas.capacity();
+            if let Some(limit) = self.trim.watch(slots, atlas, s.trims) {
+                self.atlas.shrink(device, queue, limit);
+            }
             // Only while the atlas, not the pool's bytes, is what stops the ground.
-            let bound = self.budget > c.slots;
-            if bound && s.worst > 1.0 && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
+            let bound = self.budget > atlas && !self.trim.armed();
+            if bound && s.worst > 1.0 && u64::from(slots) * 8 > u64::from(atlas) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
                     want.slots = self.atlas.capacity();
