@@ -9,7 +9,7 @@ disagree, `MEMORY.md` wins on *decisions* and this file wins on *order*.
 **There is exactly one "Next" heading.** Everything else is `Backlog` or `Done`. Three sections
 called Next is how a roadmap stops being read.
 
-Last updated 2026-12-01 — 🎯 **Terrain you can shape, meshed and lit on the GPU.** Stamps (shapes, volume graphs, heightmaps) layer over the generator, voxels carry materials, dual marching cubes meshes every block, the far side of a planet costs nothing, and each planet's core puts its night side in shadow. Next: #2082 (the fps drop while the LOD changes), then phase 2 of #2076 (allocation on the GPU).
+Last updated 2026-12-02 — 🎯 **The terrain runs whole on the GPU.** Selection, allocation, meshing and commit run without a CPU round trip, and leaving a planet scene gives its memory back. Next: #2106 (stale instance rows after a scene change), then #2078 (terrain memory in slabs).
 
 
 ---
@@ -207,6 +207,28 @@ what the engine did before any of this existed, for the reason
 `settings.rs:510` argues at length: a serde default is not a
 recommendation, it is what an old file silently becomes. A project that
 wants these values sets them.
+
+---
+
+## 🎯 2026-12-02 — the terrain runs whole on the GPU
+
+**What the user gets:** the terrain picks, allocates, meshes and commits its blocks on the GPU, and
+the CPU only uploads a few tables a frame. The fps drop while the LOD changes is gone (#2082).
+
+- **GPU runtime, phases 2, 3b and 4** (epic #2076, #2098): segregated free lists with a CAS allocator,
+  an octree planned top-down that keeps 2:1 balance, a generation that lands whole in three commit
+  passes, and stats read back asynchronously, never waited on.
+- **Memory given back** (#2104): a scene without planets releases the runtime and its region in the
+  same frame. An edited stamp regenerates its tile without the camera moving. The Performance tab
+  shows used against reserved for blocks and region.
+
+**Decided:** terrain memory moves to slabs that are freed as they empty, in the style of Bevy and VMA
+(#2078). A trim with a ceiling was rejected. The fallback is a fixed pool, as Unreal does, still
+freed on a scene change and on Play/Stop.
+
+**Open:** in review in #2105, with smoke pending: culls sized by the real meshlets (#689; `dense.scene` had
+reserved 9.9 GiB and lost the device) and stale instance rows after a scene change (#2106). Also the
+region grows only while its runtime lives (#2078).
 
 ---
 
