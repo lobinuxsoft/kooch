@@ -68,6 +68,13 @@ struct Stamp {
 // Every terrain's fields (#709): eight-word descriptors, then the texels they point into.
 @group(0) @binding(5) var<storage, read> fields: array<u32>;
 
+// The jobs this dispatch runs, a workgroup each (#2076): the CPU's whole batch, or the runtime's chunk.
+struct Slice {
+    first: u32,
+    count: u32,
+}
+@group(0) @binding(6) var<storage, read> slice: Slice;
+
 // Job `w`'s sample `v` as the generator reads it.
 fn input_at(w: u32, v: vec3<u32>) -> PlanetInput {
     return input_near(w, v, vec3<f32>(0.0));
@@ -278,16 +285,19 @@ fn voxel_of(i: u32) -> vec3<u32> {
 @compute @workgroup_size(256)
 fn generate_main(
     @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
-    if (wid.x >= arrayLength(&jobs)) {
+    let k = wid.x + wid.y * groups.x;
+    if (k >= slice.count) {
         return;
     }
-    let job = jobs[wid.x];
+    let j = slice.first + k;
+    let job = jobs[j];
     let corner = tile_corner(job.slot);
     for (var i = lid.x; i < TILE_DIM * TILE_DIM * TILE_DIM; i += WORKGROUP) {
         let v = voxel_of(i);
-        let sdf = clamp(stamped(wid.x, v, vec3<f32>(0.0)) / job.voxel, -BAND, BAND);
+        let sdf = clamp(stamped(j, v, vec3<f32>(0.0)) / job.voxel, -BAND, BAND);
         textureStore(atlas, corner + vec3<i32>(v), vec4<f32>(sdf, 0.0, 0.0, 0.0));
     }
 }
@@ -351,30 +361,33 @@ fn strongest(weights: array<f32, LAYERS>) -> u32 {
 @compute @workgroup_size(256)
 fn material_main(
     @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
-    if (wid.x >= arrayLength(&jobs)) {
+    let k = wid.x + wid.y * groups.x;
+    if (k >= slice.count) {
         return;
     }
-    let corner = tile_corner(jobs[wid.x].slot);
+    let j = slice.first + k;
+    let corner = tile_corner(jobs[j].slot);
     for (var i = lid.x; i < TILE_DIM * TILE_DIM * TILE_DIM; i += WORKGROUP) {
         let v = voxel_of(i);
         var packed = 0u;
         if (abs(textureLoad(samples, corner + vec3<i32>(v), 0).x) < NEAR) {
             // Measured on the surface the sample stands for, not at the sample: on a coarse level
             // that is metres off, and a height rule would paint it as a peak.
-            let toward = gradient(wid.x, v, vec3<f32>(0.0));
+            let toward = gradient(j, v, vec3<f32>(0.0));
             let size = length(toward);
-            var input = input_at(wid.x, v);
+            var input = input_at(j, v);
             var delta = vec3<f32>(0.0);
             if (size > 1e-6) {
                 let normal = toward / size;
                 let up = input.direction;
-                delta = -normal * stamped(wid.x, v, delta);
-                input = input_near(wid.x, v, delta);
+                delta = -normal * stamped(j, v, delta);
+                input = input_near(j, v, delta);
                 input.slope = 1.0 - dot(normal, up);
             }
-            packed = strongest(stamp_paint(wid.x, v, delta, planet_material(input)));
+            packed = strongest(stamp_paint(j, v, delta, planet_material(input)));
         }
         textureStore(materials, corner + vec3<i32>(v), vec4<u32>(packed));
     }

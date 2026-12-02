@@ -34,6 +34,9 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(6) var materials: texture_3d<u32>;
 // Blocks whose write found other sizes than their count; each one is a hole on screen.
 @group(0) @binding(7) var<storage, read_write> dropped: atomic<u32>;
+@group(0) @binding(10) var<storage, read> slice: Slice;
+// Per job four words, the third set when it was written: the runtime's `JobMeta.ok`.
+@group(0) @binding(11) var<storage, read_write> written: array<u32>;
 
 // Cell → its first vertex + 1 (15 bits) and whether it is multi (bit 15), two entries per word; 0
 // is no vertex. A multi cell's sheets take the vertices after its first.
@@ -309,10 +312,16 @@ fn describe(index: u32, first_mv: u32, first_byte: u32, r: u32, quads: u32, lo: 
 @compute @workgroup_size(256)
 fn write_main(
     @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_index) lid: u32,
 ) {
+    let k = flat_group(wid, groups);
+    if (k >= slice.count) {
+        return;
+    }
+    let block = slice.first + k;
     if (lid == 0u) {
-        job = jobs[wid.x];
+        job = jobs[block];
         corner = tile_corner(job.slot);
         load_near(job.near);
         part = job.part;
@@ -388,7 +397,11 @@ fn write_main(
         fits = select(0u, 1u, all(found == reserved) && inner <= MAX_PACKS && mapped);
     }
     // Writing past what was counted would land in another mesh's ranges.
-    if (workgroupUniformLoad(&fits) == 0u) {
+    let ok = workgroupUniformLoad(&fits);
+    if (lid == 0u) {
+        written[block * 4u + 2u] = ok;
+    }
+    if (ok == 0u) {
         if (lid == 0u) {
             atomicAdd(&dropped, 1u);
         }

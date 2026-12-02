@@ -1,0 +1,243 @@
+// The commit (#2076): a generation lands whole, in three passes so no dispatch both pushes and pops
+// a free list. C1 frees what leaves, C2 enters and rewrites rows, C3 records what each seam read.
+// Appended to common.wgsl, heap.wgsl, rows.wgsl and placement.wgsl.
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read_write> control: Control;
+@group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
+@group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
+@group(0) @binding(5) var<storage, read> lists: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<u32>;
+@group(0) @binding(7) var<storage, read> planets: array<Planet>;
+@group(0) @binding(8) var<storage, read> levels: array<Level>;
+@group(0) @binding(12) var<storage, read> count_jobs: array<CountJob>;
+@group(0) @binding(14) var<storage, read> job_meta: array<JobMeta>;
+@group(0) @binding(17) var<storage, read_write> meshes: array<Mesh>;
+@group(0) @binding(19) var<storage, read> bounds: array<vec4<f32>>;
+@group(0) @binding(20) var<storage, read_write> instances: array<Instance>;
+@group(0) @binding(21) var<storage, read_write> previous: array<mat4x4<f32>>;
+@group(0) @binding(22) var<storage, read> templates: array<Instance>;
+@group(0) @binding(23) var<storage, read_write> moved: array<vec4<f32>>;
+
+const SEAM: u32 = 1u;
+
+fn listed() -> u32 {
+    return min(atomicLoad(&control.listed), frame.nodes);
+}
+
+fn job_total() -> u32 {
+    return min(atomicLoad(&control.jobs), frame.jobs);
+}
+
+// Whether `op` leaves its node a drawn leaf.
+fn stays(op: u32) -> bool {
+    return (op & S_PRESENT) != 0u && (op & (S_SPLIT | S_RETIRE | S_EMPTY | S_COLLAPSE)) == 0u;
+}
+
+fn free_node(x: u32) {
+    let op = nodes[x].op;
+    let d = nodes[x].draw;
+    if (d != NONE && !stays(op)) {
+        hide_row(2u * d);
+        hide_row(2u * d + 1u);
+        free_mesh(nodes[x].shown.x);
+        free_mesh(nodes[x].shown.y);
+        nodes[x].shown = vec2<u32>(NONE);
+        nodes[x].draw = NONE;
+        stacks[frame.stack_draw + atomicAdd(&control.draw_top, 1u)] = d;
+    }
+    let brood = nodes[x].brood;
+    if ((op & (S_COLLAPSE | S_RETIRE)) != 0u && brood != NONE) {
+        stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = brood;
+    }
+    if ((op & S_EMPTY) != 0u && nodes[x].slot != NONE) {
+        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
+        nodes[x].slot = NONE;
+    }
+}
+
+// A failed job keeps what the part showed and asks for the tile again; a done one replaces it.
+fn free_job(j: u32) {
+    let x = job_meta[j].node;
+    let part = job_meta[j].part;
+    let m = job_meta[j].mesh;
+    if (m == NONE || (holds_mesh(m) && job_meta[j].ok == 0u)) {
+        free_mesh(m);
+        atomicOr(&nodes[x].need, NEED_RETRY);
+        atomicAdd(&control.dropped, 1u);
+        return;
+    }
+    atomicAdd(&control.meshed, 1u);
+    // Only a drawn leaf has jobs and something shown, so no other thread frees it.
+    free_mesh(nodes[x].shown[part]);
+    nodes[x].fresh[part] = m;
+}
+
+@compute @workgroup_size(64)
+fn free_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let i = flat(wid, groups) * 64u + lid;
+    if (i < spill_count()) {
+        drain_spill(i);
+    }
+    if (i < listed()) {
+        free_node(lists[frame.list_g + i]);
+    }
+    if (i < job_total()) {
+        free_job(i);
+    }
+}
+
+fn pop_draw() -> u32 {
+    for (var guard = 0u; guard < 64u; guard++) {
+        let top = atomicLoad(&control.draw_top);
+        if (top == 0u) {
+            break;
+        }
+        if (atomicCompareExchangeWeak(&control.draw_top, top, top - 1u).exchanged) {
+            return stacks[frame.stack_draw + top - 1u];
+        }
+    }
+    let d = atomicAdd(&control.draw_bump, 1u);
+    if (d >= frame.draws) {
+        atomicSub(&control.draw_bump, 1u);
+        return NONE;
+    }
+    return d;
+}
+
+// Row `r` drawing mesh `m` at `x`'s block: a cut, so it has no motion to blur from.
+fn write_row(r: u32, x: u32, m: u32) {
+    let tag = nodes[x].tag;
+    let p = planet_of(tag);
+    var row = templates[planets[p].row_template];
+    row.transform = placed(p, level_of(tag), nodes[x].cell);
+    row.mesh_id = select(0u, m, holds_mesh(m));
+    row.flags = select(row.flags | INSTANCE_EMPTY, row.flags & ~INSTANCE_EMPTY, holds_mesh(m));
+    row.tint = r * 0x9e3779b9u;
+    instances[r] = row;
+    previous[r] = row.transform;
+    moved_row(r);
+}
+
+// What the jobs left in `fresh` becomes what it shows; true when one asked for the tile again.
+fn take_fresh(x: u32) -> bool {
+    let fresh = nodes[x].fresh;
+    var shown = nodes[x].shown;
+    if (fresh.x != NONE) {
+        shown.x = fresh.x;
+    }
+    if (fresh.y != NONE) {
+        shown.y = fresh.y;
+    }
+    nodes[x].shown = shown;
+    nodes[x].fresh = vec2<u32>(NONE);
+    return (atomicAnd(&nodes[x].need, ~NEED_RETRY) & NEED_RETRY) != 0u;
+}
+
+fn enter(x: u32) {
+    let retry = take_fresh(x);
+    var flags = (nodes[x].flags | LIVE | PRESENT) & ~(TILELESS | STALE_TILE);
+    if (retry) {
+        flags |= STALE_TILE;
+    }
+    nodes[x].tile_rev = nodes[x].next_rev;
+    var d = nodes[x].draw;
+    if (d != NONE) {
+        moved_row(2u * d);
+        moved_row(2u * d + 1u);
+    } else {
+        d = pop_draw();
+        if (d == NONE) {
+            // No row to draw with: the tile is kept and the next plan regenerates it.
+            nodes[x].flags = flags | STALE_TILE;
+            control.stalled = 1u;
+            return;
+        }
+        nodes[x].draw = d;
+        draws[d].node = x;
+    }
+    nodes[x].flags = flags;
+    write_row(2u * d, x, nodes[x].shown.x);
+    write_row(2u * d + 1u, x, nodes[x].shown.y);
+}
+
+fn commit_node(x: u32) {
+    let op = nodes[x].op;
+    if ((op & S_FREE_SLOT) != 0u) {
+        nodes[x].slot = NONE;
+    }
+    if ((op & S_RETIRE) != 0u) {
+        nodes[x].flags = 0u;
+        nodes[x].brood = NONE;
+        return;
+    }
+    if ((op & S_SPLIT) != 0u) {
+        nodes[x].brood = nodes[x].next_brood;
+        nodes[x].next_brood = NONE;
+        nodes[x].flags = (nodes[x].flags | LIVE | PRESENT) & ~(TILELESS | STALE_TILE);
+        return;
+    }
+    if ((op & S_COLLAPSE) != 0u) {
+        nodes[x].brood = NONE;
+    }
+    if ((op & (S_ENTER | S_REGEN)) != 0u && (op & S_EMPTY) == 0u) {
+        enter(x);
+        return;
+    }
+    nodes[x].flags = (nodes[x].flags | LIVE) & ~(PRESENT | STALE_TILE);
+}
+
+// A seam meshed again for a leaf the plan left alone: only its seam row changes.
+fn commit_seam(j: u32) {
+    let x = job_meta[j].node;
+    if ((nodes[x].op & S_LISTED) != 0u || job_meta[j].part != SEAM) {
+        return;
+    }
+    let changed = nodes[x].fresh.y != NONE;
+    if (take_fresh(x)) {
+        nodes[x].flags |= STALE_TILE;
+    }
+    let d = nodes[x].draw;
+    if (changed && d != NONE) {
+        moved_row(2u * d + 1u);
+        write_row(2u * d + 1u, x, nodes[x].shown.y);
+    }
+}
+
+@compute @workgroup_size(64)
+fn commit_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let i = flat(wid, groups) * 64u + lid;
+    if (i < listed()) {
+        commit_node(lists[frame.list_g + i]);
+    }
+    if (i < job_total()) {
+        commit_seam(i);
+    }
+}
+
+// The sides each seam was meshed with, which the next generation compares against.
+@compute @workgroup_size(64)
+fn near_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let j = flat(wid, groups) * 64u + lid;
+    if (j >= job_total() || job_meta[j].part != SEAM) {
+        return;
+    }
+    let m = job_meta[j].mesh;
+    let d = nodes[job_meta[j].node].draw;
+    if (d == NONE || m == NONE || (holds_mesh(m) && job_meta[j].ok == 0u)) {
+        return;
+    }
+    draws[d].near = count_jobs[j].near.sides;
+}

@@ -37,6 +37,16 @@ const PACK_WORDS: u32 = 23u;
 const MAX_TRIANGLES: u32 = 124u;
 const MAX_VERTICES: u32 = 64u;
 
+// The jobs this dispatch runs, a workgroup each (#2076): the CPU's whole batch, or the runtime's chunk.
+struct Slice {
+    first: u32,
+    count: u32,
+}
+
+fn flat_group(wid: vec3<u32>, groups: vec3<u32>) -> u32 {
+    return wid.x + wid.y * groups.x;
+}
+
 @group(0) @binding(0) var atlas: texture_3d<f32>;
 
 // Who holds the cells past each of the block's 26 neighbour directions; see `seam.rs`.
