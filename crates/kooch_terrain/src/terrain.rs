@@ -154,7 +154,7 @@ impl Pipeline {
         let atlas = BlockAtlas::new(device, capacity);
         let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, MESH_BATCH)?;
         // A generated block counts all its meshes.
-        let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32);
+        let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32)?;
         let size = stamps_at(mesh.batch) + u64::from(QUERIES) * 8;
         let flights = (0..RING)
             .map(|_| Flight {

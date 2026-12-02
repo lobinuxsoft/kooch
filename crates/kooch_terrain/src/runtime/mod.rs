@@ -5,7 +5,7 @@ mod buffers;
 mod frame;
 mod groups;
 mod layout;
-mod passes;
+pub(crate) mod passes;
 mod record;
 mod ring;
 mod run;
