@@ -6,6 +6,8 @@ use bytemuck::Zeroable;
 
 use crate::mesh::MeshVertex;
 use crate::meshlet::asset::MeshletDescriptor;
+use crate::meshlet::dispatcher::CULL_CHUNK_MESHLETS;
+use crate::meshlet::scene::MeshInstance;
 
 use super::gpu_owned::GpuMeshSizes;
 use super::pool::{GlobalMeshPool, take};
@@ -27,6 +29,30 @@ pub struct RegionSize {
 impl GlobalMeshPool {
     pub fn region(&self) -> Option<RegionSize> {
         self.region
+    }
+
+    /// What one cull over `rows` can emit: (meshlets, two-level chunks), never zero (#689).
+    /// The region's rows lead and the GPU picks their meshes: a live row draws a mesh of its own
+    /// and a hidden one has no layer, so they emit at most what the region's payload holds.
+    pub fn cull_bound(&self, rows: &[MeshInstance]) -> (u32, u32) {
+        let chunks = |meshlets: u32| meshlets.div_ceil(CULL_CHUNK_MESHLETS);
+        let (lead, heaviest, held) = self.region.map_or((0, 0, 0), |r| {
+            (r.rows as usize, r.meshlets_per_mesh, r.sizes.meshlets)
+        });
+        let led = rows.len().min(lead) as u32;
+        let mut meshlets = led.saturating_mul(heaviest).min(held);
+        let mut chunked = led
+            .saturating_mul(chunks(heaviest))
+            .min(chunks(held).saturating_add(led));
+        for row in rows.get(lead..).unwrap_or_default() {
+            let count = self
+                .mesh_descriptors
+                .get(row.mesh_id as usize)
+                .map_or(0, |d| d.meshlet_count);
+            meshlets = meshlets.saturating_add(count);
+            chunked = chunked.saturating_add(chunks(count));
+        }
+        (meshlets.max(1), chunked.max(1))
     }
 
     /// Lays `size` out at the front of this pool, which must be empty: id 0 holds the payload,

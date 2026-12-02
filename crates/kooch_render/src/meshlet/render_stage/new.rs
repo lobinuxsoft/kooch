@@ -115,6 +115,7 @@ impl MeshletRenderStage {
             shadow_alpha: crate::shadow::ShadowAlpha::new(device),
             masked,
             slots: Default::default(),
+            cull_meshlets: 1,
             kept: Default::default(),
             region: Default::default(),
             point_cube_cache: Vec::new(),

@@ -85,15 +85,8 @@ impl MeshletCull {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // Per-thread reject_reasons buffer (#454.4).
-        let reject_reasons = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("meshlet_reject_reasons"),
-            size: capacity as u64 * 4,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        // Per-thread reject_reasons buffer (#454.4), a slot until a debug view reads it.
+        let reject_reasons = MeshletCull::reject_buffer(device, 1);
         // Per-stage cull survivor counters (#454.6). 4 × u32 = 16 B, atomicAdded by the cull shader
         // at each stage tail when `CullParams.debug_active != 0`. Cleared each frame; readback
         // drives the editor's stats overlay row.
@@ -147,15 +140,14 @@ impl MeshletCull {
             group_max_err,
             group_capacity: initial_group_capacity,
             reject_reasons,
+            reject_capacity: 1,
             stage_counters,
             chunks,
             chunk_args,
             chunk_capacity: initial_chunk_capacity,
             gate: None,
-            // The debug overlay is wired to the camera's cull, so the
-            // default is the one that keeps it honest. Paths nobody
-            // inspects turn it off.
-            rejects: true,
+            // The camera's cull turns it on for the debug overlay each frame.
+            rejects: false,
             capacity,
             vertex_count_per_instance,
             params_stride,

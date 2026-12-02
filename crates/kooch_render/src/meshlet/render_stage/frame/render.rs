@@ -254,19 +254,15 @@ impl MeshletRenderStage {
         let opaque = self.slots.opaque();
         let scene_params =
             SceneCullParams::new(self.slots.rows().len() as u32, max_meshlets_per_mesh);
-        // Worst case for every cull this frame, the view's and the four
-        // cascades': one thread per instance-meshlet pair.
-        let required_capacity = scene_params
-            .instance_count
-            .saturating_mul(scene_params.meshlets_per_mesh);
+        // 🔴 What the rows' meshes hold, not instances × the heaviest mesh: that rectangle, on
+        // every one of the ~33 culls, lost the device on dense.scene (#689).
+        let (required_capacity, required_chunks) =
+            self.pipeline.pool().cull_bound(self.slots.rows());
+        self.cull_meshlets = required_capacity;
         // group_max_err sized to the rows' group ranges, holes included (#2014), not the pool's
         // group_capacity.
         let required_group_capacity = self.slots.groups().max(1);
         // 🔴 Carried on the params so the LAMP cull sizes its arena by the same number.
-        let required_chunks = crate::meshlet::dispatcher::chunks_for(
-            scene_params.instance_count,
-            scene_params.meshlets_per_mesh,
-        );
         let scene_params = scene_params
             .with_groups(required_group_capacity)
             .with_chunks(required_chunks);
@@ -346,18 +342,19 @@ impl MeshletRenderStage {
             // game's keeps what its component says, and neither pays a CPU pass for it (#1219).
             .with_culling_mask(camera.culling_mask);
 
-        // Grow visible_meshlets if the scene now needs more slots
-        // than the dispatcher was sized for. Geometric growth absorbs
-        // future jumps without per-frame reallocation.
-        self.views[view_id]
-            .cull
-            .ensure_capacity(device, required_capacity);
-        self.views[view_id]
-            .cull
-            .ensure_group_capacity(device, required_group_capacity);
-        self.views[view_id]
-            .cull
-            .ensure_chunk_capacity(device, required_chunks);
+        // Sized to this frame's rows, back down too, so a heavy scene is not kept for the session.
+        let cull = &mut self.views[view_id].cull;
+        cull.ensure_capacity(device, required_capacity);
+        cull.ensure_group_capacity(device, required_group_capacity);
+        cull.ensure_chunk_capacity(device, required_chunks);
+        // Indexed by thread, so only the debug overlay pays for the rectangle.
+        cull.set_rejects(debug_active);
+        cull.ensure_rejects(
+            device,
+            scene_params
+                .instance_count
+                .saturating_mul(scene_params.meshlets_per_mesh),
+        );
 
         // Build the meshlet + material bind groups. The `gpu_pool`
         // re-borrow lives only as long as `meshlet_bg` construction;
