@@ -378,6 +378,12 @@ pub(crate) fn changed(old: &[Stamp], new: &[Stamp], base: Base) -> Option<Vec<(D
     Some(boxes)
 }
 
+/// Whether box `min..max` meets box `lo..hi`.
+#[cfg(feature = "physics")]
+pub(crate) fn overlaps(min: DVec3, max: DVec3, lo: DVec3, hi: DVec3) -> bool {
+    min.cmple(hi).all() && max.cmpge(lo).all()
+}
+
 /// The box a stamp's shape and its blend stay inside, in the terrain's space.
 fn reach(stamp: &Stamp, base: Base) -> (DVec3, DVec3) {
     let placed = place(stamp, base);
