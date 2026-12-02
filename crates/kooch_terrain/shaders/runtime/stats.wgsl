@@ -35,6 +35,8 @@ struct Stats {
     free_slots: u32,
     free_draws: u32,
     _pad: u32,
+    // Payload elements meshes hold now.
+    live: vec4<u32>,
 }
 
 @compute @workgroup_size(1)
@@ -61,6 +63,12 @@ fn stats_main() {
         atomicLoad(&heap.bump[1]),
         atomicLoad(&heap.bump[2]),
         atomicLoad(&heap.bump[3]),
+    );
+    s.live = vec4<u32>(
+        atomicLoad(&heap.live[0]),
+        atomicLoad(&heap.live[1]),
+        atomicLoad(&heap.live[2]),
+        atomicLoad(&heap.live[3]),
     );
     s.ids = atomicLoad(&heap.id_bump);
     s.broods = atomicLoad(&control.brood_bump);

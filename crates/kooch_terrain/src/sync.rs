@@ -43,7 +43,8 @@ pub(crate) const FLOOR: u32 = 64;
 pub struct PlanetStats {
     pub resident: u32,
     pub capacity: u32,
-    /// Blocks the GPU may hold; the runtime grows the atlas while the ground asks for more.
+    /// Blocks the meshlet pool's bindings hold at the current cost per block; below `capacity`
+    /// when the pool's bytes are the limit (#1968).
     pub budget: u32,
     /// How many times closer than its ring allows the coarsest kept block sits; over 1 means the
     /// pool ran out before the ground near the camera reached its level.
@@ -51,7 +52,7 @@ pub struct PlanetStats {
     /// Nodes the last GPU plan changed, and the meshes of the generation in flight (#2076).
     pub waiting: u32,
     pub in_flight: u32,
-    /// The last generation's meshes that landed, and those that found no room or failed.
+    /// Meshes that landed since the start, and those that found no room or failed.
     pub meshed: u64,
     pub dropped: u64,
     pub triangles: u64,
@@ -233,10 +234,11 @@ pub fn sync_planets(resources: &mut Resources) {
         .and_then(Runtime::stats)
         .unwrap_or_default();
     let capacity = state.runtime.as_ref().map_or(0, Runtime::capacity);
+    let budget = state.runtime.as_ref().map_or(0, Runtime::budget);
     let stats = PlanetStats {
         resident: s.slots.saturating_sub(s.free_slots),
         capacity,
-        budget: capacity,
+        budget,
         worst: s.worst,
         waiting: s.listed,
         in_flight: s.jobs,

@@ -63,6 +63,8 @@ pub(crate) struct Buffers {
     pub heap: wgpu::Buffer,
     pub moved: wgpu::Buffer,
     pub stats: wgpu::Buffer,
+    /// Slots per planet as a plan begins, cleared every frame.
+    pub census: wgpu::Buffer,
     /// The write pass's drop count, which the runtime reads from each job instead.
     pub scratch: wgpu::Buffer,
     /// Bumped whenever a buffer is replaced, so the bind groups are made again.
@@ -240,6 +242,12 @@ impl Buffers {
                 device,
                 "kooch_terrain::runtime::stats",
                 3 * size_of::<RuntimeStats>() as u64,
+                STORAGE,
+            ),
+            census: make(
+                device,
+                "kooch_terrain::runtime::census",
+                u64::from(c.planets) * 4,
                 STORAGE,
             ),
             scratch: make(device, "kooch_terrain::runtime::scratch", 16, STORAGE),

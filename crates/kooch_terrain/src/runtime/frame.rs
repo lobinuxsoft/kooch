@@ -4,6 +4,7 @@ use kooch_ecs::MeshRenderer;
 use kooch_ecs::hierarchy::WorldOrigin;
 use kooch_render::meshlet::{GpuMeshes, RegionAsk, RegionSize};
 
+use super::budget;
 use super::groups::Bound;
 use super::layout::{F_ABORT, F_EDIT, F_PLACE, F_REPUBLISH, Frame, IDLE, StampBox};
 use super::record::{Recording, record};
@@ -49,7 +50,11 @@ impl Runtime {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::runtime"),
         });
-        self.grow(device, queue, &mut encoder, count);
+        let ceiling = match (meshes.usage(), meshes.region()) {
+            (Some(usage), Some(region)) => budget::ceiling(usage, region.size.sizes),
+            _ => [u32::MAX; 4],
+        };
+        self.grow(device, queue, &mut encoder, count, ceiling);
         self.stamps.upload(device, queue);
         let stamps: Vec<[u32; 2]> = (0..count).map(|p| self.stamps.range(p)).collect();
         let edits = std::mem::take(&mut self.edits);
@@ -126,7 +131,7 @@ impl Runtime {
         let frame = Frame {
             nodes: c.nodes,
             draws: c.slots.min(size.rows / 2),
-            slots: c.slots,
+            slots: c.slots.min(self.budget),
             meshes: c.meshes.min(size.meshes),
             rows: size.rows,
             mpm: size.meshlets_per_mesh.min(MAX_MPM),
@@ -186,6 +191,7 @@ impl Runtime {
                 passes: &self.passes,
                 groups: &self.groups,
                 args: &self.buffers.args,
+                census: &self.buffers.census,
                 generators: self.generators.iter().map(|g| g.pipelines()).collect(),
                 count: count_pass,
                 write: write_pass,
@@ -227,21 +233,27 @@ impl Runtime {
         }
     }
 
-    /// Grows what the last stats show filling up; each stats frame is acted on once, and only one
-    /// recorded after the last growth, so a late report does not double twice.
+    /// Grows what the last stats show filling up, the region only within `ceiling`; each stats
+    /// frame is acted on once, and only one recorded after the last growth, so a late report does
+    /// not double twice.
     fn grow(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         planets: u32,
+        ceiling: [u32; 4],
     ) {
         let c = self.buffers.capacity;
         let mut want = c;
         want.planets = c.planets.max(planets.next_power_of_two());
         if let Some(s) = self.ring.last.filter(|s| s.frame > self.grew) {
             let slots = s.slots.saturating_sub(s.free_slots);
-            if s.worst > 1.0 && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
+            let live = [s.live[0], s.live[1], s.live[2].saturating_mul(4), s.live[3]];
+            self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
+            // Only while the atlas, not the pool's bytes, is what stops the ground.
+            let bound = self.budget > c.slots;
+            if bound && s.worst > 1.0 && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
                     want.slots = self.atlas.capacity();
@@ -270,9 +282,9 @@ impl Runtime {
                 s.bumps[2].saturating_mul(4),
                 s.bumps[3],
             ];
-            for (room, used) in room.into_iter().zip(used) {
+            for ((room, used), most) in room.into_iter().zip(used).zip(ceiling) {
                 if full(used, *room) {
-                    *room = room.saturating_mul(2);
+                    *room = room.saturating_mul(2).min(most).max(*room);
                 }
             }
             self.mpm = self.mpm.max(s.largest.min(MAX_MPM));

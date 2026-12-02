@@ -9,9 +9,10 @@ use super::layout::{
 use super::passes::Pass;
 
 /// Every runtime entry point, in the order `Step` names them.
-pub(crate) const STEPS: [&str; 25] = [
+pub(crate) const STEPS: [&str; 26] = [
     "settle_main",
     "mark_main",
+    "census_main",
     "begin_main",
     "abort_main",
     "abort_jobs_main",
@@ -41,6 +42,7 @@ pub(crate) const STEPS: [&str; 25] = [
 enum Step {
     Settle,
     Mark,
+    Census,
     Begin,
     Abort,
     AbortJobs,
@@ -97,6 +99,7 @@ pub(crate) struct Recording<'a> {
     pub passes: &'a [Pass],
     pub groups: &'a Groups,
     pub args: &'a wgpu::Buffer,
+    pub census: &'a wgpu::Buffer,
     /// Generate and material pipelines per generator, in pass order.
     pub generators: Vec<[&'a wgpu::ComputePipeline; 2]>,
     pub count: &'a Pass,
@@ -127,6 +130,7 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
         return;
     };
     let f = r.frame;
+    encoder.clear_buffer(r.census, 0, None);
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("kooch_terrain::runtime"),
         timestamp_writes: None,
@@ -144,6 +148,7 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
     if f.flags & F_EDIT != 0 {
         step(&mut pass, Step::Mark, Run::Over(f.nodes));
     }
+    step(&mut pass, Step::Census, Run::Over(f.nodes));
     step(&mut pass, Step::Begin, Run::Once);
     step(&mut pass, Step::Abort, Run::From(A_ABORT));
     step(&mut pass, Step::AbortJobs, Run::From(A_ABORT_JOBS));

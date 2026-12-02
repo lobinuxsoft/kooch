@@ -13,6 +13,7 @@
 @group(0) @binding(9) var<storage, read> views: array<ViewCell>;
 @group(0) @binding(10) var<storage, read> eyes: array<Eye>;
 @group(0) @binding(11) var<storage, read> boxes: array<Box>;
+@group(0) @binding(32) var<storage, read> census: array<u32>;
 
 const INDEX_MASK: u32 = 0x7fffffffu;
 
@@ -53,13 +54,23 @@ fn free_slot(x: u32) {
     stacks[frame.stack_slot + i] = slot;
 }
 
-// All or nothing against what was free when the plan began; `n` may be zero.
-fn reserve(n: u32) -> bool {
+// Under its floor as the plan began: its work ranks first and the floors' room is its own.
+fn starved(p: u32) -> bool {
+    return census[p] < planet_floor(planets[p]);
+}
+
+// Room a planet past its floor leaves free, so a near one cannot starve a visible far one.
+fn kept(p: u32) -> u32 {
+    return select(control.deficit, 0u, starved(p));
+}
+
+// All or nothing against what was free when the plan began, `keep` of it left; `n` may be zero.
+fn reserve(keep: u32, n: u32) -> bool {
     if (n == 0u) {
         return true;
     }
     let before = atomicAdd(&control.reserved, n);
-    if (before + n > control.room) {
+    if (before + n + keep > control.room) {
         atomicSub(&control.reserved, n);
         return false;
     }
@@ -92,8 +103,8 @@ fn unadmit(n: u32) {
 }
 
 // Both, or neither: a slot reserved for a tile the cap refuses would leak.
-fn claim(slots: u32, tiles: u32) -> bool {
-    if (!reserve(slots)) {
+fn claim(keep: u32, slots: u32, tiles: u32) -> bool {
+    if (!reserve(keep, slots)) {
         return false;
     }
     if (!admit(tiles)) {
@@ -291,7 +302,8 @@ fn plan_split(x: u32, present: bool, error: f32, need: bool) {
         return;
     }
     if (present) {
-        if (!claim(1u, 1u)) {
+        // A collapse frees seven slots: the floors do not hold it back.
+        if (!claim(0u, 1u, 1u)) {
             refused(error);
             nodes[x].op = S_PRESENT;
             for (var i = 0u; i < 8u; i++) {
@@ -331,7 +343,7 @@ fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
     }
     let slots = present - min(present, held);
     let tiles = present - min(present, credit);
-    if (!claim(slots, tiles)) {
+    if (!claim(kept(planet_of(nodes[x].tag)), slots, tiles)) {
         refused(error);
         return false;
     }
@@ -362,7 +374,9 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     let flags = nodes[x].flags;
     let fresh = (nodes[x].op & S_NEW) != 0u;
     let was = (flags & PRESENT) != 0u && !fresh;
-    let prio = priority(p, level, nodes[x].cell, error);
+    // Sixteen octaves up: a starved planet's work fills the generation before any other's.
+    let boost = select(1.0, 65536.0, starved(p));
+    let prio = boost * priority(p, level, nodes[x].cell, error);
     let ready = prio >= control.tau;
     nodes[x].prio = prio;
     // A fresh present child holds the slot and the tile its parent claimed for it.
@@ -393,7 +407,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
             if (stale) {
                 tally(prio, 1u);
                 let slot = select(0u, 1u, (flags & TILELESS) != 0u);
-                if (ready && claim(slot, 1u)) {
+                if (ready && claim(kept(p), slot, 1u)) {
                     nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u);
                     list(x);
                 } else if (ready) {
@@ -405,7 +419,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
         tally(prio, 1u);
         nodes[x].op = 0u;
         if (ready) {
-            if (claim(1u, 1u)) {
+            if (claim(kept(p), 1u, 1u)) {
                 nodes[x].op = S_PRESENT | S_ENTER | S_SLOT;
                 list(x);
                 return;
@@ -427,7 +441,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     // Absent, its answer outdated: counted on its own, as the CPU would after merging its parent.
     if (state == UNKNOWN && visible) {
         tally(prio, 1u);
-        if (ready && claim(1u, 1u)) {
+        if (ready && claim(kept(p), 1u, 1u)) {
             nodes[x].op = S_PRESENT | S_ENTER | S_PROBE | S_SLOT;
             list(x);
         }

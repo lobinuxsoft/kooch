@@ -40,13 +40,13 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             &format!("{} · {}", stats.waiting, stats.in_flight),
             "Blocks the last GPU plan changed, and the meshes its generation counts and writes.",
         );
-        metric(ui, "Meshed (generation)", &stats.meshed.to_string());
+        metric(ui, "Meshed (total)", &stats.meshed.to_string());
         metric_with_tooltip(
             ui,
-            "Dropped (generation)",
+            "Dropped (total)",
             &stats.dropped.to_string(),
-            "Meshes of the last generation that found no room or failed their write. The old \
-             mesh stays drawn and the block is meshed again; it should stay at 0.",
+            "Meshes that found no room or failed their write. The old mesh stays drawn and the \
+             block is meshed again; it should stay at 0.",
         );
         if stats.triangles > 0 {
             metric(ui, "Triangles", &stats.triangles.to_string());

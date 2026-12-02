@@ -56,6 +56,8 @@ pub(crate) struct Runtime {
     pub(super) grew: u32,
     /// This frame recorded, so the moved list is this frame's.
     pub(super) recorded: bool,
+    /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
+    pub(super) budget: u32,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -158,6 +160,7 @@ impl Runtime {
             edits: Vec::new(),
             grew: 0,
             recorded: false,
+            budget: u32::MAX,
         })
     }
 
@@ -255,6 +258,11 @@ impl Runtime {
     /// Atlas tiles: the most blocks drawn at once.
     pub fn capacity(&self) -> u32 {
         self.buffers.capacity.slots
+    }
+
+    /// Blocks the meshlet pool's bytes allow, at most the atlas.
+    pub fn budget(&self) -> u32 {
+        self.budget.min(self.buffers.capacity.slots)
     }
 
     /// The newest stats read back, a few frames old.

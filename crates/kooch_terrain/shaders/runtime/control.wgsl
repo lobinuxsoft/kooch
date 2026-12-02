@@ -12,6 +12,8 @@
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(29) var<storage, read_write> held: array<Held>;
 @group(0) @binding(31) var<storage, read_write> slices: array<u32>;
+// Slots each planet holds as a plan begins; cleared by the CPU every frame.
+@group(0) @binding(32) var<storage, read_write> census: array<atomic<u32>>;
 
 fn open(slot: u32, n: u32, size: u32) {
     let g = spread(n, size);
@@ -165,7 +167,30 @@ fn begin_main() {
     }
     let bump = min(atomicLoad(&control.slot_bump), frame.slots);
     control.room = atomicLoad(&control.slot_top) + frame.slots - bump;
+    var deficit = 0u;
+    for (var p = 0u; p < frame.planets; p++) {
+        let floor = planet_floor(planets[p]);
+        deficit += floor - min(floor, atomicLoad(&census[p]));
+    }
+    control.deficit = deficit;
     seed();
+}
+
+// Before `begin`: the slots each planet holds, which its floor is measured against.
+@compute @workgroup_size(64)
+fn census_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let x = flat(wid, groups) * 64u + lid;
+    if (control.phase != IDLE || x >= frame.nodes) {
+        return;
+    }
+    if ((nodes[x].flags & LIVE) == 0u || nodes[x].slot == NONE) {
+        return;
+    }
+    atomicAdd(&census[planet_of(nodes[x].tag)], 1u);
 }
 
 // Opens one level: last level's children, plus the roots that live at it.

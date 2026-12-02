@@ -316,6 +316,8 @@ struct Control {
     moved: atomic<u32>,
     moved_over: u32,
     commits: u32,
+    // Slots the planets under their floor may still take, as the plan began.
+    deficit: u32,
 }
 
 // Size classes a payload array's free ranges are kept in: 1..16 exactly, then four a doubling.
@@ -329,6 +331,8 @@ struct Heap {
     // Free mesh ids, linked through `Mesh.first.x`, and the bump past every id handed out.
     ids: atomic<u32>,
     id_bump: atomic<u32>,
+    // Elements per payload array held by meshes, class-rounded: what the pool's budget is read from.
+    live: array<atomic<u32>, 4>,
     // What splits left over, (array, first, elements) each, pushed by the next push-only pass.
     spill: array<u32, 768>,
 }
@@ -398,6 +402,13 @@ struct Mesh {
 
 fn level_of(tag: u32) -> u32 {
     return tag & 0xffu;
+}
+
+// Slots a planet keeps before the others compete: only one in view drawn as more than its roots.
+// Mirrors `Limits::floor`.
+fn planet_floor(planet: Planet) -> u32 {
+    let drawn = (planet.flags & (P_ALIVE | P_SMALL)) == P_ALIVE && planet.views > 0u;
+    return select(0u, planet.floor, drawn);
 }
 
 fn planet_of(tag: u32) -> u32 {

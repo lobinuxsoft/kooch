@@ -72,6 +72,7 @@ impl Bound<'_> {
             29 => &b.held,
             30 => &b.stats,
             31 => &b.slices,
+            32 => &b.census,
             _ => return None,
         };
         Some(buffer.as_entire_binding())

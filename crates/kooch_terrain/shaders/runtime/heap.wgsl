@@ -76,7 +76,9 @@ fn push_range(a: u32, c: u32, r: u32) {
 // Gives back a range taken for `n` elements.
 fn free_range(a: u32, r: u32, n: u32) {
     if (n > 0u && r != NONE) {
-        push_range(a, class_of(n), r);
+        let c = class_of(n);
+        push_range(a, c, r);
+        atomicSub(&heap.live[a], class_size(c));
     }
 }
 
@@ -110,6 +112,15 @@ fn bump_by(a: u32, size: u32) -> u32 {
 
 // A range for `n` > 0 elements: its class, else fresh room, else a larger range split.
 fn take_range(a: u32, n: u32) -> u32 {
+    let size = class_size(class_of(n));
+    let r = find_range(a, n);
+    if (r != NONE) {
+        atomicAdd(&heap.live[a], size);
+    }
+    return r;
+}
+
+fn find_range(a: u32, n: u32) -> u32 {
     let c = class_of(n);
     let size = class_size(c);
     var r = pop_class(a, c);

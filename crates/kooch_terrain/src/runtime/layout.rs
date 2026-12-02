@@ -51,8 +51,8 @@ pub const IDLE: u32 = 0;
 /// Bytes of the GPU-only records the CPU only sizes.
 pub const NODE_BYTES: u64 = 160;
 pub const DRAW_BYTES: u64 = 112;
-pub const CONTROL_BYTES: u64 = 123 * 4;
-pub const HEAP_WORDS: usize = 512 + 4 + 2 + 768;
+pub const CONTROL_BYTES: u64 = 124 * 4;
+pub const HEAP_WORDS: usize = 512 + 4 + 2 + 4 + 768;
 pub const JOB_META_BYTES: u64 = 16;
 pub const MESH_BYTES: u64 = 32;
 /// Words of a count: sizes, cuts, then what may hold surface. Mirrors `COUNT_WORDS`.
@@ -192,6 +192,8 @@ pub struct RuntimeStats {
     pub free_slots: u32,
     pub free_draws: u32,
     pub _pad: u32,
+    /// Payload elements meshes hold now: vertices, meshlet vertices, triangle words, meshlets.
+    pub live: [u32; 4],
 }
 
 /// The heap as it starts: every free list and the id list empty.
