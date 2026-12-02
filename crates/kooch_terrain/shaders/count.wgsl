@@ -12,6 +12,7 @@ struct CountJob {
 // Per block: vertices, meshlets, meshlet vertices, triangle bytes, each region's cuts, which of its
 // children and itself may hold surface, then its 64 grandchildren and 512 great-grandchildren.
 @group(0) @binding(2) var<storage, read_write> counts: array<u32>;
+@group(0) @binding(10) var<storage, read> slice: Slice;
 
 const COUNT_WORDS: u32 = 39u;
 // How near, in voxels, a sample proves surface may pass between samples: half a cell's diagonal,
@@ -36,9 +37,14 @@ fn is_multi(i: u32) -> bool {
 @compute @workgroup_size(256)
 fn count_main(
     @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_index) lid: u32,
 ) {
-    let block = wid.x;
+    let k = flat_group(wid, groups);
+    if (k >= slice.count) {
+        return;
+    }
+    let block = slice.first + k;
     if (lid == 0u) {
         corner = tile_corner(jobs[block].slot);
         load_near(jobs[block].near);

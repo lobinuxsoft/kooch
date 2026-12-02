@@ -279,6 +279,7 @@ impl MeshletRenderStage {
             .buffer()
             .unwrap_or(self.lights.light_buffer())
             .clone();
+        raster.set_produced(self.region.list.clone());
         raster.record(
             device,
             queue,

@@ -6,6 +6,7 @@
 //! weight at the sample (#1951); a `terrain` graph writes both (#1178). Blocks wait in a [`Backlog`] and a frame takes a
 //! bounded batch, so a jump between planets spreads its cost over frames instead of one hitch.
 
+#[cfg(test)]
 use std::collections::VecDeque;
 
 use bytemuck::{Pod, Zeroable};
@@ -14,7 +15,9 @@ use glam::IVec3;
 use super::atlas::{BlockAtlas, MATERIAL_FORMAT};
 use super::lod::voxel_size;
 use super::{BLOCK_SAMPLES, TILE_SAMPLES};
-use super::{BlockKey, BlockPool, Planets, Residency, Shape};
+use super::{BlockKey, Shape};
+#[cfg(test)]
+use super::{BlockPool, Planets, Residency};
 use kooch_world::voxel::POOL_TEXTURE_FORMAT;
 
 #[cfg(test)]
@@ -155,6 +158,7 @@ fn anchors(index: IVec3) -> [IVec3; 8] {
 }
 
 /// Slots waiting for their block, each once; a batch takes the nearest visible first.
+#[cfg(test)]
 #[derive(Default)]
 pub struct Backlog {
     queue: VecDeque<u32>,
@@ -162,6 +166,7 @@ pub struct Backlog {
     ranked: Vec<(f64, u32)>,
 }
 
+#[cfg(test)]
 impl Backlog {
     /// Queues what the pool just allocated.
     pub fn push(&mut self, residency: &Residency) {
@@ -197,10 +202,6 @@ impl Backlog {
     /// Every slot waiting.
     pub fn slots(&self) -> impl Iterator<Item = u32> + '_ {
         self.queue.iter().copied()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.is_empty()
     }
 
     /// The oldest slot, out of the queue.
@@ -264,6 +265,8 @@ pub struct GeneratePass {
     material: wgpu::ComputePipeline,
     material_layout: wgpu::BindGroupLayout,
     jobs: wgpu::Buffer,
+    /// `[0, jobs]` for a CPU batch: the shader reads its jobs through a slice (#2076).
+    slice: wgpu::Buffer,
     batch: u32,
 }
 
@@ -297,6 +300,10 @@ impl GeneratePass {
             binding: 5,
             ..jobs_entry
         };
+        let slice_entry = wgpu::BindGroupLayoutEntry {
+            binding: 6,
+            ..jobs_entry
+        };
         let written = |binding, format| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -314,6 +321,7 @@ impl GeneratePass {
                 written(1, POOL_TEXTURE_FORMAT),
                 stamps_entry,
                 fields_entry,
+                slice_entry,
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -333,6 +341,7 @@ impl GeneratePass {
                 written(3, MATERIAL_FORMAT),
                 stamps_entry,
                 fields_entry,
+                slice_entry,
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -348,14 +357,94 @@ impl GeneratePass {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let slice = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kooch_terrain::generate::slice"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             pipeline,
             layout,
             material,
             material_layout,
             jobs,
+            slice,
             batch,
         })
+    }
+
+    /// The generate and material pipelines, in the order [`groups`](Self::groups) binds them.
+    pub(crate) fn pipelines(&self) -> [&wgpu::ComputePipeline; 2] {
+        [&self.pipeline, &self.material]
+    }
+
+    /// Bind groups over `jobs`, of which `slice` names the ones a dispatch runs.
+    pub(crate) fn groups(
+        &self,
+        device: &wgpu::Device,
+        jobs: wgpu::BindingResource<'_>,
+        slice: wgpu::BindingResource<'_>,
+        atlas: &BlockAtlas,
+        stamps: &crate::StampBuffer,
+    ) -> [wgpu::BindGroup; 2] {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("kooch_terrain::generate"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: jobs.clone(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: stamps.buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: stamps.fields().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: slice.clone(),
+                },
+            ],
+        });
+        let painted = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("kooch_terrain::generate::material"),
+            layout: &self.material_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: jobs,
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(atlas.material_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: stamps.buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: stamps.fields().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: slice,
+                },
+            ],
+        });
+        [group, painted]
     }
 
     /// The most jobs one record takes.
@@ -402,54 +491,15 @@ impl GeneratePass {
             return;
         }
         queue.write_buffer(&self.jobs, 0, bytemuck::cast_slice(jobs));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kooch_terrain::generate"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.jobs.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(atlas.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: stamps.buffer().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: stamps.fields().as_entire_binding(),
-                },
-            ],
-        });
-        let painted = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kooch_terrain::generate::material"),
-            layout: &self.material_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.jobs.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(atlas.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(atlas.material_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: stamps.buffer().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: stamps.fields().as_entire_binding(),
-                },
-            ],
-        });
+        let n = jobs.len() as u32;
+        queue.write_buffer(&self.slice, 0, bytemuck::cast_slice(&[0, n, 0, 0]));
+        let [group, painted] = self.groups(
+            device,
+            self.jobs.as_entire_binding(),
+            self.slice.as_entire_binding(),
+            atlas,
+            stamps,
+        );
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("kooch_terrain::generate"),
             timestamp_writes: timestamps,

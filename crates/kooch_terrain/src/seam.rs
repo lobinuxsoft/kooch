@@ -2,33 +2,43 @@
 //! block, so per each of its 26 neighbour directions a block needs only the leaf there: one of its
 //! own level, a coarser one whose tile it borrows, or finer ones that stitch the seam themselves.
 
+#[cfg(test)]
 use rustc_hash::FxHashSet;
 
 use bytemuck::{Pod, Zeroable};
 use glam::IVec3;
 
+#[cfg(test)]
 use super::generate::Backlog;
+#[cfg(test)]
 use super::lod::root_level;
+#[cfg(test)]
 use super::{BlockKey, BlockPool, Planets};
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 /// The direction's cells are the block's own: a neighbour of its level shares them, and no leaf
 /// there means no surface either.
 pub const OWN: u32 = 0;
 
+#[cfg(test)]
 /// Finer leaves lie across the direction, and they emit the seam.
 pub const FINER: u32 = 1 << 31;
 
+#[cfg(test)]
 /// A leaf of the block's level lies across, in this slot. Set only on directions past a + plane of
 /// a block with a coarser neighbour: where three blocks of a level meet a coarser one, the block
 /// that emits the edge between them reads the other two's cells past its tile (#393).
 pub const SAME: u32 = 1 << 30;
 
+#[cfg(test)]
 const SLOT_BITS: u32 = 24;
+#[cfg(test)]
 const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
 
+#[cfg(test)]
 /// The pool's leaves, and every block holding one.
 #[derive(Clone, Copy)]
 pub struct Leaves<'a> {
@@ -48,6 +58,7 @@ pub struct Near {
 }
 
 impl Near {
+    #[cfg(test)]
     /// Whether every leaf it reads past its tile, coarser or [`SAME`], still holds its slot, so the
     /// write meshes what the count counted. A slot that changed hands makes the write skip.
     pub fn holds(&self, pool: &BlockPool, key: BlockKey) -> bool {
@@ -75,11 +86,13 @@ pub fn direction(d: usize) -> IVec3 {
     IVec3::new(d % 3, (d / 3) % 3, d / 9) - IVec3::ONE
 }
 
+#[cfg(test)]
 /// Levels up to the coarser leaf a side borrows from; zero when it borrows none.
 pub fn levels(side: u32) -> u32 {
     (side >> SLOT_BITS) & 0x3f
 }
 
+#[cfg(test)]
 /// Meshed blocks whose neighbours changed since they were counted (#313 step 4c piece 5): a leaf
 /// that appeared or left. A sweep finds them while the leaves change, so a still pool costs nothing;
 /// one that finished generating queues its neighbours itself (`touching`, #2088).
@@ -92,6 +105,7 @@ pub(crate) struct Stale {
     left: u32,
 }
 
+#[cfg(test)]
 impl Stale {
     pub fn counted(&mut self, slot: u32, near: Near) {
         let i = slot as usize;
@@ -156,6 +170,7 @@ impl Stale {
     }
 }
 
+#[cfg(test)]
 /// Every resident block whose seam reads `key`'s cells: within one cell of it, at its level or one
 /// either side, which the 2:1 balance makes every level that can touch it.
 pub(crate) fn touching(pool: &BlockPool, root: u8, key: BlockKey) -> Vec<u32> {
@@ -190,6 +205,7 @@ pub(crate) fn touching(pool: &BlockPool, root: u8, key: BlockKey) -> Vec<u32> {
     found
 }
 
+#[cfg(test)]
 /// `key`'s neighbours among `leaves`. A coarser leaf whose tile is not `ready` counts as
 /// [`OWN`] until it is: a crack for a frame, never a mesh read from a stale tile.
 pub(crate) fn near(leaves: Leaves, root: u8, key: BlockKey, ready: impl Fn(u32) -> bool) -> Near {

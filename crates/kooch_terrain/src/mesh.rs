@@ -3,8 +3,11 @@
 //! and the write pass fills those ranges in place; only the counts reach the CPU.
 
 use bytemuck::{Pod, Zeroable};
-use kooch_render::meshlet::{GpuMeshSizes, MeshDescriptor, PoolBuffers};
+#[cfg(test)]
+use kooch_render::meshlet::PoolBuffers;
+use kooch_render::meshlet::{GpuMeshSizes, MeshDescriptor};
 
+#[cfg(test)]
 use super::atlas::BlockAtlas;
 use super::{Near, TILE_SAMPLES};
 
@@ -19,6 +22,13 @@ const NETS_WGSL: &str = concat!(
 const COUNT_WGSL: &str = include_str!("../shaders/count.wgsl");
 const WRITE_WGSL: &str = include_str!("../shaders/write.wgsl");
 
+/// The count and write modules as their pipelines compile them.
+pub(crate) fn sources() -> [String; 2] {
+    let compose = |source: &str| format!("{}{NETS_WGSL}\n{source}", crate::dmc::wgsl());
+    [compose(COUNT_WGSL), compose(WRITE_WGSL)]
+}
+
+#[cfg(test)]
 /// Words the count pass gives a block: its four counts, its regions' cuts and its surface answers.
 pub(super) const COUNT_WORDS: u64 = 39;
 
@@ -32,6 +42,7 @@ pub type Cuts = [u32; 16];
 
 const _: () = assert!(TILE_SAMPLES == 18, "nets.wgsl hard-codes an 18³ tile");
 
+#[cfg(test)]
 /// What a block's mesh takes of the pool, as the count pass found it.
 pub(super) fn sizes_of(counts: [u32; 4]) -> GpuMeshSizes {
     GpuMeshSizes {
@@ -51,9 +62,11 @@ pub enum Part {
     Seam = 1,
 }
 
+#[cfg(test)]
 /// Meshes a block draws with.
 pub const PARTS: usize = 2;
 
+#[cfg(test)]
 /// The parts meshed with a freshly generated tile.
 pub const ALL_PARTS: [Part; PARTS] = [Part::Interior, Part::Seam];
 
@@ -126,33 +139,57 @@ impl WriteJob {
     }
 }
 
-/// The two pipelines and the buffers a batch counts into.
+#[cfg(test)]
+/// The two pipelines and the buffers a batch counts into: the meshing tests' harness, bound by the
+/// same reflection as the runtime so a binding added to a shader cannot drift from it (#2076).
 pub struct MeshPass {
-    count: wgpu::ComputePipeline,
-    count_layout: wgpu::BindGroupLayout,
-    write: wgpu::ComputePipeline,
-    write_layout: wgpu::BindGroupLayout,
+    count: crate::runtime::passes::Pass,
+    write: crate::runtime::passes::Pass,
     counting: wgpu::Buffer,
     pub(super) counts: wgpu::Buffer,
     /// Writes dropped since the last batch's readback took it; one word.
     pub(super) dropped: wgpu::Buffer,
     /// The DMC table, uploaded once.
     table: wgpu::Buffer,
-    /// Grown to the largest frame of writes seen.
-    jobs: Option<wgpu::Buffer>,
+    /// `[0, jobs]` per pass: the shaders read their jobs through a slice.
+    count_slice: wgpu::Buffer,
+    write_slice: wgpu::Buffer,
+    /// Grown to the largest frame of writes seen, with a word per job the write reports into.
+    jobs: Option<(wgpu::Buffer, wgpu::Buffer)>,
     pub(super) batch: u32,
 }
 
+#[cfg(test)]
 impl MeshPass {
     /// Room to count `batch` blocks at once.
-    pub fn new(device: &wgpu::Device, atlas: &BlockAtlas, batch: u32) -> Self {
+    pub fn new(device: &wgpu::Device, atlas: &BlockAtlas, batch: u32) -> Result<Self, String> {
+        use crate::runtime::passes::compile;
         let tiles = atlas.tiles();
-        let constants: &[(&str, f64)] = &[
+        let constants = [
             ("TILES_X", f64::from(tiles.x)),
             ("TILES_Y", f64::from(tiles.y)),
         ];
-        let (count, count_layout) = pipeline(device, COUNT_WGSL, "count_main", constants, 1, false);
-        let (write, write_layout) = pipeline(device, WRITE_WGSL, "write_main", constants, 4, true);
+        let [count, write] = sources();
+        let first = |passes: Vec<crate::runtime::passes::Pass>| {
+            passes
+                .into_iter()
+                .next()
+                .ok_or_else(|| "a mesh pass compiled empty".to_owned())
+        };
+        let count = first(compile(
+            device,
+            "terrain_count",
+            &count,
+            &["count_main"],
+            &constants,
+        )?)?;
+        let write = first(compile(
+            device,
+            "terrain_write",
+            &write,
+            &["write_main"],
+            &constants,
+        )?)?;
         let batch = batch.max(1);
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -162,11 +199,16 @@ impl MeshPass {
                 mapped_at_creation: false,
             })
         };
-        Self {
+        let slice = || {
+            buffer(
+                "kooch_terrain::mesh::slice",
+                16,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        Ok(Self {
             count,
-            count_layout,
             write,
-            write_layout,
             counting: buffer(
                 "kooch_terrain::mesh::counting",
                 u64::from(batch) * size_of::<CountJob>() as u64,
@@ -185,9 +227,11 @@ impl MeshPass {
                     | wgpu::BufferUsages::COPY_DST,
             ),
             table: table(device),
+            count_slice: slice(),
+            write_slice: slice(),
             jobs: None,
             batch,
-        }
+        })
     }
 
     /// Counts the blocks of `jobs`, already generated into `atlas` earlier in the same encoder.
@@ -205,23 +249,28 @@ impl MeshPass {
             return;
         }
         queue.write_buffer(&self.counting, 0, bytemuck::cast_slice(jobs));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kooch_terrain::mesh::count"),
-            layout: &self.count_layout,
-            entries: &[
-                atlas_entry(atlas),
-                entry(1, &self.counting),
-                entry(2, &self.counts),
-                entry(crate::dmc::BINDING, &self.table),
-            ],
+        let n = jobs.len() as u32;
+        queue.write_buffer(&self.count_slice, 0, bytemuck::cast_slice(&[0, n, 0, 0]));
+        let group = crate::runtime::passes::group(device, &self.count, |binding| {
+            Some(match binding {
+                0 => wgpu::BindingResource::TextureView(atlas.view()),
+                1 => self.counting.as_entire_binding(),
+                2 => self.counts.as_entire_binding(),
+                crate::dmc::BINDING => self.table.as_entire_binding(),
+                10 => self.count_slice.as_entire_binding(),
+                _ => return None,
+            })
         });
+        let Ok(group) = group else {
+            return;
+        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("kooch_terrain::mesh::count"),
             timestamp_writes: timestamps,
         });
-        pass.set_pipeline(&self.count);
+        pass.set_pipeline(&self.count.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(jobs.len() as u32, 1, 1);
+        pass.dispatch_workgroups(n, 1, 1);
     }
 
     /// Writes each job's mesh into the pool's buffers and submits at once, so it reaches the
@@ -239,36 +288,51 @@ impl MeshPass {
             return;
         }
         let bytes = std::mem::size_of_val(jobs) as u64;
-        if self.jobs.as_ref().is_none_or(|held| held.size() < bytes) {
-            self.jobs = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("kooch_terrain::mesh::jobs"),
-                size: bytes.next_power_of_two(),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+        if self
+            .jobs
+            .as_ref()
+            .is_none_or(|(held, _)| held.size() < bytes)
+        {
+            let size = bytes.next_power_of_two();
+            let make = |label, size| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            let room = size / size_of::<WriteJob>() as u64 + 1;
+            self.jobs = Some((
+                make("kooch_terrain::mesh::jobs", size),
+                make("kooch_terrain::mesh::written", room * 16),
+            ));
         }
-        let Some(held) = &self.jobs else {
+        let Some((held, written)) = &self.jobs else {
             return;
         };
         queue.write_buffer(held, 0, bytemuck::cast_slice(jobs));
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kooch_terrain::mesh::write"),
-            layout: &self.write_layout,
-            entries: &[
-                atlas_entry(atlas),
-                entry(1, held),
-                entry(2, &pool.vertices),
-                entry(3, &pool.meshlet_vertices),
-                entry(4, &pool.meshlet_triangles),
-                entry(5, &pool.meshlets),
-                wgpu::BindGroupEntry {
-                    binding: MATERIALS,
-                    resource: wgpu::BindingResource::TextureView(atlas.material_view()),
-                },
-                entry(DROPPED, &self.dropped),
-                entry(crate::dmc::BINDING, &self.table),
-            ],
+        let n = jobs.len() as u32;
+        queue.write_buffer(&self.write_slice, 0, bytemuck::cast_slice(&[0, n, 0, 0]));
+        let group = crate::runtime::passes::group(device, &self.write, |binding| {
+            Some(match binding {
+                0 => wgpu::BindingResource::TextureView(atlas.view()),
+                1 => held.as_entire_binding(),
+                2 => pool.vertices.as_entire_binding(),
+                3 => pool.meshlet_vertices.as_entire_binding(),
+                4 => pool.meshlet_triangles.as_entire_binding(),
+                5 => pool.meshlets.as_entire_binding(),
+                6 => wgpu::BindingResource::TextureView(atlas.material_view()),
+                7 => self.dropped.as_entire_binding(),
+                crate::dmc::BINDING => self.table.as_entire_binding(),
+                10 => self.write_slice.as_entire_binding(),
+                11 => written.as_entire_binding(),
+                _ => return None,
+            })
         });
+        let Ok(group) = group else {
+            return;
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::mesh::write"),
         });
@@ -277,97 +341,15 @@ impl MeshPass {
                 label: Some("kooch_terrain::mesh::write"),
                 timestamp_writes: timestamps,
             });
-            pass.set_pipeline(&self.write);
+            pass.set_pipeline(&self.write.pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(jobs.len() as u32, 1, 1);
+            pass.dispatch_workgroups(n, 1, 1);
         }
         queue.submit([encoder.finish()]);
     }
 }
 
-/// Where the write pass reads each sample's material (#1951). Mirrors `materials` in `write.wgsl`.
-const MATERIALS: u32 = 6;
-/// Mirrors `dropped` in `write.wgsl`.
-const DROPPED: u32 = 7;
-
-/// A pipeline over `nets.wgsl` + `source`: the atlas, one read-only job buffer, then `outputs`
-/// read-write buffers, and the material atlas and drop count when it `paints`.
-fn pipeline(
-    device: &wgpu::Device,
-    source: &str,
-    entry_point: &str,
-    constants: &[(&str, f64)],
-    outputs: u32,
-    paints: bool,
-) -> (wgpu::ComputePipeline, wgpu::BindGroupLayout) {
-    let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let mut entries = vec![
-        wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        },
-        storage(1, true),
-    ];
-    entries.extend((0..outputs).map(|k| storage(2 + k, false)));
-    if paints {
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: MATERIALS,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Uint,
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        });
-        entries.push(storage(DROPPED, false));
-    }
-    entries.push(storage(crate::dmc::BINDING, true));
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(entry_point),
-        entries: &entries,
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(entry_point),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(entry_point),
-        source: wgpu::ShaderSource::Wgsl(
-            format!("{}{NETS_WGSL}\n{source}", crate::dmc::wgsl()).into(),
-        ),
-    });
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some(entry_point),
-        layout: Some(&pipeline_layout),
-        module: &module,
-        entry_point: Some(entry_point),
-        compilation_options: wgpu::PipelineCompilationOptions {
-            constants,
-            zero_initialize_workgroup_memory: false,
-        },
-        cache: None,
-    });
-    (pipeline, layout)
-}
-
-fn table(device: &wgpu::Device) -> wgpu::Buffer {
+pub(crate) fn table(device: &wgpu::Device) -> wgpu::Buffer {
     use wgpu::util::DeviceExt;
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("kooch_terrain::mesh::dmc"),
@@ -376,20 +358,7 @@ fn table(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-fn atlas_entry(atlas: &BlockAtlas) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding: 0,
-        resource: wgpu::BindingResource::TextureView(atlas.view()),
-    }
-}
-
-fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
-}
-
+#[cfg(test)]
 pub(super) fn counts_bytes(batch: u32) -> u64 {
     u64::from(batch) * COUNT_WORDS * 4
 }

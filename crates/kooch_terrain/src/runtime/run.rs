@@ -1,0 +1,278 @@
+//! The runtime as the terrain owns it (#2076): it uploads the tables, records the fixed list and
+//! reads the stats late. The CPU's frame cost is the upload and the recording, nothing it waits on.
+
+use std::sync::Arc;
+
+use glam::DVec3;
+use kooch_render::meshlet::{GpuMeshSizes, MeshInstance};
+
+use super::buffers::{Buffers, Capacity};
+use super::groups::Groups;
+use super::layout::{MAX_PASSES, RuntimeStats};
+use super::passes::{Pass, compile};
+use super::record::sorted;
+use super::ring::Ring;
+use super::shaders::MODULES;
+use super::tables::Tables;
+use crate::stamp::GpuStamp;
+use crate::{BARE_SPHERE, BlockAtlas, DEFAULT_CAPACITY, Field, GeneratePass, StampBuffer};
+
+/// Frames recorded after the last sign of work, so stats that arrive late still find it.
+pub(super) const LINGER: u32 = 8;
+/// Tiles one generation takes, and what a frame generates, counts and writes of it.
+const GEN_TILES: u32 = 1024;
+pub(super) const TILES_FRAME: u32 = 128;
+pub(super) const MESHES_FRAME: u32 = 256;
+/// Meshlets one mesh may hold: the cull's arena per mesh.
+pub(super) const MAX_MPM: u32 = 312;
+
+pub(crate) struct Runtime {
+    pub(super) atlas: BlockAtlas,
+    /// One generate pass per distinct generator; the first is the bare sphere and always stays.
+    sources: Vec<String>,
+    pub(super) generators: Vec<GeneratePass>,
+    pub(super) planet_pass: Vec<u32>,
+    pub(super) revision: Vec<u32>,
+    pub(super) stamps: StampBuffer,
+    /// Count and write.
+    pub(super) mesh: [Pass; 2],
+    pub(super) table: wgpu::Buffer,
+    pub(super) passes: Vec<Pass>,
+    pub(super) buffers: Buffers,
+    pub(super) groups: Groups,
+    pub(super) templates: wgpu::Buffer,
+    pub(super) generation: Option<u32>,
+    pub(super) ring: Ring,
+    pub(super) tables: Tables,
+    /// The tables as last uploaded: equal bytes mean a still frame.
+    pub(super) uploaded: Vec<u8>,
+    pub(super) frame: u32,
+    pub(super) quiet: u32,
+    pub(super) sizes: GpuMeshSizes,
+    pub(super) mpm: u32,
+    pub(super) abort: bool,
+    pub(super) edits: Vec<(u32, DVec3, DVec3)>,
+    /// The frame of the last growth: stats from before it do not grow again.
+    pub(super) grew: u32,
+    /// This frame recorded, so the moved list is this frame's.
+    pub(super) recorded: bool,
+    /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
+    pub(super) budget: u32,
+}
+
+fn first(passes: Vec<Pass>) -> Result<Pass, String> {
+    passes
+        .into_iter()
+        .next()
+        .ok_or_else(|| "a mesh pass compiled empty".to_owned())
+}
+
+pub(super) fn templates_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("kooch_terrain::runtime::templates"),
+        size: (count.max(1) * size_of::<MeshInstance>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+impl Runtime {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
+        let shared = device.limits().max_compute_workgroup_storage_size;
+        if shared < crate::mesh::WRITE_SHARED_BYTES {
+            return Err(format!(
+                "planet meshing needs {} bytes of workgroup memory, the device gives {shared}",
+                crate::mesh::WRITE_SHARED_BYTES
+            ));
+        }
+        let atlas = BlockAtlas::new(device, DEFAULT_CAPACITY);
+        let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, 1)?;
+        let tiles = atlas.tiles();
+        let constants = [
+            ("TILES_X", f64::from(tiles.x)),
+            ("TILES_Y", f64::from(tiles.y)),
+        ];
+        let [count, write] = crate::mesh::sources();
+        let mesh = [
+            first(compile(
+                device,
+                "terrain_count",
+                &count,
+                &["count_main"],
+                &constants,
+            )?)?,
+            first(compile(
+                device,
+                "terrain_write",
+                &write,
+                &["write_main"],
+                &constants,
+            )?)?,
+        ];
+        let mut passes = Vec::new();
+        for module in MODULES {
+            passes.extend(compile(
+                device,
+                module.name,
+                &module.source(),
+                module.entries,
+                &[],
+            )?);
+        }
+        let slots = atlas.capacity();
+        let jobs = 4 * GEN_TILES;
+        let capacity = Capacity {
+            nodes: (2 * slots).next_multiple_of(8),
+            slots,
+            meshes: 2 * slots + jobs,
+            planets: 4,
+            gen_tiles: GEN_TILES,
+            jobs,
+            moved: 1024,
+        };
+        Ok(Self {
+            atlas,
+            sources: vec![BARE_SPHERE.to_owned()],
+            generators: vec![bare],
+            planet_pass: Vec::new(),
+            revision: Vec::new(),
+            stamps: StampBuffer::new(device),
+            mesh,
+            table: crate::mesh::table(device),
+            passes: sorted(passes)?,
+            buffers: Buffers::new(device, queue, capacity),
+            groups: Groups::default(),
+            templates: templates_buffer(device, 1),
+            generation: None,
+            ring: Ring::new(device),
+            tables: Tables::default(),
+            uploaded: Vec::new(),
+            frame: 0,
+            quiet: 0,
+            sizes: GpuMeshSizes {
+                vertices: 1 << 20,
+                meshlet_vertices: 1 << 21,
+                triangle_bytes: 1 << 23,
+                meshlets: 1 << 16,
+            },
+            mpm: 64,
+            abort: false,
+            edits: Vec::new(),
+            grew: 0,
+            recorded: false,
+            budget: u32::MAX,
+        })
+    }
+
+    /// Generates `planet` with `source` from now on; call it too when the planet's shape changes.
+    /// A generation in flight is dropped, so no mesh of the old shape lands. A source that does not
+    /// compile leaves the bare sphere and says why.
+    pub fn set_generator(
+        &mut self,
+        device: &wgpu::Device,
+        planet: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        let p = planet as usize;
+        if self.planet_pass.len() <= p {
+            self.planet_pass.resize(p + 1, 0);
+            self.revision.resize(p + 1, 0);
+        }
+        self.revision[p] = self.revision[p].wrapping_add(1);
+        self.abort = true;
+        let result = match self.sources.iter().position(|known| known == source) {
+            Some(pass) => {
+                self.planet_pass[p] = pass as u32;
+                Ok(())
+            }
+            None if self.generators.len() >= MAX_PASSES => {
+                self.planet_pass[p] = 0;
+                Err(format!("more than {MAX_PASSES} distinct planet generators"))
+            }
+            None => match GeneratePass::new(device, source, &self.atlas, 1) {
+                Ok(pass) => {
+                    self.sources.push(source.to_owned());
+                    self.generators.push(pass);
+                    self.planet_pass[p] = (self.generators.len() - 1) as u32;
+                    Ok(())
+                }
+                Err(why) => {
+                    self.planet_pass[p] = 0;
+                    Err(why)
+                }
+            },
+        };
+        self.prune();
+        result
+    }
+
+    /// Drops the generators no planet uses, so editing one does not pile them up.
+    fn prune(&mut self) {
+        let mut kept = vec![false; self.generators.len()];
+        kept[0] = true;
+        for &pass in &self.planet_pass {
+            if let Some(keep) = kept.get_mut(pass as usize) {
+                *keep = true;
+            }
+        }
+        let mut remap = vec![0u32; kept.len()];
+        let mut next = 0u32;
+        for (old, keep) in kept.iter().enumerate() {
+            remap[old] = next;
+            next += u32::from(*keep);
+        }
+        let sources = std::mem::take(&mut self.sources);
+        let generators = std::mem::take(&mut self.generators);
+        for ((source, pass), keep) in sources.into_iter().zip(generators).zip(&kept) {
+            if *keep {
+                self.sources.push(source);
+                self.generators.push(pass);
+            }
+        }
+        for pass in &mut self.planet_pass {
+            *pass = remap.get(*pass as usize).copied().unwrap_or(0);
+        }
+    }
+
+    pub fn set_stamps(
+        &mut self,
+        planet: u32,
+        stamps: &Arc<[GpuStamp]>,
+        fields: &[(kooch_core::Guid, Arc<Field>)],
+    ) {
+        self.stamps.set(planet, stamps, fields);
+    }
+
+    /// Generates again what `planet` holds inside `boxes`, planet space; `None` is all of it.
+    pub fn edit(&mut self, planet: u32, boxes: Option<&[(DVec3, DVec3)]>) {
+        match boxes {
+            Some(boxes) => self
+                .edits
+                .extend(boxes.iter().map(|&(lo, hi)| (planet, lo, hi))),
+            None => self
+                .edits
+                .push((planet, DVec3::NEG_INFINITY, DVec3::INFINITY)),
+        }
+    }
+
+    /// Atlas tiles: the most blocks drawn at once.
+    pub fn capacity(&self) -> u32 {
+        self.buffers.capacity.slots
+    }
+
+    /// Blocks the meshlet pool's bytes allow, at most the atlas.
+    pub fn budget(&self) -> u32 {
+        self.budget.min(self.buffers.capacity.slots)
+    }
+
+    /// The newest stats read back, a few frames old.
+    pub fn stats(&self) -> Option<RuntimeStats> {
+        self.ring.last
+    }
+
+    /// The spheres this frame's rows left or took, `moved[0].x` of them; `None` on a frame it did
+    /// not record, whose list would be an older frame's.
+    pub fn moved(&self) -> Option<&wgpu::Buffer> {
+        self.recorded.then_some(&self.buffers.moved)
+    }
+}

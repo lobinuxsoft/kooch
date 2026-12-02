@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use kooch_core::gpu::GpuScopes;
+
 use super::PlanetStats;
 use crate::BlockKey;
 
@@ -46,33 +48,53 @@ impl Clock {
 pub(super) struct Pace {
     since: Option<Instant>,
     frames: u32,
-    /// The slowest selection in the window, how many ran and what they took together.
-    choose: Duration,
-    chosen: u32,
-    choosing: Duration,
     meshed: u64,
     /// Per phase, summed over the window.
     spent: [Duration; PHASES],
     /// The slowest frame, all phases together.
     worst: Duration,
-    /// The whole frame, wall clock and CPU work, summed; the slowest CPU work.
+    /// The whole frame, wall clock and CPU work, summed; the slowest of each.
     wall: f32,
     work: f32,
     heaviest: f32,
+    slowest: f32,
+    /// The whole frame's GPU and each scope's, summed over the frames that measured it (#2082):
+    /// with `wall` and `work`, what splits a CPU-bound frame from a GPU-bound one, and which pass.
+    gpu: f32,
+    gpu_frames: u32,
+    scopes: Vec<(String, f32)>,
 }
 
-impl Pace {
-    pub fn chose(&mut self, took: Duration) {
-        self.choose = self.choose.max(took);
-        self.chosen += 1;
-        self.choosing += took;
-    }
+/// Whether the pace line prints, so nothing is gathered for it otherwise.
+pub(super) fn wanted() -> bool {
+    tracing::enabled!(target: "kooch_terrain", tracing::Level::TRACE)
+}
 
+/// Scopes the line names, the most expensive first.
+const SCOPES: usize = 6;
+
+impl Pace {
     /// The last frame's wall clock and CPU work, from the engine's frame metrics.
     pub fn whole(&mut self, wall_ms: f32, work_ms: f32) {
         self.wall += wall_ms;
         self.work += work_ms;
         self.heaviest = self.heaviest.max(work_ms);
+        self.slowest = self.slowest.max(wall_ms);
+    }
+
+    /// The last finished frame's GPU, whole and per scope label.
+    pub fn gpu(&mut self, scopes: &GpuScopes) {
+        let Some(ms) = scopes.frame_ms() else {
+            return;
+        };
+        self.gpu += ms;
+        self.gpu_frames += 1;
+        for (label, ms) in scopes.totals() {
+            match self.scopes.iter_mut().find(|(l, _)| l == label) {
+                Some((_, sum)) => *sum += ms,
+                None => self.scopes.push((label.to_owned(), ms)),
+            }
+        }
     }
 
     pub fn spent(&mut self, clock: Clock) {
@@ -89,8 +111,7 @@ impl Pace {
         if now.duration_since(since) < Duration::from_secs(1) {
             return;
         }
-        if changing && tracing::enabled!(target: "kooch_terrain", tracing::Level::TRACE) {
-            let gpu = stats.gpu.map(|g| g.mean).unwrap_or_default();
+        if changing && wanted() {
             // Blocks per level, finest first: where the selection spends the pool.
             let mut levels = [0u32; 32];
             for key in held.wanted {
@@ -102,15 +123,24 @@ impl Pace {
             // Mean ms a frame, to the hundredth: generate and count, swap, write, submit.
             let per_frame = |ms: f32| (ms * 100.0 / self.frames as f32).round() / 100.0;
             let cpu = self.spent.map(|d| per_frame(d.as_secs_f32() * 1000.0));
+            let per_gpu = |ms: f32| (ms * 100.0 / self.gpu_frames.max(1) as f32).round() / 100.0;
+            self.scopes.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let scopes: Vec<(&str, f32)> = self
+                .scopes
+                .iter()
+                .take(SCOPES)
+                .map(|(label, ms)| (label.as_str(), per_gpu(*ms)))
+                .collect();
             tracing::trace!(
                 target: "kooch_terrain",
                 frames = self.frames,
-                choose_ms = self.choose.as_secs_f32() * 1000.0,
-                chosen = self.chosen,
-                choosing_ms = per_frame(self.choosing.as_secs_f32() * 1000.0),
+                pid = std::process::id(),
                 frame_ms = per_frame(self.wall),
+                frame_worst_ms = self.slowest,
                 work_ms = per_frame(self.work),
                 work_worst_ms = self.heaviest,
+                gpu_ms = ?(self.gpu_frames > 0).then(|| per_gpu(self.gpu)),
+                scopes = ?scopes,
                 cpu_ms = ?cpu,
                 cpu_worst_ms = self.worst.as_secs_f32() * 1000.0,
                 waiting = stats.waiting,
@@ -122,9 +152,6 @@ impl Pace {
                 worst = stats.worst,
                 known = held.known,
                 levels = ?&levels[..top],
-                generate_ms = gpu.generate_ms,
-                count_ms = gpu.mesh_ms,
-                write_ms = gpu.write_ms,
                 "terrain pace"
             );
         }

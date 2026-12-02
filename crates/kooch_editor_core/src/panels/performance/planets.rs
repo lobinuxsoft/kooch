@@ -34,21 +34,31 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
              Up to 1 every block has the level its distance asks for; over 1 the pool ran out \
              first and the ground near the camera is coarser than the Terrain's LOD distance.",
         );
-        metric(
+        metric_with_tooltip(
             ui,
-            "Waiting · in flight",
+            "Listed · jobs",
             &format!("{} · {}", stats.waiting, stats.in_flight),
+            "Blocks the last GPU plan changed, and the meshes its generation counts and writes.",
         );
         metric(ui, "Meshed (total)", &stats.meshed.to_string());
         metric_with_tooltip(
             ui,
             "Dropped (total)",
             &stats.dropped.to_string(),
-            "Blocks the GPU meshed but did not write, because the write found other sizes than \
-             the count reserved. Each one is a hole until the block is meshed again; it should \
-             stay at 0.",
+            "Meshes that found no room or failed their write. The old mesh stays drawn and the \
+             block is meshed again; it should stay at 0.",
         );
-        metric(ui, "Triangles", &stats.triangles.to_string());
+        metric_with_tooltip(
+            ui,
+            "Held (total)",
+            &stats.held.to_string(),
+            "Splits and collapses kept back because one of their new blocks got no mesh. What was \
+             drawn stays drawn and the change is tried again; it climbing every frame means the \
+             pool is full.",
+        );
+        if stats.triangles > 0 {
+            metric(ui, "Triangles", &stats.triangles.to_string());
+        }
         if stats.meshlets > 0 {
             let fill = stats.triangles as f64 / stats.meshlets as f64;
             metric_with_tooltip(
@@ -57,34 +67,6 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
                 &format!("{fill:.1} of 124"),
                 "Mean over the meshlets on screen: how full the mesher packs them",
             );
-        }
-        match stats.gpu {
-            Some(gpu) => {
-                metric_with_tooltip(
-                    ui,
-                    "GPU per batch",
-                    &format!("{} blocks", gpu.blocks),
-                    "The last batch the terrain sent. A batch goes out at most once a frame, so \
-                     this is also the most the terrain adds to one frame's GPU time.",
-                );
-                metric(ui, "  · generate", &format!("{:.3} ms", gpu.generate_ms));
-                metric(ui, "  · count", &format!("{:.3} ms", gpu.mesh_ms));
-                metric(ui, "  · write", &format!("{:.3} ms", gpu.write_ms));
-                let mean = gpu.mean;
-                metric_with_tooltip(
-                    ui,
-                    "GPU mean",
-                    &format!("{:.1} blocks", mean.blocks),
-                    &format!(
-                        "Over the last {} batches: one batch swings with where the camera is.",
-                        mean.batches
-                    ),
-                );
-                metric(ui, "  · generate", &format!("{:.3} ms", mean.generate_ms));
-                metric(ui, "  · count", &format!("{:.3} ms", mean.mesh_ms));
-                metric(ui, "  · write", &format!("{:.3} ms", mean.write_ms));
-            }
-            None => metric(ui, "GPU per batch", "no timestamps"),
         }
     });
 }

@@ -1,0 +1,17 @@
+//! The terrain's LOD runtime on the GPU (#2076): selection, generation, meshing and commit run as
+//! a fixed list of dispatches the GPU opens and closes itself; the CPU uploads tables and records.
+
+mod budget;
+mod buffers;
+mod frame;
+mod groups;
+mod layout;
+pub(crate) mod passes;
+mod record;
+mod ring;
+mod run;
+mod shaders;
+mod tables;
+
+pub(crate) use frame::Inputs;
+pub(crate) use run::Runtime;

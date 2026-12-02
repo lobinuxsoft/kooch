@@ -379,6 +379,7 @@ pub(crate) fn changed(old: &[Stamp], new: &[Stamp], base: Base) -> Option<Vec<(D
 }
 
 /// Whether box `min..max` meets box `lo..hi`.
+#[cfg(feature = "physics")]
 pub(crate) fn overlaps(min: DVec3, max: DVec3, lo: DVec3, hi: DVec3) -> bool {
     min.cmple(hi).all() && max.cmpge(lo).all()
 }

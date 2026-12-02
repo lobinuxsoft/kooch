@@ -202,6 +202,9 @@ pub struct PageRasterizer {
     moved: wgpu::Buffer,
     /// Spheres [`Self::moved`] currently holds. Grown with the scene.
     moved_capacity: u32,
+    /// The region producer's moved list, same layout, written on the GPU (#2076); zeros without one.
+    produced: Option<wgpu::Buffer>,
+    nothing_moved: wgpu::Buffer,
     /// Folded into every generation. Bumped when the moved list overflows its buffer — the coarse,
     /// honest fallback — and when a pair overflow was observed, because a stamped page whose pairs
     /// were dropped cached a hole.
@@ -331,6 +334,7 @@ struct BoundKeys {
     /// The moved-caster spheres, which GROW with the scene. That future
     /// the field above anticipates arrived here first.
     moved: wgpu::Buffer,
+    produced: wgpu::Buffer,
 }
 
 impl PageRasterizer {

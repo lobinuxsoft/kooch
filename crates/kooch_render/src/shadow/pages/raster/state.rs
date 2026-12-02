@@ -135,6 +135,11 @@ impl PageRasterizer {
         queue.write_buffer(&self.moved, 0, bytemuck::cast_slice(&data));
     }
 
+    /// The region producer's moved list, read beside the CPU's (#2076).
+    pub fn set_produced(&mut self, list: Option<wgpu::Buffer>) {
+        self.produced = list;
+    }
+
     /// Grows the moved-caster list to what this frame actually moved.
     pub(super) fn ensure_moved(&mut self, device: &wgpu::Device, spheres: usize) {
         let wanted = u32::try_from(spheres)
@@ -373,6 +378,10 @@ impl PageRasterizer {
                 .collect(),
             lamp_survivors: self.lamp_cull.survivors().clone(),
             moved: self.moved.clone(),
+            produced: self
+                .produced
+                .clone()
+                .unwrap_or_else(|| self.nothing_moved.clone()),
         };
         if self.bound.as_ref().is_some_and(|b| b.keys == keys) {
             return;
@@ -429,6 +438,7 @@ impl PageRasterizer {
                     entry(2, page_pool.slots()),
                     entry(10, &self.moved),
                     entry(11, lights),
+                    entry(14, &keys.produced),
                 ],
             }),
             clear: device.create_bind_group(&wgpu::BindGroupDescriptor {

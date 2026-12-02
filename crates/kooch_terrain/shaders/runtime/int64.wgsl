@@ -1,0 +1,49 @@
+// 64-bit integers as (low, high) words: WGSL has none, and an anchor's |A|² needs 58 bits.
+
+fn mul32(a: u32, b: u32) -> vec2<u32> {
+    let a0 = a & 0xffffu;
+    let a1 = a >> 16u;
+    let b0 = b & 0xffffu;
+    let b1 = b >> 16u;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let mid = (p00 >> 16u) + (p01 & 0xffffu) + (p10 & 0xffffu);
+    let lo = (p00 & 0xffffu) | (mid << 16u);
+    let hi = p11 + (p01 >> 16u) + (p10 >> 16u) + (mid >> 16u);
+    return vec2<u32>(lo, hi);
+}
+
+fn add64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
+    let lo = a.x + b.x;
+    return vec2<u32>(lo, a.y + b.y + select(0u, 1u, lo < a.x));
+}
+
+fn sub64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
+    return vec2<u32>(a.x - b.x, a.y - b.y - select(0u, 1u, a.x < b.x));
+}
+
+// A two's complement value, rounded once per word.
+fn to_f32(a: vec2<u32>) -> f32 {
+    let negative = (a.y >> 31u) != 0u;
+    var m = a;
+    if (negative) {
+        m = sub64(vec2<u32>(0u), a);
+    }
+    let v = f32(m.y) * 4294967296.0 + f32(m.x);
+    return select(v, -v, negative);
+}
+
+fn square(v: i32) -> vec2<u32> {
+    let m = u32(abs(v));
+    return mul32(m, m);
+}
+
+// voxel² · (|A|² − (r / voxel)²) for an integer anchor `a`: exact until the last rounding, so two
+// tiles sharing the anchor agree bit for bit (#1933).
+fn excess_at(a: vec3<i32>, k_hi: u32, k_lo: u32, k_frac: f32, voxel: f32) -> f32 {
+    let s = add64(add64(square(a.x), square(a.y)), square(a.z));
+    let d = sub64(s, vec2<u32>(k_lo, k_hi));
+    return (to_f32(d) - k_frac) * voxel * voxel;
+}

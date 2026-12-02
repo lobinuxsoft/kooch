@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::{Found, PlanetTerrain};
 use crate::Shape;
-use crate::lod::{Base, bounds};
-use crate::stamp::{Stack, changed, overlaps};
+use crate::lod::Base;
+use crate::stamp::{Stack, changed};
 
 /// Brings every placed planet's stack up to its `Terrain::stamps`.
 pub(super) fn sync_stacks(state: &mut PlanetTerrain, placed: &[Option<usize>], found: &[Found]) {
@@ -44,35 +44,22 @@ pub(super) fn sync_stacks(state: &mut PlanetTerrain, placed: &[Option<usize>], f
                 true => changed(&old.stamps, stamps, base),
                 false => None,
             };
-            forget(state, index as u32, &shape, boxes);
+            forget(state, index as u32, boxes);
         }
-        if let Some(terrain) = &mut state.terrain {
+        if let Some(runtime) = &mut state.runtime {
             let stack = &state.stacks[index];
-            terrain.set_stamps(index as u32, &stack.gpu, &stack.fields);
+            runtime.set_stamps(index as u32, &stack.gpu, &stack.fields);
         }
     }
 }
 
-/// Marks stale what the selection knows of `planet` inside `boxes` (everything for `None`), and
-/// queues the pool's blocks there, so they are bounded, generated and meshed again.
-fn forget(
-    state: &mut PlanetTerrain,
-    planet: u32,
-    shape: &Shape,
-    boxes: Option<Vec<(glam::DVec3, glam::DVec3)>>,
-) {
+/// Generates again what `planet` holds inside `boxes` (everything for `None`), as one change: the
+/// old mesh stays drawn until the new one is ready.
+fn forget(state: &mut PlanetTerrain, planet: u32, boxes: Option<Vec<(glam::DVec3, glam::DVec3)>>) {
     if boxes.as_ref().is_some_and(Vec::is_empty) {
         return;
     }
-    for (key, known) in &mut state.known {
-        known.stale |= key.planet == planet
-            && boxes.as_ref().is_none_or(|boxes| {
-                let (min, max) = bounds(shape, *key);
-                boxes.iter().any(|&(lo, hi)| overlaps(min, max, lo, hi))
-            });
-    }
-    state.rerun.force();
-    if let Some(terrain) = &mut state.terrain {
-        terrain.retry_within(&state.pool, planet, shape, boxes.as_deref());
+    if let Some(runtime) = &mut state.runtime {
+        runtime.edit(planet, boxes.as_deref());
     }
 }

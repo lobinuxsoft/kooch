@@ -1,6 +1,9 @@
 //! The planet terrain's GPU side (#313): the shared atlas, generation and meshing of the blocks
 //! the pool just took. What each mesh takes of the meshlet pool is read back a frame or two later
 //! through a ring, so the CPU never waits on the GPU; the mesh itself never leaves it.
+//!
+//! Test-only since #2076: the runtime meshes on the GPU, and this drives the meshing tests.
+#![allow(dead_code, reason = "the meshing tests' harness; it uses part of it")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -19,7 +22,6 @@ use super::seam::{Stale, near, touching};
 use readback::{Ran, Readback, stamps_at};
 
 pub(crate) mod readback;
-mod stamps;
 use super::lod::{bounds, root_level, voxel_size};
 use super::{BlockKey, BlockPool, Leaves, Near, Planets, Residency};
 
@@ -152,7 +154,7 @@ impl Pipeline {
         let atlas = BlockAtlas::new(device, capacity);
         let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, MESH_BATCH)?;
         // A generated block counts all its meshes.
-        let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32);
+        let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32)?;
         let size = stamps_at(mesh.batch) + u64::from(QUERIES) * 8;
         let flights = (0..RING)
             .map(|_| Flight {

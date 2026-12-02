@@ -5,13 +5,11 @@
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
 mod bodies;
-mod known;
 mod pace;
 mod ray;
 mod stack;
 mod twin;
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4};
@@ -26,24 +24,19 @@ use kooch_ecs::query::Query;
 use kooch_render::meshlet::GpuMeshes;
 
 use crate::component::Terrain;
-use crate::draw::{Blocks, Frame};
 use crate::eval::Generator;
-use crate::lod::{Base, deep_level, root_level};
-use crate::rerun::{Inputs, Rerun};
+use crate::lod::Base;
 use crate::roster::{Roster, Signature};
+use crate::runtime::{Inputs, Runtime};
 use crate::sight::Cone;
 use crate::stamp::Stack;
-use known::{Known, answer, learn, trim};
 pub use ray::{GroundHit, ground_hit_without, ground_hits};
 use twin::{joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields};
 
-use crate::{
-    BARE_SPHERE, BlockKey, BlockPool, CountedBlock, DEFAULT_CAPACITY, Leaves, Limits, Pipeline,
-    Planets, Residency, Shape, View, choose_lods,
-};
+use crate::{BARE_SPHERE, Limits, Planets, Shape, View};
 
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
-const FLOOR: u32 = 64;
+pub(crate) const FLOOR: u32 = 64;
 
 /// What the planets cost this frame, for whatever shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -56,17 +49,18 @@ pub struct PlanetStats {
     /// How many times closer than its ring allows the coarsest kept block sits; over 1 means the
     /// pool ran out before the ground near the camera reached its level.
     pub worst: f32,
+    /// Nodes the last GPU plan changed, and the meshes of the generation in flight (#2076).
     pub waiting: u32,
     pub in_flight: u32,
+    /// Meshes that landed since the start, and those that found no room or failed.
     pub meshed: u64,
-    /// Blocks whose write was dropped for not matching its count; each is a hole (#2073).
     pub dropped: u64,
+    /// Splits and collapses kept back because a new leaf got no mesh; the old leaves stay drawn.
+    pub held: u64,
     pub triangles: u64,
     /// Over `triangles`, how full the mesher fills them (#1935).
     pub meshlets: u64,
-    /// The last batch's GPU cost; `None` without timestamps.
-    pub gpu: Option<crate::GpuTimes>,
-    /// The meshlet pool's fill that sets `budget`.
+    /// The meshlet pool's fill.
     pub pool: Option<kooch_render::meshlet::PoolUsage>,
 }
 
@@ -91,15 +85,8 @@ impl PlanetViewers {
 }
 
 /// Everything the terrain keeps between frames.
+#[derive(Default)]
 pub struct PlanetTerrain {
-    pool: BlockPool,
-    residency: Residency,
-    wanted: Vec<BlockKey>,
-    /// Every block the pool held a descendant of last frame, for the selection's hysteresis.
-    split: FxHashSet<BlockKey>,
-    /// What each counted block answered for itself and three levels under it; only
-    /// [`known::KNOWN_CAP`] drops one.
-    known: FxHashMap<BlockKey, Known>,
     /// Per planet index, its CPU generator shared with the ground; `None` keeps every block.
     pub(crate) generators: Vec<Option<Arc<Generator>>>,
     /// Per planet index, its generator's WGSL, which the ground's GPU pass compiles.
@@ -112,16 +99,13 @@ pub struct PlanetTerrain {
     pub(crate) volumes: Vec<Vec<Guid>>,
     /// Per planet index, the fields its stamps name, loaded (#709).
     pub(crate) fields: Vec<Vec<(Guid, Arc<crate::Field>)>>,
-    frame: u32,
     planets: Planets,
     pub(crate) roster: Roster,
-    terrain: Option<Pipeline>,
+    /// Selection, generation and meshing, all on the GPU (#2076).
+    pub(crate) runtime: Option<Runtime>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
-    meshed: Vec<CountedBlock>,
-    rerun: Rerun,
     pace: pace::Pace,
-    pub(crate) blocks: Blocks,
 }
 
 impl PlanetTerrain {
@@ -130,33 +114,6 @@ impl PlanetTerrain {
         let index = self.roster.index_of(entity)?;
         let source = self.sources.get(index as usize)?.as_deref()?;
         Some(Base::of(source))
-    }
-}
-
-impl Default for PlanetTerrain {
-    fn default() -> Self {
-        Self {
-            pool: BlockPool::new(DEFAULT_CAPACITY),
-            residency: Residency::default(),
-            wanted: Vec::new(),
-            split: FxHashSet::default(),
-            known: FxHashMap::default(),
-            generators: Vec::new(),
-            sources: Vec::new(),
-            twins: Vec::new(),
-            volumes: Vec::new(),
-            fields: Vec::new(),
-            stacks: Vec::new(),
-            frame: 0,
-            planets: Planets::default(),
-            roster: Roster::default(),
-            terrain: None,
-            broken: false,
-            meshed: Vec::new(),
-            rerun: Rerun::default(),
-            pace: pace::Pace::default(),
-            blocks: Blocks::default(),
-        }
     }
 }
 
@@ -184,15 +141,14 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
+    // Only once a planet exists: a scene without one compiles nothing and reserves no region.
     if let Some((device, queue)) = &gpu
-        && state.terrain.is_none()
+        && state.runtime.is_none()
         && !state.broken
+        && !found.is_empty()
     {
-        match Pipeline::new(device, queue, DEFAULT_CAPACITY) {
-            Ok(terrain) => {
-                state.pool.set_ceiling(crate::BlockAtlas::ceiling(device));
-                state.terrain = Some(terrain);
-            }
+        match Runtime::new(device, queue) {
+            Ok(runtime) => state.runtime = Some(runtime),
             Err(why) => {
                 tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
                 state.broken = true;
@@ -223,8 +179,8 @@ pub fn sync_planets(resources: &mut Resources) {
             }
             let base = source.as_deref().unwrap_or(BARE_SPHERE);
             let (mut source, mut guids) = joined(resources, planet.entity, base, &volumes);
-            if let (Some(terrain), Some((device, _))) = (&mut state.terrain, &gpu)
-                && let Err(why) = terrain.set_generator(device, &state.pool, index, &source)
+            if let (Some(runtime), Some((device, _))) = (&mut state.runtime, &gpu)
+                && let Err(why) = runtime.set_generator(device, index, &source)
             {
                 tracing::error!(
                     target: "kooch_terrain",
@@ -244,17 +200,6 @@ pub fn sync_planets(resources: &mut Resources) {
         return;
     };
     let (viewers, cones, view) = viewers(resources);
-    // The distance rule decides how many blocks; the device's ceilings only cap it (#2073). The
-    // meshlet pool's bytes run out first on dense relief (#1968).
-    let ceiling = state.pool.ceiling();
-    let pool_usage = resources.get::<GpuMeshes>().and_then(|meshes| {
-        let usage = meshes.usage()?;
-        let region = meshes.region().map(|r| r.size.sizes).unwrap_or_default();
-        Some(crate::budget::charged(usage, region, state.blocks.used()))
-    });
-    let budget = pool_usage.map_or(ceiling, |usage| {
-        crate::budget::blocks_within(state.pool.resident(), usage, ceiling)
-    });
     fill_planets(
         &mut state.planets,
         &placed,
@@ -263,170 +208,84 @@ pub fn sync_planets(resources: &mut Resources) {
         &viewers,
         &cones,
     );
-    let revisions: Vec<u32> = (0..state.planets.len() as u32)
-        .map(|p| state.terrain.as_ref().map_or(0, |t| t.revision(p)))
-        .collect();
-    let inputs = Inputs {
-        planets: &state.planets,
-        view: &view,
-        budget,
-        revisions: &revisions,
-    };
-    let due = viewers.is_empty() || state.rerun.due(&inputs);
-    let worst = match due {
-        false => state.rerun.worst,
-        true => {
-            profiling::scope!("planet: choose lods");
-            let worst = match viewers.is_empty() {
-                true => {
-                    state.wanted.clear();
-                    0.0
-                }
-                false => {
-                    let frame = state.frame;
-                    let roots: Vec<u8> = state.planets.shape.iter().map(root_level).collect();
-                    let deeps: Vec<u8> = state.planets.shape.iter().map(deep_level).collect();
-                    let started = std::time::Instant::now();
-                    let worst = choose_lods(
-                        &state.planets,
-                        &view,
-                        budget,
-                        |key, _, _| {
-                            let planet = key.planet as usize;
-                            let revision = revisions.get(planet).copied();
-                            let root = roots.get(planet).copied().unwrap_or(0);
-                            let deep = deeps.get(planet).copied().unwrap_or(u8::MAX);
-                            let levels = (root, deep);
-                            answer(&mut state.known, &state.pool, key, revision, levels, frame)
-                        },
-                        |key| state.split.contains(&key),
-                        &mut state.wanted,
-                    );
-                    state.pace.chose(started.elapsed());
-                    worst
-                }
-            };
-            let inputs = Inputs {
-                planets: &state.planets,
-                view: &view,
-                budget,
-                revisions: &revisions,
-            };
-            state.rerun.ran(&inputs, worst, state.wanted.len() as u32);
-            // Only a selection refreshes `seen`, so a kept one must not age what it last met.
-            let frame = state.frame;
-            trim(&mut state.known, &state.pool, &state.split, frame);
-            state.frame = frame.wrapping_add(1);
-            worst
-        }
-    };
-    {
-        profiling::scope!("planet: pool");
-        // Applying the same `wanted` again is a no-op: nothing leaves, and what did not fit still
-        // does not, so the pool and its split set only change after a choice.
-        match due {
-            true => {
-                state.pool.apply(&state.wanted, &mut state.residency);
-                // After the pool changes, so the meshes see this frame's leaves; the next choice's
-                // hysteresis reads the same set, as nothing moves the pool in between.
-                fill_split(&mut state.split, &state.pool, &state.planets);
-            }
-            false => state.residency.clear(),
-        }
-    }
-    let mut meshed = std::mem::take(&mut state.meshed);
+    let origin = kooch_ecs::hierarchy::WorldOrigin::get(resources);
     let mut clock = pace::Clock::start();
-    if let Some(terrain) = &mut state.terrain {
-        profiling::scope!("planet: generate and count");
-        let leaves = Leaves {
-            pool: &state.pool,
-            split: &state.split,
+    let mut busy = false;
+    let mut pool = None;
+    if let Some(runtime) = &mut state.runtime
+        && let Some(mut meshes) = resources.remove::<GpuMeshes>()
+    {
+        profiling::scope!("planet: runtime");
+        let inputs = Inputs {
+            planets: &state.planets,
+            placed: &placed,
+            found: &found,
+            origin,
+            view: &view,
+            renderers: renderers(&placed, &found),
         };
-        terrain.update(
-            &device,
-            &queue,
-            leaves,
-            &state.planets,
-            &state.residency,
-            &mut meshed,
-        );
-    }
-    if learn(&mut state.known, &meshed, state.frame) {
-        state.rerun.force();
-    }
-    let mut blocks = std::mem::take(&mut state.blocks);
-    if !state.residency.added.is_empty() || !state.residency.removed.is_empty() {
-        blocks.unsettle();
+        busy = runtime.frame(&device, &queue, &mut meshes, inputs);
+        meshes.set_moved_list(runtime.moved().cloned());
+        pool = meshes.usage();
+        resources.insert(meshes);
     }
     clock.lap();
-    let counting = meshed.iter().map(|b| b.epoch);
-    let frontier = state.terrain.as_ref().map_or(u64::MAX, Pipeline::frontier);
-    {
-        profiling::scope!("planet: swap");
-        blocks.swap(
-            &state.pool,
-            &state.planets,
-            counting.fold(frontier, u64::min),
-        );
-    }
-    clock.lap();
-    match &mut state.terrain {
-        Some(terrain) => {
-            let frame = Frame {
-                device: &device,
-                queue: &queue,
-                pool: &state.pool,
-                placed: &placed,
-                found: &found,
-            };
-            profiling::scope!("planet: write");
-            blocks.draw(resources, &frame, terrain, &mut meshed);
-        }
-        None => meshed.clear(),
-    }
-    clock.lap();
-    {
-        profiling::scope!("planet: submit");
-        blocks.submit(resources, &queue, &placed, &found);
-    }
-    clock.lap();
-    let stats = PlanetStats {
-        resident: state.pool.resident(),
-        capacity: state.pool.capacity(),
-        budget,
-        worst: worst as f32,
-        waiting: state.terrain.as_ref().map_or(0, |t| t.waiting() as u32),
-        in_flight: state.terrain.as_ref().map_or(0, |t| t.in_flight() as u32),
-        meshed: state.terrain.as_ref().map_or(0, Pipeline::meshed),
-        dropped: state.terrain.as_ref().map_or(0, Pipeline::dropped),
-        triangles: blocks.triangles(),
-        meshlets: blocks.meshlets(),
-        gpu: state.terrain.as_ref().and_then(Pipeline::times),
-        pool: pool_usage,
-    };
-    // An idle editor sleeps between frames, and a level change spread over sleeping frames shows
-    // its seams half done (#1999). Wakes only while meshing; a game has no request and spins anyway.
-    let meshing = state
-        .terrain
+    let s = state
+        .runtime
         .as_ref()
-        .is_some_and(|t| t.frontier() != u64::MAX);
-    let held = pace::Held {
-        known: state.known.len(),
-        wanted: &state.wanted,
+        .and_then(Runtime::stats)
+        .unwrap_or_default();
+    let capacity = state.runtime.as_ref().map_or(0, Runtime::capacity);
+    let budget = state.runtime.as_ref().map_or(0, Runtime::budget);
+    let stats = PlanetStats {
+        resident: s.slots.saturating_sub(s.free_slots),
+        capacity,
+        budget,
+        worst: s.worst,
+        waiting: s.listed,
+        in_flight: s.jobs,
+        meshed: u64::from(s.meshed),
+        dropped: u64::from(s.dropped),
+        held: u64::from(s.held),
+        triangles: 0,
+        meshlets: 0,
+        pool,
     };
     state.pace.spent(clock);
     // The editor silences the engine's frame line; this one says what the whole frame cost.
     if let Some(metrics) = resources.get::<kooch_core::frame_metrics::FrameMetrics>() {
         state.pace.whole(metrics.frame_ms, metrics.cpu_frame_ms);
     }
-    state.pace.frame(&stats, held, meshing || !blocks.settled());
-    if meshing || !blocks.settled() {
+    if let Some(scopes) = resources.get::<kooch_core::gpu::GpuScopes>()
+        && pace::wanted()
+    {
+        state.pace.gpu(scopes);
+    }
+    let held = pace::Held {
+        known: 0,
+        wanted: &[],
+    };
+    state.pace.frame(&stats, held, busy);
+    // An idle editor sleeps between frames, and a level change spread over sleeping frames shows
+    // its seams half done (#1999). Wakes only while the runtime works; a game spins anyway.
+    if busy {
         FrameRequest::raise(resources, FramePace::Continuous);
     }
-    state.blocks = blocks;
-    state.meshed = meshed;
     resources.insert(state);
     resources.insert(stats);
+}
+
+/// One renderer per planet index, its rows' template: what material they draw with.
+fn renderers(placed: &[Option<usize>], found: &[Found]) -> Vec<kooch_ecs::MeshRenderer> {
+    placed
+        .iter()
+        .map(|at| kooch_ecs::MeshRenderer {
+            material: at
+                .and_then(|at| found.get(at))
+                .and_then(|f| f.planet.material),
+            ..Default::default()
+        })
+        .collect()
 }
 
 pub(crate) fn gather(resources: &Resources) -> Vec<Found> {
@@ -500,19 +359,6 @@ fn viewers(resources: &Resources) -> (Vec<DVec3>, Vec<Cone>, View) {
 }
 
 /// Every block the pool holds a descendant of: what the selection split last frame.
-fn fill_split(split: &mut FxHashSet<BlockKey>, pool: &BlockPool, planets: &Planets) {
-    split.clear();
-    for key in pool.keys() {
-        let root = planets.shape.get(key.planet as usize).map_or(0, root_level);
-        for up in key.ancestors(root) {
-            if !split.insert(up) {
-                break;
-            }
-        }
-    }
-}
-
-/// One row per roster index; a free index is a planet nobody sees, so it holds nothing.
 fn fill_planets(
     planets: &mut Planets,
     placed: &[Option<usize>],
