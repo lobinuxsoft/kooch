@@ -62,6 +62,8 @@ pub struct PlanetStats {
     pub meshlets: u64,
     /// The meshlet pool's fill.
     pub pool: Option<kooch_render::meshlet::PoolUsage>,
+    /// The terrain's region in the meshlet pool: bytes its meshes take, and bytes it reserves.
+    pub region: [u64; 2],
 }
 
 /// Which active cameras the octree refines for. A game leaves it at `Every`; a host that draws a
@@ -141,6 +143,17 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
+    // The region goes back with the runtime, never alone: the runtime's meshes and free lists live
+    // in it, and a runtime outliving it allocates over a wiped region. The roster, emptied
+    // meanwhile, sets every generator on the next one again.
+    if found.is_empty() && state.runtime.take().is_some() {
+        tracing::debug!(target: "kooch_terrain", "the runtime and its region are released");
+        if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
+            meshes.ask_region(None);
+            meshes.set_moved_list(None);
+            resources.insert(meshes);
+        }
+    }
     // Only once a planet exists: a scene without one compiles nothing and reserves no region.
     if let Some((device, queue)) = &gpu
         && state.runtime.is_none()
@@ -148,7 +161,10 @@ pub fn sync_planets(resources: &mut Resources) {
         && !found.is_empty()
     {
         match Runtime::new(device, queue) {
-            Ok(runtime) => state.runtime = Some(runtime),
+            Ok(runtime) => {
+                tracing::debug!(target: "kooch_terrain", "the runtime starts");
+                state.runtime = Some(runtime);
+            }
             Err(why) => {
                 tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
                 state.broken = true;
@@ -247,6 +263,7 @@ pub fn sync_planets(resources: &mut Resources) {
         meshed: u64::from(s.meshed),
         dropped: u64::from(s.dropped),
         held: u64::from(s.held),
+        region: state.runtime.as_ref().map_or([0; 2], Runtime::region_bytes),
         triangles: 0,
         meshlets: 0,
         pool,

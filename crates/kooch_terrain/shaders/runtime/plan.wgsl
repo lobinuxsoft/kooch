@@ -402,7 +402,9 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
             if (stale) {
                 tally(prio, 1u);
                 let slot = select(0u, 1u, (flags & TILELESS) != 0u);
-                if (ready && claim(kept(p), slot, 1u)) {
+                // Out of the tier: splits a full atlas refuses still raise it, so an edited tile
+                // waited for the camera to move.
+                if (claim(kept(p), slot, 1u)) {
                     nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u);
                     list(x);
                 } else if (ready) {
