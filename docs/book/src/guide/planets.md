@@ -253,9 +253,12 @@ that meets its neighbours. When a neighbour changes level only the seam is made 
 on screen all at once, the seam with the block it meets, and an old block stays until everything
 replacing it is ready, so no crack opens while it settles.
 
-Every planet in the scene shares one pool of 6144 voxel blocks, 68 MiB of GPU memory. The pool
-never grows: each frame the blocks go where they do the most good on screen, so the planet you stand
-on takes what the distant ones do not need. A planet too small on screen to matter gets none.
+Every planet in the scene shares one pool of voxel blocks, 6144 to start, 68 MiB of GPU memory. It
+grows a layer at a time while the ground near a camera asks for more, up to what the device's 3D
+textures hold and what the meshlet pool's memory allows at what a block costs now. Past that, the
+blocks go where they do the most good on screen, so the planet you stand on takes what the distant
+ones do not need. A planet in view keeps 64 blocks before the others compete, so a near planet cannot
+starve a visible far one. A planet too small on screen to matter gets none.
 
 Detail falls with distance from the camera. The finest voxels reach the Terrain's **LOD
 distance** (32 m by default), and each coarser level reaches twice as far, with voxels twice as
@@ -265,10 +268,11 @@ view to **Instance Ids**: each colour is one block, kept while the block lives, 
 The blocks are refined for the camera closest to them. In the editor that is the scene view and
 every active camera of the game, so the Game tab is as sharp as the Scene tab.
 
-A frame sends at most one batch of 32 blocks to the GPU and never waits for it: a jump to another
-planet fills in over a few frames instead of stopping one. The **Planets** section of the
-Performance tab shows how full the pool is, how many blocks wait and what the last batch cost the
-GPU.
+Choosing the blocks, generating and meshing them all run on the GPU (#2076). Each frame the CPU
+uploads a few small tables and records the same list of dispatches, and never waits for the GPU: a
+jump to another planet fills in over a few frames instead of stopping one. The **Planets** section of
+the Performance tab shows how full the pool is, how many blocks its memory allows, and how many the
+last plan changed and are being meshed.
 
 ## Walking on a planet the size of Earth
 
