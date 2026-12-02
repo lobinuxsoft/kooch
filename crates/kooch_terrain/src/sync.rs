@@ -38,6 +38,9 @@ use crate::{BARE_SPHERE, Limits, Planets, Shape, View};
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
 pub(crate) const FLOOR: u32 = 64;
 
+/// How long the runtime outlives the last planet: a scene reload does not rebuild it.
+const RUNTIME_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What the planets cost this frame, for whatever shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlanetStats {
@@ -62,6 +65,8 @@ pub struct PlanetStats {
     pub meshlets: u64,
     /// The meshlet pool's fill.
     pub pool: Option<kooch_render::meshlet::PoolUsage>,
+    /// The terrain's region in the meshlet pool: bytes its meshes take, and bytes it reserves.
+    pub region: [u64; 2],
 }
 
 /// Which active cameras the octree refines for. A game leaves it at `Every`; a host that draws a
@@ -105,6 +110,8 @@ pub struct PlanetTerrain {
     pub(crate) runtime: Option<Runtime>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
+    /// Since when no planet is in the scene, while the runtime is still held.
+    empty_since: Option<std::time::Instant>,
     pace: pace::Pace,
 }
 
@@ -141,6 +148,20 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
+    // A while without planets gives the atlas and buffers back; the next planet builds anew, and
+    // the roster, emptied meanwhile, sets every generator on it again.
+    match found.is_empty() && state.runtime.is_some() {
+        true => {
+            let since = *state
+                .empty_since
+                .get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= RUNTIME_IDLE {
+                state.runtime = None;
+                state.empty_since = None;
+            }
+        }
+        false => state.empty_since = None,
+    }
     // Only once a planet exists: a scene without one compiles nothing and reserves no region.
     if let Some((device, queue)) = &gpu
         && state.runtime.is_none()
@@ -247,6 +268,7 @@ pub fn sync_planets(resources: &mut Resources) {
         meshed: u64::from(s.meshed),
         dropped: u64::from(s.dropped),
         held: u64::from(s.held),
+        region: state.runtime.as_ref().map_or([0; 2], Runtime::region_bytes),
         triangles: 0,
         meshlets: 0,
         pool,

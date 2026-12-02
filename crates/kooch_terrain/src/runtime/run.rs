@@ -266,6 +266,25 @@ impl Runtime {
     }
 
     /// The newest stats read back, a few frames old.
+    /// The region's payload: bytes live meshes take, and bytes it reserves in the meshlet pool.
+    pub fn region_bytes(&self) -> [u64; 2] {
+        let s = self.sizes;
+        let room = [
+            s.vertices,
+            s.meshlet_vertices,
+            s.triangle_bytes / 4,
+            s.meshlets,
+        ];
+        let live = self.ring.last.map_or([0; 4], |s| s.live);
+        let bytes = |n: [u32; 4]| {
+            n.iter()
+                .zip(super::budget::ELEMENT_BYTES)
+                .map(|(&n, b)| u64::from(n) * b)
+                .sum()
+        };
+        [bytes(live), bytes(room)]
+    }
+
     pub fn stats(&self) -> Option<RuntimeStats> {
         self.ring.last
     }

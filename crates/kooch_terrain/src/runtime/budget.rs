@@ -7,6 +7,10 @@ use kooch_render::meshlet::{GpuMeshSizes, PoolUsage};
 /// per block, and blocks denser than the mean.
 const FILL: f64 = 0.85;
 
+/// Bytes of one element per payload array as the heap counts it: vertices, meshlet vertices,
+/// triangle words, meshlets. Mirrors `VERTEX_FLOATS` and `MESHLET_WORDS` in heap.wgsl.
+pub(super) const ELEMENT_BYTES: [u64; 4] = [32, 4, 4, 112];
+
 fn arrays(s: GpuMeshSizes) -> [u32; 4] {
     [s.vertices, s.meshlet_vertices, s.triangle_bytes, s.meshlets]
 }
