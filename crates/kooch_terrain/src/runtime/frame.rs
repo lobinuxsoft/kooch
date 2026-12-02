@@ -39,6 +39,12 @@ impl Runtime {
         inputs: Inputs,
     ) -> bool {
         self.ring.collect();
+        self.recorded = false;
+        if inputs.placed.iter().all(Option::is_none) {
+            meshes.ask_region(None);
+            self.generation = None;
+            return false;
+        }
         let count = inputs.placed.len() as u32;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::runtime"),
@@ -195,6 +201,7 @@ impl Runtime {
         }
         self.frame = self.frame.wrapping_add(1);
         self.abort = false;
+        self.recorded = true;
         true
     }
 

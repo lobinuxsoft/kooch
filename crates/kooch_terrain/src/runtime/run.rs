@@ -54,6 +54,8 @@ pub(crate) struct Runtime {
     pub(super) edits: Vec<(u32, DVec3, DVec3)>,
     /// The frame of the last growth: stats from before it do not grow again.
     pub(super) grew: u32,
+    /// This frame recorded, so the moved list is this frame's.
+    pub(super) recorded: bool,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -155,6 +157,7 @@ impl Runtime {
             abort: false,
             edits: Vec::new(),
             grew: 0,
+            recorded: false,
         })
     }
 
@@ -259,8 +262,9 @@ impl Runtime {
         self.ring.last
     }
 
-    /// The spheres the frame's rows left or took, `moved[0].x` of them.
-    pub fn moved(&self) -> &wgpu::Buffer {
-        &self.buffers.moved
+    /// The spheres this frame's rows left or took, `moved[0].x` of them; `None` on a frame it did
+    /// not record, whose list would be an older frame's.
+    pub fn moved(&self) -> Option<&wgpu::Buffer> {
+        self.recorded.then_some(&self.buffers.moved)
     }
 }

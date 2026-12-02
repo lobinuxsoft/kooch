@@ -138,9 +138,11 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
+    // Only once a planet exists: a scene without one compiles nothing and reserves no region.
     if let Some((device, queue)) = &gpu
         && state.runtime.is_none()
         && !state.broken
+        && !found.is_empty()
     {
         match Runtime::new(device, queue) {
             Ok(runtime) => state.runtime = Some(runtime),
@@ -220,7 +222,7 @@ pub fn sync_planets(resources: &mut Resources) {
             renderers: renderers(&placed, &found),
         };
         busy = runtime.frame(&device, &queue, &mut meshes, inputs);
-        meshes.set_moved_list(Some(runtime.moved().clone()));
+        meshes.set_moved_list(runtime.moved().cloned());
         pool = meshes.usage();
         resources.insert(meshes);
     }
