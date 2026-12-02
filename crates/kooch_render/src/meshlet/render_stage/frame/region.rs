@@ -46,7 +46,8 @@ impl MeshletRenderStage {
             return;
         };
         let empty = self.pipeline.empty_mesh();
-        if self.slots.reserve(size.rows, empty) {
+        let restarted = self.slots.reserve(size.rows, empty);
+        if restarted {
             // The opaque rows started over: every kept one is placed again this frame.
             self.kept = Default::default();
         }
@@ -56,6 +57,17 @@ impl MeshletRenderStage {
             .ensure_capacity_keeping(device, Some((queue, size.rows)), required.max(1))
         {
             self.slots.resend();
+        }
+        if restarted {
+            // The buffer still holds the last region's rows or another scene's, which the producer
+            // overwrites only for the draws it takes: the rest drew stale meshes for good.
+            self.scene.upload_rows(
+                queue,
+                self.slots.rows(),
+                self.slots.previous(),
+                &[0..size.rows as usize],
+            );
+            self.region.resized();
         }
         self.instance_capacity = self.scene.capacity();
         let materials = resources.get::<MaterialPipeline>();
