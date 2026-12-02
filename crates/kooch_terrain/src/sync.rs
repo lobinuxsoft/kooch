@@ -38,9 +38,6 @@ use crate::{BARE_SPHERE, Limits, Planets, Shape, View};
 /// Blocks every planet in view gets before the others compete for the rest of the pool.
 pub(crate) const FLOOR: u32 = 64;
 
-/// How long the runtime outlives the last planet: a scene reload does not rebuild it.
-const RUNTIME_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// What the planets cost this frame, for whatever shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlanetStats {
@@ -110,8 +107,6 @@ pub struct PlanetTerrain {
     pub(crate) runtime: Option<Runtime>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
-    /// Since when no planet is in the scene, while the runtime is still held.
-    empty_since: Option<std::time::Instant>,
     pace: pace::Pace,
 }
 
@@ -148,19 +143,16 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
-    // A while without planets gives the atlas and buffers back; the next planet builds anew, and
-    // the roster, emptied meanwhile, sets every generator on it again.
-    match found.is_empty() && state.runtime.is_some() {
-        true => {
-            let since = *state
-                .empty_since
-                .get_or_insert_with(std::time::Instant::now);
-            if since.elapsed() >= RUNTIME_IDLE {
-                state.runtime = None;
-                state.empty_since = None;
-            }
+    // The region goes back with the runtime, never alone: the runtime's meshes and free lists live
+    // in it, and a runtime outliving it allocates over a wiped region. The roster, emptied
+    // meanwhile, sets every generator on the next one again.
+    if found.is_empty() && state.runtime.take().is_some() {
+        tracing::debug!(target: "kooch_terrain", "the runtime and its region are released");
+        if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
+            meshes.ask_region(None);
+            meshes.set_moved_list(None);
+            resources.insert(meshes);
         }
-        false => state.empty_since = None,
     }
     // Only once a planet exists: a scene without one compiles nothing and reserves no region.
     if let Some((device, queue)) = &gpu
@@ -169,7 +161,10 @@ pub fn sync_planets(resources: &mut Resources) {
         && !found.is_empty()
     {
         match Runtime::new(device, queue) {
-            Ok(runtime) => state.runtime = Some(runtime),
+            Ok(runtime) => {
+                tracing::debug!(target: "kooch_terrain", "the runtime starts");
+                state.runtime = Some(runtime);
+            }
             Err(why) => {
                 tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
                 state.broken = true;
