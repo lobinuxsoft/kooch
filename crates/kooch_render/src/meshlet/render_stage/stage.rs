@@ -69,6 +69,8 @@ pub struct MeshletRenderStage {
     pub(super) forward_list: crate::meshlet::vbuf64_stage::ForwardList,
     /// Every drawn mesh's row, kept from frame to frame (#2014).
     pub(super) slots: crate::meshlet::instance_slots::InstanceSlots,
+    /// Meshlets any cull can emit this frame, from [`GlobalMeshPool::cull_bound`](crate::meshlet::GlobalMeshPool::cull_bound).
+    pub(super) cull_meshlets: u32,
     /// Where the slots are in the submitted rows' log (#2014).
     pub(super) kept: super::frame::kept::Kept,
     /// The producer region as last published (#2076).

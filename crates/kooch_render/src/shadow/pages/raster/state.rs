@@ -480,10 +480,9 @@ impl PageRasterizer {
         chunks: u32,
     ) {
         for cull in &mut self.culls {
-            // 🔴 FIRST, and that ordering is the whole of it: nothing reads these culls' reject
-            // buffer — the debug overlay is wired to the camera's — and `ensure_capacity` decides
-            // its size from this flag.
+            // Nothing reads these culls' reject buffer: the debug overlay is wired to the camera's.
             cull.set_rejects(false);
+            cull.ensure_rejects(device, 0);
             cull.ensure_capacity(device, meshlets.max(1));
             cull.ensure_group_capacity(device, groups.max(1));
             cull.ensure_chunk_capacity(device, chunks.max(1));

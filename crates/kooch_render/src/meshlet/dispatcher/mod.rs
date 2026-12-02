@@ -90,9 +90,10 @@ pub struct MeshletCull {
     /// scene's pool grows past it. Cleared each frame before pass 1.
     pub(super) group_max_err: wgpu::Buffer,
     pub(super) group_capacity: u32,
-    /// Per-thread reject-reason tag buffer (#454.4). One u32 per cull thread; `capacity` slots so
-    /// it grows in lock-step with `visible_meshlets`.
+    /// Per-thread reject-reason tag buffer (#454.4), indexed by thread rather than by survivor.
+    /// `reject_capacity` slots while [`Self::rejects`] holds, one otherwise.
     pub(super) reject_reasons: wgpu::Buffer,
+    pub(super) reject_capacity: u32,
     /// Per-stage cull survivor counters (#454.6). 16-byte buffer holding `atomic<u32>.
     pub(super) stage_counters: wgpu::Buffer,
     /// The two-level cull's chunk list and its header (#1002).
@@ -161,9 +162,7 @@ impl MeshletCull {
         self.group_capacity
     }
 
-    /// Grows `group_max_err` so it covers at least `required` group ids. No-op when current
-    /// capacity already covers the request. Geometric growth — same pattern as
-    /// [`Self::ensure_capacity`]. Whether anything will READ `reject_reasons` after the dispatch.
+    /// Whether anything will READ `reject_reasons` after the dispatch.
     pub fn set_rejects(&mut self, rejects: bool) {
         self.rejects = rejects;
     }
@@ -182,11 +181,11 @@ impl MeshletCull {
         }
     }
 
+    /// Sizes `group_max_err` to `required` group ids. See [`kooch_core::gpu::resized`].
     pub fn ensure_group_capacity(&mut self, device: &wgpu::Device, required: u32) {
-        if required <= self.group_capacity {
+        let Some(new_capacity) = kooch_core::gpu::resized(required, self.group_capacity) else {
             return;
-        }
-        let new_capacity = kooch_core::gpu::grown(required, self.group_capacity);
+        };
         self.group_max_err = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("meshlet_group_max_err"),
             size: new_capacity as u64 * 4,
@@ -198,24 +197,23 @@ impl MeshletCull {
             old_capacity = self.group_capacity,
             new_capacity,
             required,
-            "grew group_max_err buffer to fit scene",
+            "resized group_max_err to fit scene",
         );
         self.group_capacity = new_capacity;
     }
 
-    /// Grows the two-level cull's chunk list to hold `required` chunks (#1002).
+    /// Sizes the two-level cull's chunk list to `required` chunks (#1002).
     pub fn ensure_chunk_capacity(&mut self, device: &wgpu::Device, required: u32) {
-        if required <= self.chunk_capacity {
+        let Some(new_capacity) = kooch_core::gpu::resized(required, self.chunk_capacity) else {
             return;
-        }
-        let new_capacity = kooch_core::gpu::grown(required, self.chunk_capacity);
+        };
         self.chunks = Self::chunk_buffer(device, new_capacity);
         tracing::debug!(
             target: "kooch_render::meshlet::cull",
             old_capacity = self.chunk_capacity,
             new_capacity,
             required,
-            "grew the two-level cull chunk list to fit scene",
+            "resized the two-level cull chunk list to fit scene",
         );
         self.chunk_capacity = new_capacity;
     }
@@ -234,57 +232,58 @@ impl MeshletCull {
         })
     }
 
-    /// Grows `visible_meshlets` and `culled_meshlets` so each can hold at least `required` surviving meshlets. No-op when
-    /// current capacity already covers the request. Growth is geometric (doubles) and rounds up to
-    /// the next power of two to absorb subsequent jumps without reallocating every frame.
+    /// Sizes `visible_meshlets` and `culled_meshlets` to `required` surviving meshlets: the sum of
+    /// what the rows' meshes hold, not instances × the heaviest mesh (#689).
     pub fn ensure_capacity(&mut self, device: &wgpu::Device, required: u32) {
-        if required <= self.capacity {
+        let Some(new_capacity) = kooch_core::gpu::resized(required, self.capacity) else {
             return;
-        }
-        let new_capacity = kooch_core::gpu::grown(required, self.capacity);
-        let visible_meshlets = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("meshlet_visible_ids"),
-            size: new_capacity as u64 * 8,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Reject-reasons mirrors visible_meshlets: one u32 slot per cull thread, sized to the same
-        // `capacity`. Growing them in lock-step keeps a single `ensure_capacity` call sufficient
-        // for both the production rasterizer and the debug overlay.
-        let reject_bytes = match self.rejects {
-            true => new_capacity as u64 * 4,
-            false => 4,
         };
-        let reject_reasons = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("meshlet_reject_reasons"),
-            size: reject_bytes,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Pass A queues every occluded meshlet here: a queue left at the first capacity drops them.
-        let culled_meshlets = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("meshlet_culled_ids"),
-            size: new_capacity as u64 * 8,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let ids = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: new_capacity as u64 * 8,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        // Pass A queues every occluded meshlet in `culled`: a queue smaller than `visible` drops them.
+        self.visible_meshlets = ids("meshlet_visible_ids");
+        self.culled_meshlets = ids("meshlet_culled_ids");
         tracing::debug!(
             target: "kooch_render::meshlet::cull",
             old_capacity = self.capacity,
             new_capacity,
             required,
-            "grew the visible, culled and reject_reasons buffers to fit scene",
+            "resized the visible and culled buffers to fit scene",
         );
-        self.visible_meshlets = visible_meshlets;
-        self.culled_meshlets = culled_meshlets;
-        self.reject_reasons = reject_reasons;
         self.capacity = new_capacity;
+    }
+
+    /// Sizes `reject_reasons` to `threads` while it is read, and to one slot otherwise: it is
+    /// indexed by thread, so it is the one buffer the instances × heaviest-mesh rectangle still sizes.
+    pub fn ensure_rejects(&mut self, device: &wgpu::Device, threads: u32) {
+        let new_capacity = match self.rejects {
+            true => kooch_core::gpu::resized(threads, self.reject_capacity),
+            false => (self.reject_capacity != 1).then_some(1),
+        };
+        let Some(new_capacity) = new_capacity else {
+            return;
+        };
+        self.reject_reasons = Self::reject_buffer(device, new_capacity);
+        self.reject_capacity = new_capacity;
+    }
+
+    pub(super) fn reject_buffer(device: &wgpu::Device, slots: u32) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("meshlet_reject_reasons"),
+            size: slots.max(1) as u64 * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     /// Number of vertices the rasterizer fetches per meshlet instance. Equals `MAX_TRIANGLES * 3`;

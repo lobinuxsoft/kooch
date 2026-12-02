@@ -266,11 +266,10 @@ impl MeshletRenderStage {
         // pages (#971).
         raster.set_scene_epoch(settings.scene_epoch);
         raster.set_two_level(settings.two_level);
-        let threads = scene_params.instance_count * scene_params.meshlets_per_mesh;
-        // 🔴 `group_capacity`, NOT `threads` (#1011).
+        // 🔴 `group_capacity`, NOT the meshlets (#1011).
         raster.ensure_capacity(
             device,
-            threads,
+            self.cull_meshlets,
             scene_params.group_capacity,
             scene_params.chunk_capacity,
         );

@@ -120,7 +120,7 @@ impl ShadowAtlas {
         &self.culls[cascade.min(CASCADE_COUNT - 1)]
     }
 
-    /// Grows every cascade's survivor lists to fit the scene.
+    /// Sizes every cascade's survivor lists to the scene.
     pub fn ensure_capacity(&mut self, device: &wgpu::Device, meshlets: u32, groups: u32) {
         for cull in &mut self.culls {
             cull.ensure_capacity(device, meshlets);
