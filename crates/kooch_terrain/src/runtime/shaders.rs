@@ -23,13 +23,21 @@ impl Module {
 
 pub(crate) const MARK: Module = Module {
     name: "terrain_mark",
-    parts: &[COMMON, RULES, include_str!("../../shaders/runtime/mark.wgsl")],
+    parts: &[
+        COMMON,
+        RULES,
+        include_str!("../../shaders/runtime/mark.wgsl"),
+    ],
     entries: &["mark_main"],
 };
 
 pub(crate) const CONTROL: Module = Module {
     name: "terrain_control",
-    parts: &[COMMON, TREE, include_str!("../../shaders/runtime/control.wgsl")],
+    parts: &[
+        COMMON,
+        TREE,
+        include_str!("../../shaders/runtime/control.wgsl"),
+    ],
     entries: &[
         "begin_main",
         "step_main",
@@ -45,31 +53,52 @@ pub(crate) const CONTROL: Module = Module {
 
 pub(crate) const PLAN: Module = Module {
     name: "terrain_plan",
-    parts: &[COMMON, TREE, RULES, include_str!("../../shaders/runtime/plan.wgsl")],
+    parts: &[
+        COMMON,
+        TREE,
+        RULES,
+        include_str!("../../shaders/runtime/plan.wgsl"),
+    ],
     entries: &["plan_main"],
 };
 
 pub(crate) const TOUCH: Module = Module {
     name: "terrain_touch",
-    parts: &[COMMON, TREE, include_str!("../../shaders/runtime/touch.wgsl")],
+    parts: &[
+        COMMON,
+        TREE,
+        include_str!("../../shaders/runtime/touch.wgsl"),
+    ],
     entries: &["touch_main"],
 };
 
 pub(crate) const ENTER: Module = Module {
     name: "terrain_enter",
-    parts: &[COMMON, INT64, include_str!("../../shaders/runtime/enter.wgsl")],
+    parts: &[
+        COMMON,
+        INT64,
+        include_str!("../../shaders/runtime/enter.wgsl"),
+    ],
     entries: &["enter_main"],
 };
 
 pub(crate) const JOBS: Module = Module {
     name: "terrain_jobs",
-    parts: &[COMMON, TREE, include_str!("../../shaders/runtime/jobs.wgsl")],
+    parts: &[
+        COMMON,
+        TREE,
+        include_str!("../../shaders/runtime/jobs.wgsl"),
+    ],
     entries: &["jobs_main"],
 };
 
 pub(crate) const ALLOC: Module = Module {
     name: "terrain_alloc",
-    parts: &[COMMON, HEAP, include_str!("../../shaders/runtime/alloc.wgsl")],
+    parts: &[
+        COMMON,
+        HEAP,
+        include_str!("../../shaders/runtime/alloc.wgsl"),
+    ],
     entries: &["alloc_main"],
 };
 
@@ -87,14 +116,23 @@ pub(crate) const COMMIT: Module = Module {
 
 pub(crate) const ABORT: Module = Module {
     name: "terrain_abort",
-    parts: &[COMMON, HEAP, include_str!("../../shaders/runtime/abort.wgsl")],
+    parts: &[
+        COMMON,
+        HEAP,
+        include_str!("../../shaders/runtime/abort.wgsl"),
+    ],
     entries: &["abort_main", "abort_jobs_main"],
 };
 
 pub(crate) const PLACE: Module = Module {
     name: "terrain_place",
-    parts: &[COMMON, ROWS, PLACEMENT, include_str!("../../shaders/runtime/place.wgsl")],
-    entries: &["settle_main", "place_main", "finish_main"],
+    parts: &[
+        COMMON,
+        ROWS,
+        PLACEMENT,
+        include_str!("../../shaders/runtime/place.wgsl"),
+    ],
+    entries: &["settle_main", "place_main", "republish_main", "finish_main"],
 };
 
 pub(crate) const STATS: Module = Module {

@@ -34,6 +34,8 @@
 @group(0) @binding(10) var<storage, read> moved: array<vec4<f32>>;
 // Only `cs_invalidate` reads them, for a lamp page's range test.
 @group(0) @binding(11) var<storage, read> inv_lights: array<ClusterLight>;
+// The same for the rows the GPU region producer moved (#2076), which the CPU never sees.
+@group(0) @binding(14) var<storage, read> produced: array<vec4<f32>>;
 // Per lamp slot: whether its cull runs this frame (#1860). The CPU writes its own reasons first.
 @group(0) @binding(13) var<storage, read_write> lamp_need: array<u32>;
 const COMPACT_GROUP: u32 = 64u;
@@ -190,7 +192,8 @@ fn cs_invalidate(
         return;
     }
     let count = u32(moved[0].x);
-    if count == 0u {
+    let total = count + min(u32(produced[0].x), arrayLength(&produced) - 1u);
+    if total == 0u {
         return;
     }
     let id = page_decode(
@@ -202,8 +205,13 @@ fn cs_invalidate(
         raster.space.w,
         raster.pool.w,
     );
-    for (var i = 0u; i < count; i = i + 1u) {
-        let sphere = moved[1u + i];
+    for (var i = 0u; i < total; i = i + 1u) {
+        var sphere: vec4<f32>;
+        if i < count {
+            sphere = moved[1u + i];
+        } else {
+            sphere = produced[1u + i - count];
+        }
         var hit = false;
         if id.is_sun {
             let basis = sun_frame(raster.sun.xyz, raster.anchor, raster.whole);

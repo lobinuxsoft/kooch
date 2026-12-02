@@ -96,6 +96,7 @@ pub(super) fn invalidate_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout 
             buffer_entry(2, false, c),
             buffer_entry(10, true, c),
             buffer_entry(11, true, c),
+            buffer_entry(14, true, c),
         ],
     })
 }

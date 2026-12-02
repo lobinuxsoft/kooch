@@ -8,10 +8,8 @@
 //! many planets exist.
 
 mod atlas;
-mod budget;
 mod component;
 mod dmc;
-mod draw;
 mod eval;
 mod field;
 mod generate;
@@ -21,15 +19,17 @@ mod ground;
 mod lod;
 mod mesh;
 mod plugin;
+#[cfg(test)]
 mod pool;
+#[cfg(test)]
 mod recent;
-mod rerun;
 mod roster;
 mod runtime;
 mod seam;
 mod sight;
 mod stamp;
 mod sync;
+#[cfg(test)]
 mod terrain;
 #[cfg(test)]
 mod test_device;
@@ -43,20 +43,20 @@ pub use atlas::BlockAtlas;
 pub use component::Terrain;
 pub use eval::Generator;
 pub use field::{FIELD_DISTANCE, FIELD_EXTENSION, FIELD_HEIGHT, Field, FieldLoader};
-pub use generate::{
-    BARE_SPHERE, Backlog, GeneratePass, Job, LAYERS, PLANET_INPUT_WGSL, validate_generator,
-};
+pub use generate::{BARE_SPHERE, GeneratePass, Job, LAYERS, PLANET_INPUT_WGSL, validate_generator};
 #[cfg(feature = "physics")]
 pub use ground::{
     BlockState, BlockView, GroundColliders, GroundInvoker, GroundView, GroundWire, release_ground,
     sync_ground,
 };
 pub use lod::{Base, Limits, Planets, Shape, View, choose_lods};
-pub use mesh::{CountJob, Cuts, MeshPass, Part, WriteJob};
+pub use mesh::{CountJob, Cuts, Part, WriteJob};
 pub use plugin::PlanetPlugin;
-pub use pool::{BlockPool, Residency};
-pub use recent::{BatchMean, RECENT};
-pub use seam::{Leaves, Near};
+#[cfg(test)]
+pub(crate) use pool::{BlockPool, Residency};
+#[cfg(test)]
+pub(crate) use seam::Leaves;
+pub use seam::Near;
 pub use sight::Cone;
 pub use stamp::{
     GpuStamp, OPERATION_ADD, OPERATION_INTERSECT, OPERATION_SUBTRACT, SHAPE_BOX, SHAPE_CAPSULE,
@@ -66,8 +66,8 @@ pub use sync::{
     GroundHit, PlanetStats, PlanetTerrain, PlanetViewers, ground_hit_without, ground_hits,
     sync_planets,
 };
-pub use terrain::readback::Surface;
-pub use terrain::{CountedBlock, GpuTimes, MESH_BATCH, Pipeline};
+#[cfg(test)]
+pub(crate) use terrain::{CountedBlock, Pipeline};
 pub use volume::{join as join_volumes, validate_volume};
 
 use kooch_world::voxel::SUBGRID_DIM;

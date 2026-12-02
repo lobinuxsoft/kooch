@@ -220,7 +220,9 @@ struct Eye {
     axis: vec3<f32>,
     cos: f32,
     sin: f32,
-    _pad: vec3<f32>,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 // A stamp's box, or an edit's, in planet space; only an edit names its planet.
@@ -454,4 +456,26 @@ fn hist_bin(priority: f32) -> u32 {
 // The lowest priority in bin `b`.
 fn bin_floor(b: u32) -> f32 {
     return exp2((f32(b) - 32.0) * 0.5);
+}
+
+// Mirrors `MeshDescriptor` in kooch_render.
+struct Descriptor {
+    first_meshlet: u32,
+    meshlet_count: u32,
+    vertex_offset: u32,
+    meshlet_vertex_offset: u32,
+    meshlet_triangle_offset: u32,
+    group_base: u32,
+    group_count: u32,
+    _pad0: u32,
+}
+
+// Mirrors `bounds_of` in draw.rs: the tile, grown by the coarsest leaf its seam reads.
+fn sphere(voxel: f32, near: Near) -> vec4<f32> {
+    var up = 0u;
+    for (var d = 0u; d < 26u; d++) {
+        up = max(up, (near.sides[d] >> SLOT_BITS) & 0x3fu);
+    }
+    let half = BLOCK_SAMPLES * 0.5;
+    return vec4<f32>(vec3<f32>(half * voxel), (half + exp2(f32(up))) * voxel * sqrt(3.0));
 }

@@ -15,18 +15,6 @@
 @group(0) @binding(18) var<storage, read_write> descriptors: array<Descriptor>;
 @group(0) @binding(19) var<storage, read_write> bounds: array<vec4<f32>>;
 
-// Mirrors `MeshDescriptor` in kooch_render.
-struct Descriptor {
-    first_meshlet: u32,
-    meshlet_count: u32,
-    vertex_offset: u32,
-    meshlet_vertex_offset: u32,
-    meshlet_triangle_offset: u32,
-    group_base: u32,
-    group_count: u32,
-    _pad0: u32,
-}
-
 const INTERIOR: u32 = 0u;
 // A count's words: sizes, then each region's cuts, then what may hold surface.
 const CUTS_AT: u32 = 4u;
@@ -63,16 +51,6 @@ fn pop_id() -> u32 {
         return NONE;
     }
     return id;
-}
-
-// Mirrors `bounds_of` in draw.rs: the tile, grown by the coarsest leaf its seam reads.
-fn sphere(voxel: f32, near: Near) -> vec4<f32> {
-    var up = 0u;
-    for (var d = 0u; d < 26u; d++) {
-        up = max(up, (near.sides[d] >> SLOT_BITS) & 0x3fu);
-    }
-    let half = BLOCK_SAMPLES * 0.5;
-    return vec4<f32>(vec3<f32>(half * voxel), (half + exp2(f32(up))) * voxel * sqrt(3.0));
 }
 
 @compute @workgroup_size(64)

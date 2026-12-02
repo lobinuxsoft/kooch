@@ -17,6 +17,8 @@ pub(crate) struct RegionMirror {
     templates: Vec<MeshInstance>,
     /// Spheres the producer's rows left or took since the casters last read them.
     pub(crate) moved: Vec<[f32; 4]>,
+    /// The producer's GPU moved list.
+    pub(crate) list: Option<wgpu::Buffer>,
 }
 
 impl RegionMirror {
@@ -37,6 +39,7 @@ impl MeshletRenderStage {
         meshes: &mut GpuMeshes,
     ) {
         self.region.moved.extend(meshes.take_moved());
+        self.region.list = meshes.moved_list().cloned();
         let Some(size) = self.pipeline.region() else {
             self.slots.reserve(0, self.pipeline.empty_mesh());
             meshes.publish_region(None);

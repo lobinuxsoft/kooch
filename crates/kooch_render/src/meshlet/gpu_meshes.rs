@@ -43,6 +43,8 @@ pub struct GpuMeshes {
     region_ask: Option<RegionAsk>,
     region: Option<GpuRegion>,
     region_moved: Vec<[f32; 4]>,
+    /// The producer's own moved list on the GPU, `[0].x` the count (#2076).
+    region_list: Option<wgpu::Buffer>,
 }
 
 /// The region a producer fills on the GPU (#2076), and how its rows are drawn: one template row
@@ -169,6 +171,15 @@ impl GpuMeshes {
     /// shadow page cache: the CPU never sees those rows change.
     pub fn moved(&mut self, spheres: impl IntoIterator<Item = [f32; 4]>) {
         self.region_moved.extend(spheres);
+    }
+
+    /// A moved list the producer writes on the GPU, read beside [`Self::moved`]'s.
+    pub fn set_moved_list(&mut self, list: Option<wgpu::Buffer>) {
+        self.region_list = list;
+    }
+
+    pub(crate) fn moved_list(&self) -> Option<&wgpu::Buffer> {
+        self.region_list.as_ref()
     }
 
     pub(crate) fn take_moved(&mut self) -> Vec<[f32; 4]> {

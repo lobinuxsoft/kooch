@@ -324,6 +324,13 @@ impl PageRasterizer {
                 mapped_at_creation: false,
             }),
             moved_capacity: MOVED_CAPACITY,
+            produced: None,
+            nothing_moved: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("page_raster_nothing_moved"),
+                size: 16,
+                usage: storage,
+                mapped_at_creation: false,
+            }),
             scene_gen: 0,
             scene_epoch: None,
             moved_frame: None,

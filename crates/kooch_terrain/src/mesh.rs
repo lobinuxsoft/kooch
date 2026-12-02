@@ -3,8 +3,11 @@
 //! and the write pass fills those ranges in place; only the counts reach the CPU.
 
 use bytemuck::{Pod, Zeroable};
-use kooch_render::meshlet::{GpuMeshSizes, MeshDescriptor, PoolBuffers};
+#[cfg(test)]
+use kooch_render::meshlet::PoolBuffers;
+use kooch_render::meshlet::{GpuMeshSizes, MeshDescriptor};
 
+#[cfg(test)]
 use super::atlas::BlockAtlas;
 use super::{Near, TILE_SAMPLES};
 
@@ -19,6 +22,13 @@ const NETS_WGSL: &str = concat!(
 const COUNT_WGSL: &str = include_str!("../shaders/count.wgsl");
 const WRITE_WGSL: &str = include_str!("../shaders/write.wgsl");
 
+/// The count and write modules as their pipelines compile them.
+pub(crate) fn sources() -> [String; 2] {
+    let compose = |source: &str| format!("{}{NETS_WGSL}\n{source}", crate::dmc::wgsl());
+    [compose(COUNT_WGSL), compose(WRITE_WGSL)]
+}
+
+#[cfg(test)]
 /// Words the count pass gives a block: its four counts, its regions' cuts and its surface answers.
 pub(super) const COUNT_WORDS: u64 = 39;
 
@@ -32,6 +42,7 @@ pub type Cuts = [u32; 16];
 
 const _: () = assert!(TILE_SAMPLES == 18, "nets.wgsl hard-codes an 18³ tile");
 
+#[cfg(test)]
 /// What a block's mesh takes of the pool, as the count pass found it.
 pub(super) fn sizes_of(counts: [u32; 4]) -> GpuMeshSizes {
     GpuMeshSizes {
@@ -51,9 +62,11 @@ pub enum Part {
     Seam = 1,
 }
 
+#[cfg(test)]
 /// Meshes a block draws with.
 pub const PARTS: usize = 2;
 
+#[cfg(test)]
 /// The parts meshed with a freshly generated tile.
 pub const ALL_PARTS: [Part; PARTS] = [Part::Interior, Part::Seam];
 
@@ -126,6 +139,7 @@ impl WriteJob {
     }
 }
 
+#[cfg(test)]
 /// The two pipelines and the buffers a batch counts into.
 pub struct MeshPass {
     count: wgpu::ComputePipeline,
@@ -143,6 +157,7 @@ pub struct MeshPass {
     pub(super) batch: u32,
 }
 
+#[cfg(test)]
 impl MeshPass {
     /// Room to count `batch` blocks at once.
     pub fn new(device: &wgpu::Device, atlas: &BlockAtlas, batch: u32) -> Self {
@@ -285,11 +300,14 @@ impl MeshPass {
     }
 }
 
+#[cfg(test)]
 /// Where the write pass reads each sample's material (#1951). Mirrors `materials` in `write.wgsl`.
 const MATERIALS: u32 = 6;
+#[cfg(test)]
 /// Mirrors `dropped` in `write.wgsl`.
 const DROPPED: u32 = 7;
 
+#[cfg(test)]
 /// A pipeline over `nets.wgsl` + `source`: the atlas, one read-only job buffer, then `outputs`
 /// read-write buffers, and the material atlas and drop count when it `paints`.
 fn pipeline(
@@ -367,7 +385,7 @@ fn pipeline(
     (pipeline, layout)
 }
 
-fn table(device: &wgpu::Device) -> wgpu::Buffer {
+pub(crate) fn table(device: &wgpu::Device) -> wgpu::Buffer {
     use wgpu::util::DeviceExt;
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("kooch_terrain::mesh::dmc"),
@@ -376,6 +394,7 @@ fn table(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
+#[cfg(test)]
 fn atlas_entry(atlas: &BlockAtlas) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding: 0,
@@ -383,6 +402,7 @@ fn atlas_entry(atlas: &BlockAtlas) -> wgpu::BindGroupEntry<'_> {
     }
 }
 
+#[cfg(test)]
 fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
@@ -390,6 +410,7 @@ fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn counts_bytes(batch: u32) -> u64 {
     u64::from(batch) * COUNT_WORDS * 4
 }

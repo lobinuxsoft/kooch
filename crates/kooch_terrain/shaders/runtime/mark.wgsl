@@ -25,10 +25,12 @@ fn mark_main(
     let tag = nodes[x].tag;
     let p = planet_of(tag);
     let r = planet_box(p, level_of(tag), nodes[x].cell);
+    // A tile reads two voxels past its block, as `retry_within` did.
+    let pad = vec3<f32>(2.0 * level_row(p, level_of(tag)).voxel);
     var hit = false;
     for (var i = 0u; i < frame.edits; i++) {
         let b = boxes[i];
-        hit = hit || (b.planet == p && all(r.lo <= b.hi) && all(r.hi >= b.lo));
+        hit = hit || (b.planet == p && all(r.lo - pad <= b.hi) && all(r.hi + pad >= b.lo));
     }
     if (!hit) {
         return;

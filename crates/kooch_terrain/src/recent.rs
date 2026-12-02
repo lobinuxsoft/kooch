@@ -1,6 +1,6 @@
 //! The mean GPU cost of the last batches (#1935), steadier than one batch.
 
-use crate::GpuTimes;
+use crate::terrain::GpuTimes;
 
 /// Batches the mean in [`GpuTimes`] spans.
 pub const RECENT: usize = 32;

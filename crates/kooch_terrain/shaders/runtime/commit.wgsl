@@ -109,20 +109,6 @@ fn pop_draw() -> u32 {
     return d;
 }
 
-// Row `r` drawing mesh `m` at `x`'s block: a cut, so it has no motion to blur from.
-fn write_row(r: u32, x: u32, m: u32) {
-    let tag = nodes[x].tag;
-    let p = planet_of(tag);
-    var row = templates[planets[p].row_template];
-    row.transform = placed(p, level_of(tag), nodes[x].cell);
-    row.mesh_id = select(0u, m, holds_mesh(m));
-    row.flags = select(row.flags | INSTANCE_EMPTY, row.flags & ~INSTANCE_EMPTY, holds_mesh(m));
-    row.tint = r * 0x9e3779b9u;
-    instances[r] = row;
-    previous[r] = row.transform;
-    moved_row(r);
-}
-
 // What the jobs left in `fresh` becomes what it shows; true when one asked for the tile again.
 fn take_fresh(x: u32) -> bool {
     let fresh = nodes[x].fresh;

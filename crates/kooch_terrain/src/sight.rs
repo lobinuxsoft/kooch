@@ -3,7 +3,9 @@
 
 use glam::DVec3;
 
+#[cfg(test)]
 use crate::BlockKey;
+#[cfg(test)]
 use crate::lod::{Planets, bounds, nearest};
 
 /// Added to the view cone's half-angle, so turning the camera finds detail already there.
@@ -38,6 +40,7 @@ impl Cone {
         sin: 0.0,
     };
 
+    #[cfg(test)]
     /// Whether a sphere at `center` (relative to the apex) of `radius` reaches into the cone.
     fn holds(&self, center: DVec3, radius: f64) -> bool {
         let distance = center.length();
@@ -50,6 +53,7 @@ impl Cone {
     }
 }
 
+#[cfg(test)]
 /// Whether any of `planet`'s viewers can see block `key`.
 pub(crate) fn sees(planets: &Planets, key: BlockKey) -> bool {
     let planet = key.planet as usize;
@@ -66,6 +70,7 @@ pub(crate) fn sees(planets: &Planets, key: BlockKey) -> bool {
         .any(|(viewer, cone)| cone.holds(center - *viewer, radius))
 }
 
+#[cfg(test)]
 /// The order a block is meshed in, lowest first: the distance to its nearest viewer, a block out
 /// of every view after all those in one.
 pub(crate) fn urgency(planets: &Planets, key: BlockKey) -> f64 {

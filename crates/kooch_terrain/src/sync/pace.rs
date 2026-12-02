@@ -48,10 +48,6 @@ impl Clock {
 pub(super) struct Pace {
     since: Option<Instant>,
     frames: u32,
-    /// The slowest selection in the window, how many ran and what they took together.
-    choose: Duration,
-    chosen: u32,
-    choosing: Duration,
     meshed: u64,
     /// Per phase, summed over the window.
     spent: [Duration; PHASES],
@@ -78,12 +74,6 @@ pub(super) fn wanted() -> bool {
 const SCOPES: usize = 6;
 
 impl Pace {
-    pub fn chose(&mut self, took: Duration) {
-        self.choose = self.choose.max(took);
-        self.chosen += 1;
-        self.choosing += took;
-    }
-
     /// The last frame's wall clock and CPU work, from the engine's frame metrics.
     pub fn whole(&mut self, wall_ms: f32, work_ms: f32) {
         self.wall += wall_ms;
@@ -122,7 +112,6 @@ impl Pace {
             return;
         }
         if changing && wanted() {
-            let gpu = stats.gpu.map(|g| g.mean).unwrap_or_default();
             // Blocks per level, finest first: where the selection spends the pool.
             let mut levels = [0u32; 32];
             for key in held.wanted {
@@ -145,9 +134,6 @@ impl Pace {
             tracing::trace!(
                 target: "kooch_terrain",
                 frames = self.frames,
-                choose_ms = self.choose.as_secs_f32() * 1000.0,
-                chosen = self.chosen,
-                choosing_ms = per_frame(self.choosing.as_secs_f32() * 1000.0),
                 pid = std::process::id(),
                 frame_ms = per_frame(self.wall),
                 frame_worst_ms = self.slowest,
@@ -166,9 +152,6 @@ impl Pace {
                 worst = stats.worst,
                 known = held.known,
                 levels = ?&levels[..top],
-                generate_ms = gpu.generate_ms,
-                count_ms = gpu.mesh_ms,
-                write_ms = gpu.write_ms,
                 "terrain pace"
             );
         }

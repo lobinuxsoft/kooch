@@ -8,9 +8,12 @@
 @group(0) @binding(4) var<storage, read> draws: array<Draw>;
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(8) var<storage, read> levels: array<Level>;
-@group(0) @binding(19) var<storage, read> bounds: array<vec4<f32>>;
+@group(0) @binding(17) var<storage, read_write> meshes: array<Mesh>;
+@group(0) @binding(18) var<storage, read_write> descriptors: array<Descriptor>;
+@group(0) @binding(19) var<storage, read_write> bounds: array<vec4<f32>>;
 @group(0) @binding(20) var<storage, read_write> instances: array<Instance>;
 @group(0) @binding(21) var<storage, read_write> previous: array<mat4x4<f32>>;
+@group(0) @binding(22) var<storage, read> templates: array<Instance>;
 @group(0) @binding(23) var<storage, read_write> moved: array<vec4<f32>>;
 
 // First in the frame, before any row changes.
@@ -58,6 +61,43 @@ fn place_main(
             moved_row(r);
         }
     }
+}
+
+fn describe(m: u32, voxel: f32, near: Near) {
+    if (!holds_mesh(m)) {
+        return;
+    }
+    let held = meshes[m];
+    let at = select(held.first, vec4<u32>(0u), held.first == vec4<u32>(NONE));
+    descriptors[m] = Descriptor(at.w, held.sizes.w, at.x, at.y, at.z * 4u, 0u, 0u, 0u);
+    bounds[m] = sphere(voxel, near);
+}
+
+// The renderer lost the region's rows, descriptors and bounds: written again from what the runtime
+// keeps. The payload itself survives every repack.
+@compute @workgroup_size(64)
+fn republish_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let d = flat(wid, groups) * 64u + lid;
+    if ((frame.flags & F_REPUBLISH) == 0u || d >= min(frame.draws, frame.rows / 2u)) {
+        return;
+    }
+    let x = draws[d].node;
+    if (x == NONE || nodes[x].draw != d) {
+        return;
+    }
+    let tag = nodes[x].tag;
+    let voxel = levels[planet_of(tag) * LEVELS + level_of(tag)].voxel;
+    var near: Near;
+    near.cell = array<i32, 3>(nodes[x].cell.x, nodes[x].cell.y, nodes[x].cell.z);
+    near.sides = draws[d].near;
+    describe(nodes[x].shown.x, voxel, near);
+    describe(nodes[x].shown.y, voxel, near);
+    write_row(2u * d, x, nodes[x].shown.x);
+    write_row(2u * d + 1u, x, nodes[x].shown.y);
 }
 
 // Last in the frame: the count the renderer reads, and one sphere over all when the list ran out.

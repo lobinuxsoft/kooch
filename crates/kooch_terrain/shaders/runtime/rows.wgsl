@@ -1,6 +1,7 @@
 // Instance rows (#2076): draw d owns rows 2d (interior) and 2d+1 (seam). A row cut or rewritten
 // adds its sphere to the moved list, so the shadow pages it reached are drawn again.
-// Needs `frame`, `control`, `instances`, `bounds` and `moved`.
+// Needs `frame`, `control`, `nodes`, `planets`, `levels`, `instances`, `previous`, `templates`,
+// `bounds` and `moved`, and placement.wgsl.
 
 // Mirrors `MeshInstance` in kooch_render.
 struct Instance {
@@ -45,7 +46,24 @@ fn moved_row(r: u32) {
     }
 }
 
+// A row nothing shows: no layer, so every cull skips it. Mirrors `hidden` in draw/rows.rs.
 fn hide_row(r: u32) {
     moved_row(r);
     instances[r].flags |= INSTANCE_EMPTY;
+    instances[r].layers = 0u;
+}
+
+// Row `r` drawing mesh `m` at `x`'s block: a cut, so it has no motion to blur from.
+fn write_row(r: u32, x: u32, m: u32) {
+    let tag = nodes[x].tag;
+    let p = planet_of(tag);
+    var row = templates[planets[p].row_template];
+    row.transform = placed(p, level_of(tag), nodes[x].cell);
+    row.mesh_id = select(0u, m, holds_mesh(m));
+    row.flags = select(row.flags | INSTANCE_EMPTY, row.flags & ~INSTANCE_EMPTY, holds_mesh(m));
+    row.layers = select(0u, row.layers, holds_mesh(m));
+    row.tint = r * 0x9e3779b9u;
+    instances[r] = row;
+    previous[r] = row.transform;
+    moved_row(r);
 }
