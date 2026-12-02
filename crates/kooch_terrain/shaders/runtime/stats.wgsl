@@ -34,7 +34,8 @@ struct Stats {
     free_broods: u32,
     free_slots: u32,
     free_draws: u32,
-    _pad: u32,
+    // Splits and collapses kept back since the start: a new leaf got no mesh.
+    held: u32,
     // Payload elements meshes hold now.
     live: vec4<u32>,
 }
@@ -77,5 +78,6 @@ fn stats_main() {
     s.free_broods = atomicLoad(&control.brood_top);
     s.free_slots = atomicLoad(&control.slot_top);
     s.free_draws = atomicLoad(&control.draw_top);
+    s.held = atomicLoad(&control.held);
     stats[frame.frame % 3u] = s;
 }

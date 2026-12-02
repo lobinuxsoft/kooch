@@ -48,6 +48,14 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             "Meshes that found no room or failed their write. The old mesh stays drawn and the \
              block is meshed again; it should stay at 0.",
         );
+        metric_with_tooltip(
+            ui,
+            "Held (total)",
+            &stats.held.to_string(),
+            "Splits and collapses kept back because one of their new blocks got no mesh. What was \
+             drawn stays drawn and the change is tried again; it climbing every frame means the \
+             pool is full.",
+        );
         if stats.triangles > 0 {
             metric(ui, "Triangles", &stats.triangles.to_string());
         }

@@ -112,7 +112,7 @@ pub(crate) const COMMIT: Module = Module {
         PLACEMENT,
         include_str!("../../shaders/runtime/commit.wgsl"),
     ],
-    entries: &["free_main", "commit_main", "near_main"],
+    entries: &["hold_main", "free_main", "commit_main", "near_main"],
 };
 
 pub(crate) const ABORT: Module = Module {

@@ -9,7 +9,7 @@ use super::layout::{
 use super::passes::Pass;
 
 /// Every runtime entry point, in the order `Step` names them.
-pub(crate) const STEPS: [&str; 26] = [
+pub(crate) const STEPS: [&str; 27] = [
     "settle_main",
     "mark_main",
     "census_main",
@@ -29,6 +29,7 @@ pub(crate) const STEPS: [&str; 26] = [
     "alloc_main",
     "write_step_main",
     "commit_step_main",
+    "hold_main",
     "free_main",
     "commit_main",
     "near_main",
@@ -59,6 +60,7 @@ enum Step {
     Alloc,
     OpenWrite,
     OpenCommit,
+    Hold,
     Free,
     Commit,
     Near,
@@ -181,6 +183,7 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
     pass.set_bind_group(0, write, &[]);
     dispatch(&mut pass, r.args, Run::From(A_WRITE));
     step(&mut pass, Step::OpenCommit, Run::Once);
+    step(&mut pass, Step::Hold, Run::From(A_FREE));
     step(&mut pass, Step::Free, Run::From(A_FREE));
     step(&mut pass, Step::Commit, Run::From(A_COMMIT));
     step(&mut pass, Step::Near, Run::From(A_NEAR));

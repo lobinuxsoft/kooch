@@ -272,7 +272,9 @@ Choosing the blocks, generating and meshing them all run on the GPU (#2076). Eac
 uploads a few small tables and records the same list of dispatches, and never waits for the GPU: a
 jump to another planet fills in over a few frames instead of stopping one. The **Planets** section of
 the Performance tab shows how full the pool is, how many blocks its memory allows, and how many the
-last plan changed and are being meshed.
+last plan changed and are being meshed. A change of detail lands whole: when one of the new blocks
+of a split or a merge gets no mesh, the old blocks stay drawn and the change is tried again.
+**Held** counts those, **Dropped** the meshes that found no room; both should stay near 0.
 
 ## Walking on a planet the size of Earth
 

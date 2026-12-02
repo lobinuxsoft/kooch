@@ -55,6 +55,8 @@ pub struct PlanetStats {
     /// Meshes that landed since the start, and those that found no room or failed.
     pub meshed: u64,
     pub dropped: u64,
+    /// Splits and collapses kept back because a new leaf got no mesh; the old leaves stay drawn.
+    pub held: u64,
     pub triangles: u64,
     /// Over `triangles`, how full the mesher fills them (#1935).
     pub meshlets: u64,
@@ -244,6 +246,7 @@ pub fn sync_planets(resources: &mut Resources) {
         in_flight: s.jobs,
         meshed: u64::from(s.meshed),
         dropped: u64::from(s.dropped),
+        held: u64::from(s.held),
         triangles: 0,
         meshlets: 0,
         pool,

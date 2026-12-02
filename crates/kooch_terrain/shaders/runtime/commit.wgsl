@@ -1,5 +1,6 @@
 // The commit (#2076): a generation lands whole, in three passes so no dispatch both pushes and pops
 // a free list. C1 frees what leaves, C2 enters and rewrites rows, C3 records what each seam read.
+// Before them, the hold pass keeps a split or collapse whose new leaves did not all get a mesh.
 // Appended to common.wgsl, heap.wgsl, rows.wgsl and placement.wgsl.
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -27,6 +28,88 @@ fn listed() -> u32 {
 
 fn job_total() -> u32 {
     return min(atomicLoad(&control.jobs), frame.jobs);
+}
+
+// No id or no room for its mesh, or a write that did not fit.
+fn failed(j: u32) -> bool {
+    let m = job_meta[j].mesh;
+    return m == NONE || (holds_mesh(m) && job_meta[j].ok == 0u);
+}
+
+// The node whose staged split or collapse brings `x` in: past the fresh nodes, to the drawn leaf.
+fn change_root(x: u32) -> u32 {
+    var r = x;
+    for (var guard = 0u; guard < 64u; guard++) {
+        let up = nodes[r].parent;
+        if ((nodes[r].op & S_NEW) == 0u || up == NONE) {
+            break;
+        }
+        r = up;
+    }
+    return select(NONE, r, (nodes[r].op & (S_SPLIT | S_COLLAPSE)) != 0u);
+}
+
+fn hold(x: u32) {
+    let r = change_root(x);
+    if (r != NONE && (atomicOr(&nodes[r].need, NEED_HOLD) & NEED_HOLD) == 0u) {
+        atomicAdd(&control.held, 1u);
+    }
+}
+
+// Under a held split or collapse. Read in C1 only: C2 clears the roots' marks.
+fn held(x: u32) -> bool {
+    var r = x;
+    for (var guard = 0u; guard < 64u; guard++) {
+        if ((atomicLoad(&nodes[r].need) & NEED_HOLD) != 0u) {
+            return true;
+        }
+        let up = nodes[r].parent;
+        if ((nodes[r].op & (S_NEW | S_RETIRE)) == 0u || up == NONE) {
+            return false;
+        }
+        r = up;
+    }
+    return false;
+}
+
+// What the held change took goes back, as in an abort; what was drawn stays drawn.
+fn keep(x: u32) {
+    atomicOr(&nodes[x].need, NEED_HELD);
+    let op = nodes[x].op;
+    if ((op & S_SPLIT) != 0u && nodes[x].next_brood != NONE) {
+        stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = nodes[x].next_brood;
+        nodes[x].next_brood = NONE;
+    }
+    if ((op & S_SLOT) != 0u && nodes[x].slot != NONE) {
+        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
+        nodes[x].slot = NONE;
+    }
+    // Its tile went back during the plan and may be written over: the mesh stays, the tile does not.
+    if ((op & S_FREE_SLOT) != 0u) {
+        nodes[x].slot = NONE;
+        nodes[x].flags |= TILELESS;
+    }
+}
+
+// A fresh leaf that will not land drawn: a job failed, or the enter pass found it no slot.
+@compute @workgroup_size(64)
+fn hold_main(
+    @builtin(workgroup_id) wid: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) lid: u32,
+) {
+    let i = flat(wid, groups) * 64u + lid;
+    if (i < listed()) {
+        let x = lists[frame.list_g + i];
+        let op = nodes[x].op;
+        let entering = (op & S_PRESENT) != 0u && (op & (S_NEW | S_COLLAPSE)) != 0u;
+        if (entering && (op & (S_ENTER | S_SPLIT | S_EMPTY)) == 0u) {
+            hold(x);
+        }
+    }
+    if (i < job_total() && failed(i)) {
+        hold(job_meta[i].node);
+    }
 }
 
 // Whether `op` leaves its node a drawn leaf.
@@ -61,10 +144,17 @@ fn free_job(j: u32) {
     let x = job_meta[j].node;
     let part = job_meta[j].part;
     let m = job_meta[j].mesh;
-    if (m == NONE || (holds_mesh(m) && job_meta[j].ok == 0u)) {
+    let kept = held(x);
+    if (failed(j)) {
         free_mesh(m);
-        atomicOr(&nodes[x].need, NEED_RETRY);
+        if (!kept) {
+            atomicOr(&nodes[x].need, NEED_RETRY);
+        }
         atomicAdd(&control.dropped, 1u);
+        return;
+    }
+    if (kept) {
+        free_mesh(m);
         return;
     }
     atomicAdd(&control.meshed, 1u);
@@ -84,7 +174,12 @@ fn free_main(
         drain_spill(i);
     }
     if (i < listed()) {
-        free_node(lists[frame.list_g + i]);
+        let x = lists[frame.list_g + i];
+        if (held(x)) {
+            keep(x);
+        } else {
+            free_node(x);
+        }
     }
     if (i < job_total()) {
         free_job(i);
@@ -202,7 +297,14 @@ fn commit_main(
 ) {
     let i = flat(wid, groups) * 64u + lid;
     if (i < listed()) {
-        commit_node(lists[frame.list_g + i]);
+        let x = lists[frame.list_g + i];
+        let need = atomicAnd(&nodes[x].need, ~(NEED_HOLD | NEED_HELD));
+        if ((need & NEED_HELD) != 0u) {
+            // Staged ops of a held change must not read as current.
+            nodes[x].gen = 0u;
+        } else {
+            commit_node(x);
+        }
     }
     if (i < job_total()) {
         commit_seam(i);
@@ -220,9 +322,8 @@ fn near_main(
     if (j >= job_total() || job_meta[j].part != SEAM) {
         return;
     }
-    let m = job_meta[j].mesh;
     let d = nodes[job_meta[j].node].draw;
-    if (d == NONE || m == NONE || (holds_mesh(m) && job_meta[j].ok == 0u)) {
+    if (d == NONE || failed(j)) {
         return;
     }
     draws[d].near = count_jobs[j].near.sides;

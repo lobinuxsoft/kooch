@@ -57,6 +57,10 @@ const S_FREE_SLOT: u32 = 8192u;
 const NEED_SEAM: u32 = 4u;
 // A job of it failed: its tile is generated again.
 const NEED_RETRY: u32 = 8u;
+// Its split or collapse does not land this commit: set by the hold pass, read in C1.
+const NEED_HOLD: u32 = 16u;
+// Under a held change, stamped in C1 so C2 reads only its own node.
+const NEED_HELD: u32 = 32u;
 // A mesh id for a part with nothing to draw; NONE is a part whose mesh got no room.
 const EMPTY_MESH: u32 = 0xfffffffeu;
 
@@ -318,6 +322,7 @@ struct Control {
     commits: u32,
     // Slots the planets under their floor may still take, as the plan began.
     deficit: u32,
+    held: atomic<u32>,
 }
 
 // Size classes a payload array's free ranges are kept in: 1..16 exactly, then four a doubling.
