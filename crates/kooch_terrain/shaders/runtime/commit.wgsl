@@ -212,7 +212,17 @@ fn take_fresh(x: u32) -> bool {
     }
     nodes[x].shown = shown;
     nodes[x].fresh = vec2<u32>(NONE);
-    return (atomicAnd(&nodes[x].need, ~NEED_RETRY) & NEED_RETRY) != 0u;
+    return take_retry(x);
+}
+
+// An edit that caught the job in flight made what it learned old too: left fresh, an empty answer
+// is never probed again and its hole waits for the camera (#2108).
+fn take_retry(x: u32) -> bool {
+    let retry = (atomicAnd(&nodes[x].need, ~NEED_RETRY) & NEED_RETRY) != 0u;
+    if (retry && nodes[x].answer[SURFACE_WORDS] != NONE) {
+        nodes[x].answer[SURFACE_WORDS] |= ANSWER_STALE;
+    }
+    return retry;
 }
 
 fn enter(x: u32) {
@@ -265,6 +275,7 @@ fn commit_node(x: u32) {
         enter(x);
         return;
     }
+    _ = take_retry(x);
     nodes[x].flags = (nodes[x].flags | LIVE) & ~(PRESENT | STALE_TILE);
 }
 
