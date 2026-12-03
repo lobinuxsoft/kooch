@@ -50,10 +50,7 @@ impl Runtime {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::runtime"),
         });
-        let ceiling = match (meshes.usage(), meshes.region()) {
-            (Some(usage), Some(region)) => budget::ceiling(usage, region.size.sizes),
-            _ => [u32::MAX; 4],
-        };
+        let ceiling = budget::ceiling(device.limits().max_storage_buffer_binding_size);
         self.grow(device, queue, &mut encoder, count, ceiling);
         self.stamps.upload(device, queue);
         let stamps: Vec<[u32; 2]> = (0..count).map(|p| self.stamps.range(p)).collect();
@@ -74,13 +71,12 @@ impl Runtime {
             size: RegionSize {
                 rows: 2 * c.slots,
                 meshes: c.meshes,
-                sizes: self.sizes,
+                sizes: self.payload.sizes,
                 meshlets_per_mesh: self.mpm,
             },
             renderers: inputs.renderers,
         }));
-        let (Some(region), Some(pool)) = (meshes.region().cloned(), meshes.buffers().cloned())
-        else {
+        let Some(region) = meshes.region().cloned() else {
             self.edits = edits;
             return true;
         };
@@ -146,10 +142,10 @@ impl Runtime {
             flags,
             jobs: c.jobs,
             sizes: [
-                size.sizes.vertices,
-                size.sizes.meshlet_vertices,
-                size.sizes.triangle_bytes,
-                size.sizes.meshlets,
+                self.payload.sizes.vertices,
+                self.payload.sizes.meshlet_vertices,
+                self.payload.sizes.triangle_bytes,
+                self.payload.sizes.meshlets,
             ],
             list_a: lists[0],
             list_b: lists[1],
@@ -168,7 +164,7 @@ impl Runtime {
         let bound = Bound {
             buffers: &self.buffers,
             region: &region,
-            pool: &pool,
+            payload: &self.payload.buffers,
             templates: &self.templates,
             atlas: &self.atlas,
             stamps: &self.stamps,
@@ -246,6 +242,7 @@ impl Runtime {
     ) {
         let c = self.buffers.capacity;
         let mut want = c;
+        let mut sizes = self.payload.sizes;
         want.planets = c.planets.max(planets.next_power_of_two());
         if let Some(s) = self.ring.last.filter(|s| s.frame > self.grew) {
             let slots = s.slots.saturating_sub(s.free_slots);
@@ -270,10 +267,10 @@ impl Runtime {
                 want.moved = c.moved.saturating_mul(2).min(1 << 16);
             }
             let room = [
-                &mut self.sizes.vertices,
-                &mut self.sizes.meshlet_vertices,
-                &mut self.sizes.triangle_bytes,
-                &mut self.sizes.meshlets,
+                &mut sizes.vertices,
+                &mut sizes.meshlet_vertices,
+                &mut sizes.triangle_bytes,
+                &mut sizes.meshlets,
             ];
             // The heap bumps triangles in words.
             let used = [
@@ -290,6 +287,9 @@ impl Runtime {
             self.mpm = self.mpm.max(s.largest.min(MAX_MPM));
         }
         want.meshes = want.meshes.max(2 * want.slots + c.jobs);
+        if self.payload.grow(device, encoder, sizes) {
+            self.grew = self.frame;
+        }
         if want != c {
             self.buffers.grow(device, queue, encoder, want);
             self.grew = self.frame;

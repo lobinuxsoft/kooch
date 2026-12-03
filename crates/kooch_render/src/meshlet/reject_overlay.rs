@@ -173,6 +173,10 @@ impl MeshletRejectOverlay {
                     binding: 1,
                     resource: pool.meshlets.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: pool.terrain().meshlets.as_entire_binding(),
+                },
             ],
         });
         let scene_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {

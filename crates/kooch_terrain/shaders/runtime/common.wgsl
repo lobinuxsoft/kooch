@@ -477,6 +477,10 @@ fn bin_floor(b: u32) -> f32 {
     return exp2((f32(b) - 32.0) * 0.5);
 }
 
+// On a mesh's `first_meshlet`: its meshlets live in the terrain's own buffers, not the shared
+// pool's (#2078). Mirrors `TERRAIN_MESHLET` in kooch_render's meshlet_terrain.wgsl.
+const TERRAIN_MESHLET: u32 = 0x80000000u;
+
 // Mirrors `MeshDescriptor` in kooch_render.
 struct Descriptor {
     first_meshlet: u32,

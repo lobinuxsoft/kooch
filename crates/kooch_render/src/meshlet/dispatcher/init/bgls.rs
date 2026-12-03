@@ -100,7 +100,7 @@ pub(super) fn build_cull_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// Two-binding pool BGL the cull pass uses (mesh_descriptors + meshlets). Matches bindings 0-1 of
+/// Pool BGL the cull pass uses (mesh_descriptors + meshlets, then the terrain's meshlets). Matches bindings 0-1 of
 /// [`crate::meshlet::pool::GpuGlobalMeshPool::bind_group_layout`] so a single pool object can be
 /// sliced into either layout via `bind_group_with_layout`-style construction at dispatch time.
 pub(super) fn build_cull_pool_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -120,6 +120,13 @@ pub(super) fn build_cull_pool_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayou
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: read_only,
+                count: None,
+            },
+            // The terrain's meshlets (#2078).
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: read_only,
                 count: None,

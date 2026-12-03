@@ -24,6 +24,8 @@ impl GlobalMeshPool {
             mesh_count: 0,
             max_meshlets_per_mesh: 0,
             mover: None,
+            terrain: None,
+            blank: super::TerrainPayload::blank(device),
         };
         self.ceiling = device.limits().max_storage_buffer_binding_size;
         self.mark_all();
@@ -42,10 +44,10 @@ impl GpuGlobalMeshPool {
     pub fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pool: &mut GlobalMeshPool) {
         self.mesh_count = pool.mesh_count();
         self.max_meshlets_per_mesh = pool.max_meshlets_per_mesh();
-        let (moves, region) = pool.take_moves();
-        if !moves.is_empty() || region.is_some() {
+        let moves = pool.take_moves();
+        if !moves.is_empty() {
             profiling::scope!("pool: relocate");
-            self.relocate(device, queue, pool, &moves, region);
+            self.relocate(device, queue, pool, &moves);
         }
         let mut dirty = pool.take_dirty();
         let pins = {
@@ -202,10 +204,23 @@ pub struct GpuGlobalMeshPool {
     pub mesh_count: u32,
     pub max_meshlets_per_mesh: u32,
     pub(super) mover: Option<Mover>,
+    /// The terrain's payload as its producer last handed it (#2078); `blank` while there is none.
+    terrain: Option<super::TerrainPayload>,
+    blank: super::TerrainPayload,
 }
 
 impl GpuGlobalMeshPool {
-    /// What the six buffers actually hold, which is what a VRAM figure means.
+    /// What the geometry bindings read for terrain meshlets.
+    pub fn terrain(&self) -> &super::TerrainPayload {
+        self.terrain.as_ref().unwrap_or(&self.blank)
+    }
+
+    pub(crate) fn set_terrain(&mut self, payload: Option<super::TerrainPayload>) {
+        self.terrain = payload;
+    }
+
+    /// What the six buffers and the terrain's payload actually hold, which is what a VRAM figure
+    /// means. The payload is its runtime's, but nothing else reports it.
     ///
     /// 🔴 Not `GlobalMeshPool::byte_size`: the buffers carry `GROWTH` slack, so
     /// the CPU pool's size is neither what was allocated nor what is still held.
@@ -216,6 +231,10 @@ impl GpuGlobalMeshPool {
             + self.meshlet_vertices.size()
             + self.meshlet_triangles.size()
             + self.mesh_bounds.size()
+            + self
+                .terrain
+                .as_ref()
+                .map_or(0, super::TerrainPayload::bytes)
     }
 
     /// Bind-group layout: 5 storage buffers, all read-only, all visible to compute + vertex stages

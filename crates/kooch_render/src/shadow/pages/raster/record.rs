@@ -58,7 +58,13 @@ impl PageRasterizer {
             self.frame_views = 0;
         }
         self.frame_views += 1;
-        self.ensure_bound(device, page_pool, instances, &mesh_pool.meshlets, lights);
+        self.ensure_bound(
+            device,
+            page_pool,
+            instances,
+            [&mesh_pool.meshlets, &mesh_pool.terrain().meshlets],
+            lights,
+        );
         let cull_query = nested(track, "page lamp cull", encoder);
         // 1b. The lamps' shared hierarchical cull (#939) — Olsson et al.'s light/instance pre-pass,
         // then one group-coherent meshlet pass for every lamp at once.

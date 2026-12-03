@@ -7,6 +7,7 @@ mod frame;
 mod groups;
 mod layout;
 pub(crate) mod passes;
+mod payload;
 mod record;
 mod ring;
 mod run;

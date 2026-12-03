@@ -38,7 +38,10 @@ use kooch_lighting::CLUSTER_COMMON;
 use kooch_lighting::{GpuLight, LIGHT_KIND_DIRECTIONAL};
 const COMPACT: &str = include_str!("../../../shaders/page_compact.wgsl");
 const EXPAND: &str = include_str!("../../../shaders/page_expand.wgsl");
-const DEPTH: &str = include_str!("../../../shaders/page_depth.wgsl");
+const DEPTH: &str = concat!(
+    include_str!("../../../shaders/page_depth.wgsl"),
+    include_str!("../../../shaders/meshlet_terrain.wgsl"),
+);
 /// Appended to [`DEPTH`] only where `CLIP_DISTANCES` exists.
 const DEPTH_CLIPPED: &str = include_str!("../../../shaders/page_depth_clipped.wgsl");
 
@@ -227,6 +230,7 @@ pub struct PageRasterizer {
 
     expand_bgl: wgpu::BindGroupLayout,
     storage_bgl: wgpu::BindGroupLayout,
+    meshlets_bgl: wgpu::BindGroupLayout,
     expand: wgpu::ComputePipeline,
 
     depth_bgl: wgpu::BindGroupLayout,
@@ -322,7 +326,7 @@ struct Bound {
 struct BoundKeys {
     slots: wgpu::Buffer,
     instances: wgpu::Buffer,
-    descriptors: wgpu::Buffer,
+    descriptors: [wgpu::Buffer; 2],
     // 🔴 In the key because it GROWS. The lights buffer is reallocated when the scene outgrows it,
     // and a cached bind group holding the old one reads a lamp's range out of freed memory — or out
     // of a buffer that is simply somebody else's now.
@@ -577,7 +581,8 @@ use geometry::sun_frame;
 use geometry::{atlas_texture, level_clip, sun_gens, sun_span};
 pub(super) use layouts::{buffer_entry, entry, uniform_entry};
 use layouts::{
-    clear_layout, compact_layout, depth_layout, expand_layout, invalidate_layout, storage_layout,
+    clear_layout, compact_layout, depth_layout, expand_layout, invalidate_layout, meshlets_layout,
+    storage_layout,
 };
 pub use readback::{RasterReadback, SlotState};
 

@@ -48,7 +48,7 @@ pub(crate) struct Runtime {
     pub(super) uploaded: Vec<u8>,
     pub(super) frame: u32,
     pub(super) quiet: u32,
-    pub(super) sizes: GpuMeshSizes,
+    pub(super) payload: super::payload::Payload,
     pub(super) mpm: u32,
     pub(super) abort: bool,
     pub(super) edits: Vec<(u32, DVec3, DVec3)>,
@@ -149,12 +149,15 @@ impl Runtime {
             uploaded: Vec::new(),
             frame: 0,
             quiet: 0,
-            sizes: GpuMeshSizes {
-                vertices: 1 << 20,
-                meshlet_vertices: 1 << 21,
-                triangle_bytes: 1 << 23,
-                meshlets: 1 << 16,
-            },
+            payload: super::payload::Payload::new(
+                device,
+                GpuMeshSizes {
+                    vertices: 1 << 20,
+                    meshlet_vertices: 1 << 21,
+                    triangle_bytes: 1 << 23,
+                    meshlets: 1 << 16,
+                },
+            ),
             mpm: 64,
             abort: false,
             edits: Vec::new(),
@@ -265,10 +268,9 @@ impl Runtime {
         self.budget.min(self.buffers.capacity.slots)
     }
 
-    /// The newest stats read back, a few frames old.
-    /// The region's payload: bytes live meshes take, and bytes it reserves in the meshlet pool.
+    /// The region's payload: bytes live meshes take, and bytes its own buffers reserve.
     pub fn region_bytes(&self) -> [u64; 2] {
-        let s = self.sizes;
+        let s = self.payload.sizes;
         let room = [
             s.vertices,
             s.meshlet_vertices,
@@ -285,6 +287,12 @@ impl Runtime {
         [bytes(live), bytes(room)]
     }
 
+    /// The buffers the region's meshlets live in, for the renderer to bind (#2078).
+    pub fn payload(&self) -> &kooch_render::meshlet::TerrainPayload {
+        &self.payload.buffers
+    }
+
+    /// The newest stats read back, a few frames old.
     pub fn stats(&self) -> Option<RuntimeStats> {
         self.ring.last
     }

@@ -80,8 +80,6 @@ pub struct GlobalMeshPool {
     pub(super) moves: Vec<Move>,
     /// The producer's share at the front (#2076); see [`super::RegionSize`].
     pub(super) region: Option<super::RegionSize>,
-    /// The region's payload a repack owes the new buffers: a plain copy, as it never moves.
-    pub(super) region_move: Option<Move>,
     /// What each array owes the GPU since the last sync (#1558).
     pub(super) dirty: Dirty,
     /// Bytes one array may hold: the device's storage binding limit, set on upload (#1968).
@@ -110,7 +108,6 @@ impl Default for GlobalMeshPool {
             free_ids: Vec::new(),
             moves: Vec::new(),
             region: None,
-            region_move: None,
             dirty: Dirty::default(),
         }
     }
@@ -199,13 +196,6 @@ impl GlobalMeshPool {
         self.ceiling = old.ceiling;
         if let Some(region) = region {
             self.place_region(region);
-            // 🔴 The mirror's repack starts from empty buffers: a region left out of it is wiped.
-            if let (Some(_), Some(at), Some(to)) =
-                (old.region, old.slots.first(), self.slots.first())
-            {
-                let from = old.region_move.map_or(*at, |m| m.from);
-                self.region_move = Some(Move { from, to: *to });
-            }
         }
         let moved = live
             .iter()
@@ -222,8 +212,8 @@ impl GlobalMeshPool {
     }
 
     /// The moves the mirror owes since the last call.
-    pub(super) fn take_moves(&mut self) -> (Vec<Move>, Option<Move>) {
-        (std::mem::take(&mut self.moves), self.region_move.take())
+    pub(super) fn take_moves(&mut self) -> Vec<Move> {
+        std::mem::take(&mut self.moves)
     }
 
     /// One mesh lifted back out of the pool, with every offset returned to mesh-local.

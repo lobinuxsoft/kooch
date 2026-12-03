@@ -81,6 +81,10 @@ impl MeshletCull {
                     binding: 1,
                     resource: pool.meshlets.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: pool.terrain().meshlets.as_entire_binding(),
+                },
             ],
         });
         let scene_with_hi_z_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -215,6 +219,10 @@ impl MeshletCull {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: pool.meshlets.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: pool.terrain().meshlets.as_entire_binding(),
                 },
             ],
         });

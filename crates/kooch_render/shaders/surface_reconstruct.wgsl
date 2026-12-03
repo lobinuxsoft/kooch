@@ -79,12 +79,6 @@ struct PartialDerivatives {
     ddy: vec3<f32>,
 }
 
-fn fetch_local_vertex_index(byte_offset: u32) -> u32 {
-    let word_idx = byte_offset / 4u;
-    let byte_in_word = byte_offset & 3u;
-    let packed = meshlet_triangles[word_idx];
-    return (packed >> (byte_in_word * 8u)) & 0xffu;
-}
 
 fn position_world_to_clip(world: vec3<f32>) -> vec4<f32> {
     return camera.view_proj * vec4<f32>(world, 1.0);
@@ -174,26 +168,25 @@ fn calculate_world_tangent(
 }
 
 fn corner_world_position(inst: MeshInstance, global_vertex: u32) -> vec4<f32> {
-    let v = vertices[global_vertex];
+    let v = vertex_at(global_vertex);
     let local = vec4<f32>(v.position[0], v.position[1], v.position[2], 1.0);
     return inst.transform * local;
 }
 
 fn corner_world_normal(inst: MeshInstance, global_vertex: u32) -> vec3<f32> {
-    let v = vertices[global_vertex];
+    let v = vertex_at(global_vertex);
     let local = vec3<f32>(v.normal[0], v.normal[1], v.normal[2]);
     return (inst.transform * vec4<f32>(local, 0.0)).xyz;
 }
 
 fn corner_uv(global_vertex: u32) -> vec2<f32> {
-    let v = vertices[global_vertex];
+    let v = vertex_at(global_vertex);
     return vec2<f32>(v.uv[0], v.uv[1]);
 }
 
-fn global_vertex_id(desc: MeshletDescriptor, tri_idx: u32, corner: u32) -> u32 {
+fn global_vertex_id(m: u32, desc: MeshletDescriptor, tri_idx: u32, corner: u32) -> u32 {
     let byte_offset = desc.triangle_offset + tri_idx * 3u + corner;
-    let local = fetch_local_vertex_index(byte_offset);
-    return meshlet_vertices[desc.vertex_offset + local];
+    return vertex_id(m, desc.vertex_offset + corner_at(m, byte_offset));
 }
 
 /// Full attribute reconstruction for an already-decoded visibility sample. `frag_coord` is in
@@ -204,11 +197,11 @@ fn resolve_surface(visible_slot: u32, tri_idx: u32, frag_coord: vec2<f32>) -> Ve
     let meshlet_id = visible.y;
 
     let inst = instances[inst_id];
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
-    let g0 = global_vertex_id(desc, tri_idx, 0u);
-    let g1 = global_vertex_id(desc, tri_idx, 1u);
-    let g2 = global_vertex_id(desc, tri_idx, 2u);
+    let g0 = global_vertex_id(meshlet_id, desc, tri_idx, 0u);
+    let g1 = global_vertex_id(meshlet_id, desc, tri_idx, 1u);
+    let g2 = global_vertex_id(meshlet_id, desc, tri_idx, 2u);
 
     let wp0 = corner_world_position(inst, g0);
     let wp1 = corner_world_position(inst, g1);

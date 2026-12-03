@@ -1,7 +1,8 @@
 //! Bind groups (#2076), made again only when a buffer they bind was replaced: the runtime's own on
-//! growth, the pool's and the region's when the renderer moves them, the atlas when it grows.
+//! growth, the payload's when it grows, the region's when the renderer moves them, the atlas when
+//! it grows.
 
-use kooch_render::meshlet::{GpuRegion, PoolBuffers};
+use kooch_render::meshlet::{GpuRegion, TerrainPayload};
 
 use super::buffers::Buffers;
 use super::layout::{SLICE_COUNT, SLICE_GEN, SLICE_STRIDE, SLICE_WRITE};
@@ -12,7 +13,7 @@ use crate::{BlockAtlas, GeneratePass, StampBuffer};
 pub(crate) struct Bound<'a> {
     pub buffers: &'a Buffers,
     pub region: &'a GpuRegion,
-    pub pool: &'a PoolBuffers,
+    pub payload: &'a TerrainPayload,
     pub templates: &'a wgpu::Buffer,
     pub atlas: &'a BlockAtlas,
     pub stamps: &'a StampBuffer,
@@ -27,10 +28,10 @@ impl Bound<'_> {
             self.region.previous.clone(),
             self.region.descriptors.clone(),
             self.region.bounds.clone(),
-            self.pool.vertices.clone(),
-            self.pool.meshlet_vertices.clone(),
-            self.pool.meshlet_triangles.clone(),
-            self.pool.meshlets.clone(),
+            self.payload.vertices.clone(),
+            self.payload.indices.clone(),
+            self.payload.triangles.clone(),
+            self.payload.meshlets.clone(),
             self.templates.clone(),
             self.stamps.buffer().clone(),
             self.stamps.fields().clone(),
@@ -65,10 +66,10 @@ impl Bound<'_> {
             22 => self.templates,
             23 => &b.moved,
             24 => &b.heap,
-            25 => &self.pool.vertices,
-            26 => &self.pool.meshlet_vertices,
-            27 => &self.pool.meshlet_triangles,
-            28 => &self.pool.meshlets,
+            25 => &self.payload.vertices,
+            26 => &self.payload.indices,
+            27 => &self.payload.triangles,
+            28 => &self.payload.meshlets,
             29 => &b.held,
             30 => &b.stats,
             31 => &b.slices,
@@ -101,10 +102,10 @@ impl Bound<'_> {
         Some(match binding {
             0 => wgpu::BindingResource::TextureView(self.atlas.view()),
             1 => self.buffers.write_jobs.as_entire_binding(),
-            2 => self.pool.vertices.as_entire_binding(),
-            3 => self.pool.meshlet_vertices.as_entire_binding(),
-            4 => self.pool.meshlet_triangles.as_entire_binding(),
-            5 => self.pool.meshlets.as_entire_binding(),
+            2 => self.payload.vertices.as_entire_binding(),
+            3 => self.payload.indices.as_entire_binding(),
+            4 => self.payload.triangles.as_entire_binding(),
+            5 => self.payload.meshlets.as_entire_binding(),
             6 => wgpu::BindingResource::TextureView(self.atlas.material_view()),
             7 => self.buffers.scratch.as_entire_binding(),
             crate::dmc::BINDING => self.table.as_entire_binding(),

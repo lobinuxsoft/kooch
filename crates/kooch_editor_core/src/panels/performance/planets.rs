@@ -1,4 +1,4 @@
-//! What the planets' voxel terrain costs (#313): the shared pool, the GPU batches and their time.
+//! What the planets' voxel terrain costs (#313): its atlas, its mesh buffers, the GPU batches.
 
 use kooch_terrain::PlanetStats;
 
@@ -9,16 +9,23 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
         let mib = |n: u64| n as f64 / 1_048_576.0;
         let block = kooch_terrain::BLOCK_BYTES as u64;
         let (used, reserved) = (u64::from(stats.resident), u64::from(stats.capacity));
+        // Two rows, not one: both figures on a line overflow the 264 px section.
         metric_with_tooltip(
             ui,
             "Blocks",
+            &format!("{used} / {reserved}"),
+            "Voxel blocks every planet holds out of the atlas they share. A far planet gives up \
+             blocks to a near one.",
+        );
+        metric_with_tooltip(
+            ui,
+            "Atlas",
             &format!(
-                "{used} / {reserved} · {:.1} / {:.1} MiB",
+                "{:.1} / {:.1} MiB",
                 mib(used * block),
                 mib(reserved * block)
             ),
-            "Voxel blocks every planet holds out of the atlas they share, and the memory they \
-             take against what the atlas reserves. A far planet gives up blocks to a near one.",
+            "Memory the blocks take against what the atlas reserves.",
         );
         metric_with_tooltip(
             ui,
@@ -28,8 +35,7 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
                 mib(stats.region[0]),
                 mib(stats.region[1])
             ),
-            "Mesh memory the terrain's blocks take in the meshlet pool, against what its region \
-             there reserves.",
+            "Mesh memory the terrain's blocks take, against what its own buffers reserve.",
         );
         let limited = match stats.budget < stats.capacity {
             true => " · limited by mesh memory",
@@ -39,7 +45,7 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             ui,
             "Budget",
             &format!("{}{limited}", stats.budget),
-            "Blocks the shared mesh pool can hold at what a block costs right now. Dense relief \
+            "Blocks the terrain's mesh buffers can hold at what a block costs right now. Dense relief \
              costs more per block, so near this limit the ground gets coarser instead of the \
              render failing.",
         );

@@ -111,6 +111,7 @@ impl PageRasterizer {
             device,
             wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX,
         );
+        let meshlets_bgl = meshlets_layout(device);
         let expand_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("page_expand_layout"),
@@ -119,7 +120,7 @@ impl PageRasterizer {
                 // spend five of them on four buffers this pass never reads.
                 bind_group_layouts: &[
                     Some(&expand_bgl),
-                    Some(&storage_bgl),
+                    Some(&meshlets_bgl),
                     Some(&storage_bgl),
                     Some(&storage_bgl),
                 ],
@@ -343,6 +344,7 @@ impl PageRasterizer {
             draw_args_pass,
             expand_bgl,
             storage_bgl,
+            meshlets_bgl,
             expand,
             depth_bgl,
             depth,

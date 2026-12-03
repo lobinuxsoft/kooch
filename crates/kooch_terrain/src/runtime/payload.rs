@@ -1,0 +1,89 @@
+//! The terrain's payload (#2078): vertices, meshlet vertices, triangle bytes and meshlets in
+//! buffers of its own, so growing them copies the terrain and never repacks the shared pool.
+
+use kooch_render::meshlet::{GpuMeshSizes, TerrainPayload};
+
+/// Bytes per element of each array, in `GpuMeshSizes` units (triangles count bytes).
+pub(super) const STRIDES: [u64; 4] = [32, 4, 1, 112];
+
+const USAGE: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE
+    .union(wgpu::BufferUsages::COPY_SRC)
+    .union(wgpu::BufferUsages::COPY_DST);
+
+pub(super) struct Payload {
+    pub buffers: TerrainPayload,
+    /// What the buffers hold, which the heap allocates within.
+    pub sizes: GpuMeshSizes,
+}
+
+fn arrays(s: GpuMeshSizes) -> [u32; 4] {
+    [s.vertices, s.meshlet_vertices, s.triangle_bytes, s.meshlets]
+}
+
+fn buffer(device: &wgpu::Device, label: &str, elements: u32, stride: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        // A binding holds at least one record.
+        size: (u64::from(elements) * stride).max(128).next_multiple_of(4),
+        usage: USAGE,
+        mapped_at_creation: false,
+    })
+}
+
+const LABELS: [&str; 4] = [
+    "kooch_terrain::payload::vertices",
+    "kooch_terrain::payload::indices",
+    "kooch_terrain::payload::triangles",
+    "kooch_terrain::payload::meshlets",
+];
+
+impl Payload {
+    pub fn new(device: &wgpu::Device, sizes: GpuMeshSizes) -> Self {
+        let [vertices, indices, triangles, meshlets] =
+            std::array::from_fn(|a| buffer(device, LABELS[a], arrays(sizes)[a], STRIDES[a]));
+        Self {
+            buffers: TerrainPayload {
+                vertices,
+                indices,
+                triangles,
+                meshlets,
+            },
+            sizes,
+        }
+    }
+
+    /// Grows every array `sizes` asks more of, carrying its bytes: the meshes' offsets and the
+    /// heap's free lists live in them. True when a buffer was replaced.
+    pub fn grow(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        sizes: GpuMeshSizes,
+    ) -> bool {
+        let (old, new) = (arrays(self.sizes), arrays(sizes));
+        let b = &mut self.buffers;
+        let slots = [
+            &mut b.vertices,
+            &mut b.indices,
+            &mut b.triangles,
+            &mut b.meshlets,
+        ];
+        let mut grew = false;
+        for (a, slot) in slots.into_iter().enumerate() {
+            if new[a] <= old[a] {
+                continue;
+            }
+            let grown = buffer(device, LABELS[a], new[a], STRIDES[a]);
+            encoder.copy_buffer_to_buffer(slot, 0, &grown, 0, slot.size());
+            *slot = grown;
+            grew = true;
+        }
+        self.sizes = GpuMeshSizes {
+            vertices: new[0].max(old[0]),
+            meshlet_vertices: new[1].max(old[1]),
+            triangle_bytes: new[2].max(old[2]),
+            meshlets: new[3].max(old[3]),
+        };
+        grew
+    }
+}

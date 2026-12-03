@@ -43,6 +43,7 @@ struct LampKeys {
     instances: wgpu::Buffer,
     descriptors: wgpu::Buffer,
     meshlets: wgpu::Buffer,
+    terrain: wgpu::Buffer,
     bounds: wgpu::Buffer,
     counts: wgpu::Buffer,
     group_err: wgpu::Buffer,
@@ -114,8 +115,7 @@ impl LampCull {
                 buffer_entry(5, false, c),
             ],
         });
-        // Shared by the error and cull passes — eight storage buffers,
-        // which is the whole downlevel budget for the stage.
+        // Shared by the error and cull passes; nine storage buffers, within the device's target.
         let main_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lamp_main_bgl"),
             entries: &[
@@ -128,6 +128,7 @@ impl LampCull {
                 buffer_entry(8, false, c),
                 buffer_entry(9, false, c),
                 buffer_entry(10, false, c),
+                buffer_entry(12, true, c),
             ],
         });
         let pipeline = |label: &str, entry: &str, bgl: &wgpu::BindGroupLayout| {
@@ -354,6 +355,7 @@ impl LampCull {
             instances: instances.clone(),
             descriptors: mesh_pool.mesh_descriptors.clone(),
             meshlets: mesh_pool.meshlets.clone(),
+            terrain: mesh_pool.terrain().meshlets.clone(),
             bounds: mesh_pool.mesh_bounds.clone(),
             counts: visible_counts.clone(),
             group_err: self.group_err.clone(),
@@ -397,6 +399,7 @@ impl LampCull {
                     entry(8, &self.group_err),
                     entry(9, &self.survivors),
                     entry(10, visible_counts),
+                    entry(12, &keys.terrain),
                 ],
             }),
             keys,

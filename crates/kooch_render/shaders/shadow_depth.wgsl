@@ -60,12 +60,6 @@ struct MeshInstance {
 
 @group(3) @binding(0) var<storage, read> instances: array<MeshInstance>;
 
-fn fetch_local_vertex_index(byte_offset: u32) -> u32 {
-    let word_idx = byte_offset / 4u;
-    let byte_in_word = byte_offset & 3u;
-    let packed = meshlet_triangles[word_idx];
-    return (packed >> (byte_in_word * 8u)) & 0xffu;
-}
 
 /// A caster's corner from the light: where it lands, and what a transparent one's coverage reads.
 struct ShadowCorner {
@@ -78,7 +72,7 @@ fn shadow_corner(vertex_index: u32, instance_index: u32) -> ShadowCorner {
     let visible = visible_meshlets[instance_index];
     let inst_id = visible.x;
     let meshlet_id = visible.y;
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
     let triangle_idx = vertex_index / 3u;
     let corner_idx = vertex_index % 3u;
@@ -95,9 +89,9 @@ fn shadow_corner(vertex_index: u32, instance_index: u32) -> ShadowCorner {
     }
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = fetch_local_vertex_index(byte_offset);
-    let global_vertex_idx = meshlet_vertices[desc.vertex_offset + local_vertex_idx];
-    let v = vertices[global_vertex_idx];
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
+    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
+    let v = vertex_at(global_vertex_idx);
 
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world_pos = instances[inst_id].transform * vec4<f32>(pos, 1.0);

@@ -119,6 +119,6 @@ fn alloc_main(
     job.bytes = counts[base + 3u];
     job.meshlets = n.w;
     write_jobs[j] = job;
-    descriptors[m] = Descriptor(at.w, n.w, at.x, at.y, at.z * 4u, 0u, 0u, 0u);
+    descriptors[m] = Descriptor(at.w | TERRAIN_MESHLET, n.w, at.x, at.y, at.z * 4u, 0u, 0u, 0u);
     bounds[m] = sphere(job.voxel, job.near);
 }

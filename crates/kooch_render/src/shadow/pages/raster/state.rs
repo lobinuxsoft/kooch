@@ -363,13 +363,13 @@ impl PageRasterizer {
         device: &wgpu::Device,
         page_pool: &PagePool,
         instances: &wgpu::Buffer,
-        descriptors: &wgpu::Buffer,
+        descriptors: [&wgpu::Buffer; 2],
         lights: &wgpu::Buffer,
     ) {
         let keys = BoundKeys {
             slots: page_pool.slots().clone(),
             instances: instances.clone(),
-            descriptors: descriptors.clone(),
+            descriptors: descriptors.map(Clone::clone),
             lights: lights.clone(),
             visible: self
                 .culls
@@ -453,7 +453,11 @@ impl PageRasterizer {
                 .collect(),
             lamp_visible: storage("page_expand_lamp_bg", self.lamp_cull.survivors()),
             instances: storage("page_raster_instances_bg", instances),
-            descriptors: storage("page_raster_descriptors_bg", descriptors),
+            descriptors: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("page_raster_descriptors_bg"),
+                layout: &self.meshlets_bgl,
+                entries: &[entry(0, descriptors[0]), entry(1, descriptors[1])],
+            }),
             keys,
         });
     }

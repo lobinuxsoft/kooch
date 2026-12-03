@@ -76,6 +76,17 @@ struct LampCullUniform {
 @group(0) @binding(5) var<storage, read_write> lamp_args: array<u32>;
 @group(0) @binding(6) var<storage, read> lamp_mesh_descriptors: array<LampMeshDescriptor>;
 @group(0) @binding(7) var<storage, read> lamp_meshlets: array<LampMeshlet>;
+// The terrain's meshlets, held apart from the pool (#2078): a `first_meshlet` with the bit set.
+@group(0) @binding(12) var<storage, read> lamp_terrain_meshlets: array<LampMeshlet>;
+
+const LAMP_TERRAIN: u32 = 0x80000000u;
+
+fn lamp_meshlet(m: u32) -> LampMeshlet {
+    if (m & LAMP_TERRAIN) != 0u {
+        return lamp_terrain_meshlets[m & ~LAMP_TERRAIN];
+    }
+    return lamp_meshlets[m];
+}
 // `[slot * group_capacity + group]`: max parent pixel error, f32 bits.
 @group(0) @binding(8) var<storage, read_write> lamp_group_err: array<atomic<u32>>;
 // `[slot * LAMP_SURVIVORS ..]`: the lamp's packed survivors.
@@ -203,11 +214,11 @@ fn cs_lamp_err(
     if offset >= mesh.meshlet_count {
         return;
     }
-    let m = lamp_meshlets[mesh.first_meshlet + offset];
+    let m = lamp_meshlet(mesh.first_meshlet + offset);
     if m.parent_meshlet_index == 0xFFFFFFFFu || m.group_index == 0xFFFFFFFFu {
         return;
     }
-    let parent = lamp_meshlets[m.parent_meshlet_index];
+    let parent = lamp_meshlet(m.parent_meshlet_index);
     let centre = (inst.transform * vec4<f32>(parent.bounds_center, 1.0)).xyz;
     let err = lamp_pixel_error(
         parent.lod_error,
@@ -247,7 +258,7 @@ fn cs_lamp_cull(
         return;
     }
     let global_index = mesh.first_meshlet + offset;
-    let m = lamp_meshlets[global_index];
+    let m = lamp_meshlet(global_index);
     let light = lamp_lights[slot];
 
     // Group-coherent descent — mirrors `cs_cull_scene_pool_atomic`.

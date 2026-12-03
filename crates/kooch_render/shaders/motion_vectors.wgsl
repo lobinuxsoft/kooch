@@ -14,7 +14,7 @@ struct MotionUniforms {
 @group(2) @binding(1) var<uniform> motion: MotionUniforms;
 
 fn corner_previous_position(previous: mat4x4<f32>, global_vertex: u32) -> vec4<f32> {
-    let v = vertices[global_vertex];
+    let v = vertex_at(global_vertex);
     let local = vec4<f32>(v.position[0], v.position[1], v.position[2], 1.0);
     return previous * local;
 }
@@ -65,11 +65,11 @@ fn fs_motion_vectors(in: Varyings) -> @location(0) vec2<f32> {
     let inst_id = visible.x;
     let meshlet_id = visible.y;
     let inst = instances[inst_id];
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
-    let g0 = global_vertex_id(desc, tri_idx, 0u);
-    let g1 = global_vertex_id(desc, tri_idx, 1u);
-    let g2 = global_vertex_id(desc, tri_idx, 2u);
+    let g0 = global_vertex_id(meshlet_id, desc, tri_idx, 0u);
+    let g1 = global_vertex_id(meshlet_id, desc, tri_idx, 1u);
+    let g2 = global_vertex_id(meshlet_id, desc, tri_idx, 2u);
 
     let wp0 = corner_world_position(inst, g0);
     let wp1 = corner_world_position(inst, g1);

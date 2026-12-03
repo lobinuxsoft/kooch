@@ -191,7 +191,7 @@ fn run_cull_scene_pool_atomic_hi_z(thread_id: u32) {
     }
 
     let global_meshlet_idx = mesh_desc.first_meshlet + meshlet_offset;
-    let m = pool_meshlets[global_meshlet_idx];
+    let m = pool_meshlet(global_meshlet_idx);
 
     if (inst.lod_force_level >= 0) {
         if (i32(m.lod_level) != inst.lod_force_level) {
@@ -283,7 +283,7 @@ fn run_cull_pass_b(thread_id: u32) {
     let global_meshlet_idx = packed.y;
 
     let inst = instances[instance_id];
-    let m = pool_meshlets[global_meshlet_idx];
+    let m = pool_meshlet(global_meshlet_idx);
 
     let world_center = (inst.transform * vec4<f32>(m.bounds_center, 1.0)).xyz;
     if (occluded_by_hi_z_atomic(inst.transform, m.aabb_min, m.aabb_max)) {

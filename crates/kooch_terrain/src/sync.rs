@@ -151,6 +151,7 @@ pub fn sync_planets(resources: &mut Resources) {
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
+            meshes.set_payload(None);
             resources.insert(meshes);
         }
     }
@@ -242,6 +243,7 @@ pub fn sync_planets(resources: &mut Resources) {
         };
         busy = runtime.frame(&device, &queue, &mut meshes, inputs);
         meshes.set_moved_list(runtime.moved().cloned());
+        meshes.set_payload(Some(runtime.payload().clone()));
         pool = meshes.usage();
         resources.insert(meshes);
     }

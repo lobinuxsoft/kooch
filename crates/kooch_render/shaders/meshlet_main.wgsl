@@ -60,12 +60,6 @@ struct VsOut {
     @location(0) world_normal: vec3<f32>,
 }
 
-fn fetch_local_vertex_index(byte_offset: u32) -> u32 {
-    let word_idx = byte_offset / 4u;
-    let byte_in_word = byte_offset & 3u;
-    let packed = meshlet_triangles[word_idx];
-    return (packed >> (byte_in_word * 8u)) & 0xffu;
-}
 
 @vertex
 fn vs_meshlet(
@@ -73,7 +67,7 @@ fn vs_meshlet(
     @builtin(instance_index) instance_index: u32,
 ) -> VsOut {
     let meshlet_id = visible_meshlets[instance_index].y;
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
     let triangle_idx = vertex_index / 3u;
     let corner_idx = vertex_index % 3u;
@@ -89,10 +83,10 @@ fn vs_meshlet(
     }
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = fetch_local_vertex_index(byte_offset);
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
 
-    let global_vertex_idx = meshlet_vertices[desc.vertex_offset + local_vertex_idx];
-    let v = vertices[global_vertex_idx];
+    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
+    let v = vertex_at(global_vertex_idx);
 
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let nrm = vec3<f32>(v.normal[0], v.normal[1], v.normal[2]);

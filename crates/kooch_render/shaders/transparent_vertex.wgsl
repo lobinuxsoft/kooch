@@ -22,7 +22,7 @@ fn vs_forward(
 ) -> ForwardOut {
     let packed = visible_meshlets[slot];
     let inst = instances[packed.x];
-    let desc = descriptors[packed.y];
+    let desc = meshlet_at(packed.y);
     let triangle = vertex_index / 3u;
 
     var out: ForwardOut;
@@ -33,7 +33,7 @@ fn vs_forward(
         out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    let vertex = global_vertex_id(desc, triangle, vertex_index % 3u);
+    let vertex = global_vertex_id(packed.y, desc, triangle, vertex_index % 3u);
     out.position = camera.view_proj * corner_world_position(inst, vertex);
     return out;
 }

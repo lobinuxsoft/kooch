@@ -94,7 +94,7 @@ fn lod_group_max_err(instance_id: u32, meshlet_offset: u32) {
     }
 
     let global_meshlet_idx = mesh_desc.first_meshlet + meshlet_offset;
-    let m = pool_meshlets[global_meshlet_idx];
+    let m = pool_meshlet(global_meshlet_idx);
 
     // Roots and meshlets without an above-group don't contribute —
     // there's no group_max_err slot for "no group".
@@ -105,7 +105,7 @@ fn lod_group_max_err(instance_id: u32, meshlet_offset: u32) {
         return;
     }
 
-    let parent = pool_meshlets[m.parent_meshlet_index];
+    let parent = pool_meshlet(m.parent_meshlet_index);
     let world_parent_center =
         (inst.transform * vec4<f32>(parent.bounds_center, 1.0)).xyz;
     let parent_err_px =
@@ -148,7 +148,7 @@ fn cull_pool_atomic(thread_id: u32, instance_id: u32, meshlet_offset: u32) {
     }
 
     let global_meshlet_idx = mesh_desc.first_meshlet + meshlet_offset;
-    let m = pool_meshlets[global_meshlet_idx];
+    let m = pool_meshlet(global_meshlet_idx);
 
     // Per-instance LOD level lock (#467). When the editor's LOD- stack inspector spawns ghost
     // copies of an entity, each copy sets `lod_force_level >= 0` to render only its own slice of

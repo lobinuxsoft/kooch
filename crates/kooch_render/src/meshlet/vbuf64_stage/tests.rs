@@ -1,4 +1,7 @@
-const RASTER_SOURCE: &str = include_str!("../../../shaders/meshlet_vbuf64.wgsl");
+const RASTER_SOURCE: &str = concat!(
+    include_str!("../../../shaders/meshlet_vbuf64.wgsl"),
+    include_str!("../../../shaders/meshlet_terrain.wgsl"),
+);
 const CLEAR_SOURCE: &str = include_str!("../../../shaders/meshlet_clear_vbuf64.wgsl");
 
 fn validate(source: &str, label: &str) {

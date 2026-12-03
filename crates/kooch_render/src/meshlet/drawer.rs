@@ -33,7 +33,10 @@ use wgpu::util::DeviceExt;
 
 use super::dispatcher::MeshletCull;
 
-const MESHLET_SHADER_SOURCE: &str = include_str!("../../shaders/meshlet_main.wgsl");
+const MESHLET_SHADER_SOURCE: &str = concat!(
+    include_str!("../../shaders/meshlet_main.wgsl"),
+    include_str!("../../shaders/meshlet_terrain.wgsl"),
+);
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]

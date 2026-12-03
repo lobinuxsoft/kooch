@@ -34,6 +34,7 @@ impl MeshletCull {
     ) -> Arc<CullBinds> {
         let bound = [
             &pool.meshlets,
+            &pool.terrain().meshlets,
             &pool.mesh_descriptors,
             &pool.mesh_bounds,
             scene.instance_buffer(),
@@ -110,6 +111,7 @@ fn build(
             &[
                 pool.mesh_descriptors.as_entire_binding(),
                 pool.meshlets.as_entire_binding(),
+                pool.terrain().meshlets.as_entire_binding(),
             ],
         ),
         scene: group(

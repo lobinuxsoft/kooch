@@ -62,6 +62,18 @@ struct ExpandLevel {
 @group(0) @binding(7) var page_pyramid: texture_2d_array<u32>;
 
 @group(1) @binding(0) var<storage, read> descriptors: array<MeshletDescriptor>;
+
+// The terrain's meshlets, held apart from the pool (#2078): an id with the bit set.
+@group(1) @binding(1) var<storage, read> terrain_meshlets: array<MeshletDescriptor>;
+
+const TERRAIN_MESHLET: u32 = 0x80000000u;
+
+fn meshlet_at(m: u32) -> MeshletDescriptor {
+    if ((m & TERRAIN_MESHLET) != 0u) {
+        return terrain_meshlets[m & ~TERRAIN_MESHLET];
+    }
+    return descriptors[m];
+}
 @group(2) @binding(0) var<storage, read> visible_meshlets: array<vec2<u32>>;
 @group(3) @binding(0) var<storage, read> instances: array<MeshInstance>;
 
@@ -281,7 +293,7 @@ fn cs_expand(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let packed = visible_meshlets[survivor_base + gid.x];
         let inst = instances[packed.x];
-        let desc = descriptors[packed.y];
+        let desc = meshlet_at(packed.y);
         let bounds = (inst.transform * vec4<f32>(desc.bounds_center, 1.0)).xyz;
         let radius = desc.bounding_radius * transform_scale(inst.transform);
         count_scatter(level, buckets, bounds, radius);
@@ -297,7 +309,7 @@ fn cs_expand(@builtin(global_invocation_id) gid: vec3<u32>) {
     let packed = visible_meshlets[survivor_base + gid.x % meshlets];
 
     let inst = instances[packed.x];
-    let desc = descriptors[packed.y];
+    let desc = meshlet_at(packed.y);
     let bounds = (inst.transform * vec4<f32>(desc.bounds_center, 1.0)).xyz;
     let radius = desc.bounding_radius * transform_scale(inst.transform);
 

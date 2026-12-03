@@ -86,53 +86,55 @@ pub mod binding {
     pub const MESHLET_VERTICES: u32 = 1;
     pub const MESHLET_TRIANGLES: u32 = 2;
     pub const DESCRIPTORS: u32 = 3;
+    /// The terrain's payload, in the same order (#2078). `meshlet_terrain.wgsl`.
+    pub const TERRAIN_VERTICES: u32 = 4;
+    pub const TERRAIN_INDICES: u32 = 5;
+    pub const TERRAIN_TRIANGLES: u32 = 6;
+    pub const TERRAIN_MESHLETS: u32 = 7;
 }
 
 /// Builds the bind group layout that future compute / mesh shaders
 /// consume. Visibility set to compute + vertex so both culling and
 /// rasterization stages can read the same layout.
 pub fn meshlet_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let read_only = wgpu::BindingType::Buffer {
-        ty: wgpu::BufferBindingType::Storage { read_only: true },
-        has_dynamic_offset: false,
-        min_binding_size: None,
-    };
+    let entries: [wgpu::BindGroupLayoutEntry; 8] =
+        std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
+            binding: binding as u32,
+            visibility: wgpu::ShaderStages::COMPUTE
+                | wgpu::ShaderStages::VERTEX
+                | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("meshlet_bgl"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: binding::VERTICES,
-                visibility: wgpu::ShaderStages::COMPUTE
-                    | wgpu::ShaderStages::VERTEX
-                    | wgpu::ShaderStages::FRAGMENT,
-                ty: read_only,
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: binding::MESHLET_VERTICES,
-                visibility: wgpu::ShaderStages::COMPUTE
-                    | wgpu::ShaderStages::VERTEX
-                    | wgpu::ShaderStages::FRAGMENT,
-                ty: read_only,
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: binding::MESHLET_TRIANGLES,
-                visibility: wgpu::ShaderStages::COMPUTE
-                    | wgpu::ShaderStages::VERTEX
-                    | wgpu::ShaderStages::FRAGMENT,
-                ty: read_only,
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: binding::DESCRIPTORS,
-                visibility: wgpu::ShaderStages::COMPUTE
-                    | wgpu::ShaderStages::VERTEX
-                    | wgpu::ShaderStages::FRAGMENT,
-                ty: read_only,
-                count: None,
-            },
-        ],
+        entries: &entries,
+    })
+}
+
+/// The group over eight buffers in binding order.
+fn geometry_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    label: &str,
+    buffers: [&wgpu::Buffer; 8],
+) -> wgpu::BindGroup {
+    let entries: Vec<wgpu::BindGroupEntry> = buffers
+        .iter()
+        .zip(0u32..)
+        .map(|(buffer, binding)| wgpu::BindGroupEntry {
+            binding,
+            resource: buffer.as_entire_binding(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries,
     })
 }
 
@@ -143,28 +145,19 @@ pub fn meshlet_bind_group(
     layout: &wgpu::BindGroupLayout,
     mesh: &GpuMeshletMesh,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("meshlet_bg"),
+    let own = [
+        &mesh.vertices,
+        &mesh.meshlet_vertices,
+        &mesh.meshlet_triangles,
+        &mesh.descriptors,
+    ];
+    // A lone mesh has no terrain meshlet, so its own buffers fill those slots unread.
+    geometry_group(
+        device,
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: binding::VERTICES,
-                resource: mesh.vertices.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::MESHLET_VERTICES,
-                resource: mesh.meshlet_vertices.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::MESHLET_TRIANGLES,
-                resource: mesh.meshlet_triangles.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::DESCRIPTORS,
-                resource: mesh.descriptors.as_entire_binding(),
-            },
-        ],
-    })
+        "meshlet_bg",
+        std::array::from_fn(|i| own[i % 4]),
+    )
 }
 
 /// Builds the meshlet bind group from the multi-mesh [`super::pool::GpuGlobalMeshPool`] using the
@@ -174,28 +167,22 @@ pub fn pool_meshlet_bind_group(
     layout: &wgpu::BindGroupLayout,
     pool: &super::pool::GpuGlobalMeshPool,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("pool_meshlet_bg"),
+    let terrain = pool.terrain();
+    geometry_group(
+        device,
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: binding::VERTICES,
-                resource: pool.vertices.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::MESHLET_VERTICES,
-                resource: pool.meshlet_vertices.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::MESHLET_TRIANGLES,
-                resource: pool.meshlet_triangles.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: binding::DESCRIPTORS,
-                resource: pool.meshlets.as_entire_binding(),
-            },
+        "pool_meshlet_bg",
+        [
+            &pool.vertices,
+            &pool.meshlet_vertices,
+            &pool.meshlet_triangles,
+            &pool.meshlets,
+            &terrain.vertices,
+            &terrain.indices,
+            &terrain.triangles,
+            &terrain.meshlets,
         ],
-    })
+    )
 }
 
 /// The four pool buffers the meshlet bind group reads, compared by identity.
@@ -208,15 +195,24 @@ pub struct PoolKeys {
     meshlet_vertices: wgpu::Buffer,
     meshlet_triangles: wgpu::Buffer,
     meshlets: wgpu::Buffer,
+    /// The terrain's, which its producer replaces as it grows (#2078).
+    terrain: [wgpu::Buffer; 4],
 }
 
 impl PoolKeys {
     pub fn of(pool: &super::pool::GpuGlobalMeshPool) -> Self {
+        let t = pool.terrain();
         Self {
             vertices: pool.vertices.clone(),
             meshlet_vertices: pool.meshlet_vertices.clone(),
             meshlet_triangles: pool.meshlet_triangles.clone(),
             meshlets: pool.meshlets.clone(),
+            terrain: [
+                t.vertices.clone(),
+                t.indices.clone(),
+                t.triangles.clone(),
+                t.meshlets.clone(),
+            ],
         }
     }
 }

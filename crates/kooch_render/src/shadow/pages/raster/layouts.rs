@@ -54,6 +54,15 @@ pub(super) fn storage_layout(
     })
 }
 
+/// The pool's meshlets and the terrain's (#2078), which the expansion reads per pair.
+pub(super) fn meshlets_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let v = wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX;
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("page_raster_meshlets_bgl"),
+        entries: &[buffer_entry(0, true, v), buffer_entry(1, true, v)],
+    })
+}
+
 pub(super) fn compact_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let c = wgpu::ShaderStages::COMPUTE;
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
