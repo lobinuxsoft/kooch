@@ -51,7 +51,7 @@ pub const IDLE: u32 = 0;
 /// Bytes of the GPU-only records the CPU only sizes.
 pub const NODE_BYTES: u64 = 160;
 pub const DRAW_BYTES: u64 = 112;
-pub const CONTROL_BYTES: u64 = 125 * 4;
+pub const CONTROL_BYTES: u64 = 129 * 4;
 pub const HEAP_WORDS: usize = 512 + 4 + 2 + 4 + 768;
 pub const JOB_META_BYTES: u64 = 16;
 pub const MESH_BYTES: u64 = 32;
@@ -195,6 +195,9 @@ pub struct RuntimeStats {
     pub held: u32,
     /// Payload elements meshes hold now: vertices, meshlet vertices, triangle words, meshlets.
     pub live: [u32; 4],
+    /// Refusals since the start: slots, tiles, unknown, blocked, broods (#2114).
+    pub refused: [u32; 5],
+    pub _pad: [u32; 3],
 }
 
 /// The heap as it starts: every free list and the id list empty.

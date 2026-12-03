@@ -64,6 +64,8 @@ pub struct PlanetStats {
     pub pool: Option<kooch_render::meshlet::PoolUsage>,
     /// The terrain's region in the meshlet pool: bytes its meshes take, and bytes it reserves.
     pub region: [u64; 2],
+    /// Refusals since the start: slots, tiles, unknown, blocked, broods (#2114).
+    pub refused: [u32; 5],
 }
 
 /// Which active cameras the octree refines for. A game leaves it at `Every`; a host that draws a
@@ -265,6 +267,7 @@ pub fn sync_planets(resources: &mut Resources) {
         meshed: u64::from(s.meshed),
         dropped: u64::from(s.dropped),
         held: u64::from(s.held),
+        refused: s.refused,
         region: state.runtime.as_ref().map_or([0; 2], Runtime::region_bytes),
         triangles: 0,
         meshlets: 0,

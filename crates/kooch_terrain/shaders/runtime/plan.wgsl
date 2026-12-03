@@ -103,15 +103,16 @@ fn unadmit(n: u32) {
 }
 
 // Both, or neither: a slot reserved for a tile the cap refuses would leak.
-fn claim(keep: u32, slots: u32, tiles: u32) -> bool {
+// NONE when granted, else what refused it: the atlas's slots or this generation's tiles.
+fn claim(keep: u32, slots: u32, tiles: u32) -> u32 {
     if (!reserve(keep, slots)) {
-        return false;
+        return R_SLOTS;
     }
     if (!admit(tiles)) {
         unreserve(slots);
-        return false;
+        return R_TILES;
     }
-    return true;
+    return NONE;
 }
 
 // A brood from the free stack, else past the bump; NONE when the pool is full. No brood is pushed
@@ -130,8 +131,16 @@ fn pop_brood() -> u32 {
     return b;
 }
 
-fn refused(error: f32) {
+// Why a split or an entry was refused, indexing `Control.refused` (#2114).
+const R_SLOTS: u32 = 0u;
+const R_TILES: u32 = 1u;
+const R_UNKNOWN: u32 = 2u;
+const R_BLOCKED: u32 = 3u;
+const R_BROODS: u32 = 4u;
+
+fn refused(error: f32, reason: u32) {
     atomicMax(&control.worst, ordered(min(error, 3.0e38)));
+    atomicAdd(&control.refused[reason], 1u);
 }
 
 fn tally(priority: f32, tiles: u32) {
@@ -298,8 +307,9 @@ fn plan_split(x: u32, present: bool, error: f32, need: bool) {
     }
     if (present) {
         // A collapse frees seven slots: the floors do not hold it back.
-        if (!claim(0u, 1u, 1u)) {
-            refused(error);
+        let denied = claim(0u, 1u, 1u);
+        if (denied != NONE) {
+            refused(error, denied);
             nodes[x].op = S_PRESENT;
             for (var i = 0u; i < 8u; i++) {
                 push_next(b * 8u + i);
@@ -324,7 +334,7 @@ fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
     for (var i = 0u; i < 8u; i++) {
         let s = child_state(x, i);
         if (s == UNKNOWN) {
-            refused(error);
+            refused(error, R_UNKNOWN);
             return false;
         }
         if (s == SURFACE) {
@@ -333,20 +343,21 @@ fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
         }
     }
     if (blocked(x)) {
-        refused(error);
+        refused(error, R_BLOCKED);
         return false;
     }
     let slots = present - min(present, held);
     let tiles = present - min(present, credit);
-    if (!claim(kept(planet_of(nodes[x].tag)), slots, tiles)) {
-        refused(error);
+    let denied = claim(kept(planet_of(nodes[x].tag)), slots, tiles);
+    if (denied != NONE) {
+        refused(error, denied);
         return false;
     }
     let b = pop_brood();
     if (b == NONE) {
         unreserve(slots);
         unadmit(tiles);
-        refused(error);
+        refused(error, R_BROODS);
         return false;
     }
     unreserve(held - min(held, present));
@@ -404,11 +415,12 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
                 let slot = select(0u, 1u, (flags & TILELESS) != 0u);
                 // Out of the tier: splits a full atlas refuses still raise it, so an edited tile
                 // waited for the camera to move.
-                if (claim(kept(p), slot, 1u)) {
+                let denied = claim(kept(p), slot, 1u);
+                if (denied == NONE) {
                     nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u);
                     list(x);
                 } else if (ready) {
-                    refused(error);
+                    refused(error, denied);
                 }
             }
             return;
@@ -416,12 +428,13 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
         tally(prio, 1u);
         nodes[x].op = 0u;
         if (ready) {
-            if (claim(kept(p), 1u, 1u)) {
+            let denied = claim(kept(p), 1u, 1u);
+            if (denied == NONE) {
                 nodes[x].op = S_PRESENT | S_ENTER | S_SLOT;
                 list(x);
                 return;
             }
-            refused(error);
+            refused(error, denied);
         }
         return;
     }
@@ -438,7 +451,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     // Absent, its answer outdated: counted on its own, as the CPU would after merging its parent.
     if (state == UNKNOWN && visible) {
         tally(prio, 1u);
-        if (ready && claim(kept(p), 1u, 1u)) {
+        if (ready && claim(kept(p), 1u, 1u) == NONE) {
             nodes[x].op = S_PRESENT | S_ENTER | S_PROBE | S_SLOT;
             list(x);
         }
