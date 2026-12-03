@@ -225,7 +225,8 @@ fn step_main() {
     open(A_PLAN, n, 64u);
 }
 
-// The next plan's tier: the lowest priority whose work, with all above it, fits the target.
+// The next plan's tier: the lowest priority whose work, with all above it, fits the target, or
+// the top bin with work when even that one does not.
 @compute @workgroup_size(1)
 fn plan_end_main() {
     if (control.phase != PLANNING) {
@@ -235,9 +236,12 @@ fn plan_end_main() {
     var tau = 0.0;
     var sum = 0u;
     for (var b = HIST_BINS; b > 0u; b--) {
+        let above = sum;
         sum += atomicLoad(&control.hist[b - 1u]);
         if (sum > frame.target_tiles) {
-            tau = bin_floor(min(b, HIST_BINS - 1u));
+            // Over the only bin with work nothing is ready, so nothing lands and the tally never
+            // shrinks: the tier waited on itself until the camera moved (#2108). `admit` still caps.
+            tau = bin_floor(select(min(b, HIST_BINS - 1u), b - 1u, above == 0u));
             break;
         }
     }
