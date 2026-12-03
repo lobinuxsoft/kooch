@@ -250,10 +250,26 @@ impl Runtime {
             self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
             // Only while the atlas, not the pool's bytes, is what stops the ground.
             let bound = self.budget > c.slots;
-            if bound && s.worst > 1.0 && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
+            // Only a slot refusal is cured by more slots. `worst` also rises on tile, unknown and
+            // blocked refusals, and stays stale between plans: 5 of 8 steps on earth_test_100 (#2114).
+            let [room, tiles, unknown, blocked, broods] = s.refused;
+            let starved = room > self.room_refused;
+            self.room_refused = room;
+            if bound && starved && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
                     want.slots = self.atlas.capacity();
+                    tracing::info!(
+                        target: "kooch_terrain",
+                        slots = more,
+                        worst = s.worst,
+                        refused_room = room,
+                        refused_tiles = tiles,
+                        refused_unknown = unknown,
+                        refused_blocked = blocked,
+                        refused_broods = broods,
+                        "terrain atlas grew"
+                    );
                 }
             }
             let broods = s.broods.saturating_sub(s.free_broods);

@@ -140,8 +140,9 @@ The material is measured on the surface, with the slope over the finest `voxel`,
 the same at every level of detail: only how fine the pattern is changes. That costs seven generator
 calls per sample near the surface, and none for the rest. Each sample stores its layers in 4 bytes,
 twice its distance: the material atlas is 137 MiB at the starting 6144 blocks. The atlas grows a
-layer of 1024 blocks at a time when the distance rule asks for more, up to what the device's 3D
-textures hold; the block count is the rule's, not a fixed budget. On the CPU,
+layer of 1024 blocks at a time when a split finds no free slot, up to what the device's 3D textures
+hold; the block count is the rule's, not a fixed budget. A split refused for another reason (a
+generation's tile cap, a surface not answered yet) waits instead, and the parent stays drawn. On the CPU,
 `Generator::material` answers the same question at any point, for footsteps or friction.
 
 ## Stamps

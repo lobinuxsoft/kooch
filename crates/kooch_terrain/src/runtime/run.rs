@@ -54,6 +54,8 @@ pub(crate) struct Runtime {
     pub(super) edits: Vec<(u32, DVec3, DVec3)>,
     /// The frame of the last growth: stats from before it do not grow again.
     pub(super) grew: u32,
+    /// Slot refusals seen in the last readback; the atlas grows only when they rise.
+    pub(super) room_refused: u32,
     /// This frame recorded, so the moved list is this frame's.
     pub(super) recorded: bool,
     /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
@@ -162,6 +164,7 @@ impl Runtime {
             abort: false,
             edits: Vec::new(),
             grew: 0,
+            room_refused: 0,
             recorded: false,
             budget: u32::MAX,
         })
