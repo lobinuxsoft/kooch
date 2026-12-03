@@ -43,12 +43,17 @@ impl MeshletRenderStage {
         if let Some(pool) = &mut self.gpu_pool {
             pool.set_terrain(meshes.payload().cloned());
         }
+        let returned = meshes.take_returned();
         let Some(size) = self.pipeline.region() else {
             self.slots.reserve(0, self.pipeline.empty_mesh());
             meshes.publish_region(None);
             return;
         };
         let empty = self.pipeline.empty_mesh();
+        // A new producer asking the old size kept the old one's rows: it drew them over its meshes.
+        if returned {
+            self.slots.reserve(0, empty);
+        }
         let restarted = self.slots.reserve(size.rows, empty);
         if restarted {
             // The opaque rows started over: every kept one is placed again this frame.

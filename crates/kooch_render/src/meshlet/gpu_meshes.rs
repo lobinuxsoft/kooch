@@ -47,6 +47,8 @@ pub struct GpuMeshes {
     region_list: Option<wgpu::Buffer>,
     /// The region's payload, in the producer's own buffers (#2078).
     payload: Option<super::TerrainPayload>,
+    /// Set when the region is given back, until the stage sees it: an ask in the same frame hides it.
+    region_returned: bool,
 }
 
 /// The region a producer fills on the GPU (#2076), and how its rows are drawn: one template row
@@ -157,7 +159,13 @@ impl GpuMeshes {
 
     /// Asks for a region of `ask.size`; `None` gives it back. Kept until changed.
     pub fn ask_region(&mut self, ask: Option<RegionAsk>) {
+        self.region_returned |= ask.is_none() && self.region_ask.is_some();
         self.region_ask = ask;
+    }
+
+    /// Whether the region was given back since the stage last asked.
+    pub(crate) fn take_returned(&mut self) -> bool {
+        std::mem::take(&mut self.region_returned)
     }
 
     pub fn region_ask(&self) -> Option<&RegionAsk> {
