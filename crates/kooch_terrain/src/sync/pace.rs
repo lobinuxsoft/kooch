@@ -49,6 +49,7 @@ pub(super) struct Pace {
     since: Option<Instant>,
     frames: u32,
     meshed: u64,
+    refused: [u32; 5],
     /// Per phase, summed over the window.
     spent: [Duration; PHASES],
     /// The slowest frame, all phases together.
@@ -131,6 +132,11 @@ impl Pace {
                 .take(SCOPES)
                 .map(|(label, ms)| (label.as_str(), per_gpu(*ms)))
                 .collect();
+            let mut refused = stats.refused;
+            for (now, then) in refused.iter_mut().zip(self.refused) {
+                *now = now.saturating_sub(then);
+            }
+            let [room, tiles, unknown, blocked, broods] = refused;
             tracing::trace!(
                 target: "kooch_terrain",
                 frames = self.frames,
@@ -150,6 +156,11 @@ impl Pace {
                 capacity = stats.capacity,
                 budget = stats.budget,
                 worst = stats.worst,
+                refused_room = room,
+                refused_tiles = tiles,
+                refused_unknown = unknown,
+                refused_blocked = blocked,
+                refused_broods = broods,
                 known = held.known,
                 levels = ?&levels[..top],
                 "terrain pace"
@@ -158,6 +169,7 @@ impl Pace {
         *self = Self {
             since: Some(now),
             meshed: stats.meshed,
+            refused: stats.refused,
             ..Self::default()
         };
     }

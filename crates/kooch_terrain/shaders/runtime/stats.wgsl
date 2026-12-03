@@ -38,6 +38,8 @@ struct Stats {
     held: u32,
     // Payload elements meshes hold now.
     live: vec4<u32>,
+    // Refusals since the start, by reason (#2114).
+    refused: array<u32, 5>,
 }
 
 @compute @workgroup_size(1)
@@ -72,6 +74,9 @@ fn stats_main() {
         atomicLoad(&heap.live[3]),
     );
     s.ids = atomicLoad(&heap.id_bump);
+    for (var r = 0u; r < 5u; r++) {
+        s.refused[r] = atomicLoad(&control.refused[r]);
+    }
     s.broods = atomicLoad(&control.brood_bump);
     s.slots = atomicLoad(&control.slot_bump);
     s.draws = atomicLoad(&control.draw_bump);

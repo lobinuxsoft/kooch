@@ -317,7 +317,8 @@ struct Control {
     // Totals since the start, for the stats.
     meshed: atomic<u32>,
     dropped: atomic<u32>,
-    refused: atomic<u32>,
+    // Refusals by reason, indexed by the `R_*` constants in plan.wgsl (#2114).
+    refused: array<atomic<u32>, 5>,
     largest: atomic<u32>,
     resident: atomic<u32>,
     moved: atomic<u32>,
