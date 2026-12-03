@@ -14,7 +14,7 @@ struct MotionUniforms {
 @group(2) @binding(1) var<uniform> motion: MotionUniforms;
 
 fn corner_previous_position(previous: mat4x4<f32>, global_vertex: u32) -> vec4<f32> {
-    let v = vertices[global_vertex];
+    let v = vertex_at(global_vertex);
     let local = vec4<f32>(v.position[0], v.position[1], v.position[2], 1.0);
     return previous * local;
 }
