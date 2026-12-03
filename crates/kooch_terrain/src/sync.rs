@@ -109,6 +109,8 @@ pub struct PlanetTerrain {
     pub(crate) runtime: Option<Runtime>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
+    /// The scene epoch last seen; a new one restarts the runtime at its first size (#2078).
+    epoch: Option<u32>,
     pace: pace::Pace,
 }
 
@@ -145,11 +147,18 @@ pub fn sync_planets(resources: &mut Resources) {
     let Some(mut state) = resources.remove::<PlanetTerrain>() else {
         return;
     };
+    // A scene change or a Stop leaves the atlas at the old scene's peak: 226 blocks in 14336 slots.
+    let epoch = resources
+        .get::<kooch_ecs::SceneManager>()
+        .map_or(0, |m| m.epoch());
+    let renewed = state
+        .epoch
+        .replace(epoch)
+        .is_some_and(|before| before != epoch);
     // The region goes back with the runtime, never alone: the runtime's meshes and free lists live
-    // in it, and a runtime outliving it allocates over a wiped region. The roster, emptied
-    // meanwhile, sets every generator on the next one again.
-    if found.is_empty() && state.runtime.take().is_some() {
-        tracing::debug!(target: "kooch_terrain", "the runtime and its region are released");
+    // in it, and a runtime outliving it allocates over a wiped region.
+    if (found.is_empty() || renewed) && state.runtime.take().is_some() {
+        tracing::debug!(target: "kooch_terrain", renewed, "the runtime and its region are released");
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
@@ -164,8 +173,9 @@ pub fn sync_planets(resources: &mut Resources) {
         && !found.is_empty()
     {
         match Runtime::new(device, queue) {
-            Ok(runtime) => {
+            Ok(mut runtime) => {
                 tracing::debug!(target: "kooch_terrain", "the runtime starts");
+                resend(&mut runtime, device, &state.sources);
                 state.runtime = Some(runtime);
             }
             Err(why) => {
@@ -295,6 +305,19 @@ pub fn sync_planets(resources: &mut Resources) {
     }
     resources.insert(state);
     resources.insert(stats);
+}
+
+/// Gives a new runtime every generator held. The roster only sends one when a signature changes,
+/// and a planet that comes back with its old signature would find no generator.
+fn resend(runtime: &mut Runtime, device: &wgpu::Device, sources: &[Option<Arc<str>>]) {
+    for (index, source) in sources.iter().enumerate() {
+        let (Some(source), Ok(index)) = (source, u32::try_from(index)) else {
+            continue;
+        };
+        if let Err(why) = runtime.set_generator(device, index, source) {
+            tracing::error!(target: "kooch_terrain", index, "a held generator does not compile:\n{why}");
+        }
+    }
 }
 
 /// One renderer per planet index, its rows' template: what material they draw with.

@@ -142,7 +142,9 @@ calls per sample near the surface, and none for the rest. Each sample stores its
 twice its distance: the material atlas is 137 MiB at the starting 6144 blocks. The atlas grows a
 layer of 1024 blocks at a time when a split finds no free slot, up to what the device's 3D textures
 hold; the block count is the rule's, not a fixed budget. A split refused for another reason (a
-generation's tile cap, a surface not answered yet) waits instead, and the parent stays drawn. On the CPU,
+generation's tile cap, a surface not answered yet) waits instead, and the parent stays drawn. A scene
+change or the editor's Stop gives it all back: the atlas, the payload and the nodes start over at
+6144 blocks, and the planets generate again around the camera. On the CPU,
 `Generator::material` answers the same question at any point, for footsteps or friction.
 
 ## Stamps

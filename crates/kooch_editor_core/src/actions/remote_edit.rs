@@ -168,6 +168,16 @@ pub(crate) fn dispatch(resources: &mut Resources, action: &EditorAction) -> bool
 
     resources.insert(state);
 
+    // Stop puts the authored world back: what Play built is replaced, and the caches keyed by the
+    // scene epoch, the terrain's among them, start over (#2078).
+    if sent
+        && is_play_toggle
+        && !playing
+        && let Some(manager) = resources.get_mut::<kooch_ecs::SceneManager>()
+    {
+        manager.world_replaced();
+    }
+
     if sent {
         // Selecting what was just made — but only for a creation the user asked for. Undoing a
         // despawn also creates, and stealing the selection there would fight whatever they had
