@@ -135,6 +135,9 @@ impl MeshletRenderStage {
             // are available.
             gpu_timers: MeshletGpuTimers::new_disabled_for_default(),
             frames_recorded: 0,
+            pick: None,
+            pick_at: None,
+            picked: None,
             frame_bind_groups: [Vec::new(), Vec::new(), Vec::new()],
             frame_bind_groups_index: 0,
         }

@@ -245,8 +245,9 @@ authored as graphs, come with #1957; shapes from a 3D texture or a heightmap wit
 
 A planet is one entity however many blocks it shows: the blocks are drawn as instances of it, so
 they never fill the World panel or cross to the editor. Clicking its ground in the viewport selects
-the planet, and a prefab dropped on the ground lands on it, against the generator's exact surface
-rather than the block that happens to be showing.
+the planet at any distance. The view reports what it drew under the cursor, so a far click costs no
+more than a near one. A prefab dropped on the ground lands on it, against the generator's exact
+surface rather than the block that happens to be showing.
 
 Each block draws two meshes: its interior, made once from its own samples, and its seam, the shell
 that meets its neighbours. When a neighbour changes level only the seam is made again. A change goes

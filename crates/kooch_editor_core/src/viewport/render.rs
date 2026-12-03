@@ -15,6 +15,8 @@ use crate::viewport::target::ViewportTarget;
 pub(crate) struct MeshletPathInputs<'a> {
     pub stage: &'a mut MeshletRenderStage,
     pub blit: &'a MeshletBlit,
+    /// The cursor, 0..1 across the view: what the click on a planet reads back (#2110).
+    pub pick: Option<glam::Vec2>,
 }
 
 /// Renders the active scene into the viewport offscreen texture.
@@ -39,6 +41,7 @@ pub(crate) fn render_viewport(
         // FRAME's job and happens once, ahead of both views — see `render_editor_frame` (#1171).
         meshlet.stage.resize(gpu.device(), target.size());
         let camera = view_camera(resources).unwrap_or_default();
+        meshlet.stage.request_pick(meshlet.pick);
         let stats = meshlet.stage.render_with_assets_primary(
             gpu.device(),
             gpu.queue(),
@@ -50,6 +53,9 @@ pub(crate) fn render_viewport(
         // can read it next tick. Stats from a frame the meshlet stage
         // skipped (no project loaded) reset to default.
         resources.insert(stats);
+        if let Some(pick) = meshlet.stage.pick() {
+            resources.insert(pick);
+        }
         stats
     } else {
         let s = MeshletRenderStats::default();

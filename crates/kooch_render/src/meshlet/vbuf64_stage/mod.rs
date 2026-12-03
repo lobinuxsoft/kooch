@@ -12,6 +12,7 @@ pub(crate) use shader_cache::ShaderPipelines;
 mod fsr3;
 mod jitter;
 mod motion;
+mod pick;
 mod raster;
 mod sgsr2;
 mod shader_cache;
@@ -42,6 +43,8 @@ use tonemap::Tonemap;
 use upsample::ShadingUpsample;
 
 pub use jitter::{JITTER_BASE_PHASES, Jitter};
+pub(crate) use pick::Pick;
+pub use pick::{CursorPick, PickHit};
 pub use shading_rate::ShadingRate;
 
 pub(super) use compute_shade::enabled_by_environment as compute_shading_override;

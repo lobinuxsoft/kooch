@@ -7,6 +7,8 @@ pub(super) struct ViewRequests {
     pub(super) viewport: Option<(u32, u32)>,
     pub(super) game: Option<(u32, u32)>,
     pub(super) preview: Option<crate::viewport::PreviewRequest>,
+    /// The cursor over the View, 0..1 across it.
+    pub(super) pick: Option<glam::Vec2>,
 }
 
 impl Taken {
@@ -37,7 +39,7 @@ impl Taken {
         }
 
         if requests.viewport.is_some() {
-            self.render_view(resources, project_loaded);
+            self.render_view(resources, project_loaded, requests.pick);
         }
 
         if let Some(request) = requests.preview
@@ -49,13 +51,18 @@ impl Taken {
         }
     }
 
-    fn render_view(&mut self, resources: &mut Resources, project_loaded: bool) {
+    fn render_view(
+        &mut self,
+        resources: &mut Resources,
+        project_loaded: bool,
+        pick: Option<glam::Vec2>,
+    ) {
         let gpu = &self.gpu;
         // Both live for the whole session; missing means another system removed them mid-frame.
         let mut placeholder_stage;
         let placeholder_blit;
         let meshlet = match (self.meshlet_stage.as_mut(), self.meshlet_blit.as_ref()) {
-            (Some(stage), Some(blit)) => MeshletPathInputs { stage, blit },
+            (Some(stage), Some(blit)) => MeshletPathInputs { stage, blit, pick },
             _ => {
                 placeholder_stage = MeshletRenderStage::new(
                     gpu.device(),
@@ -69,6 +76,7 @@ impl Taken {
                 MeshletPathInputs {
                     stage: &mut placeholder_stage,
                     blit: &placeholder_blit,
+                    pick: None,
                 }
             }
         };

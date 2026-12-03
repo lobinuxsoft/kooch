@@ -152,9 +152,22 @@ fn cast(
             normal: (normal_matrix(to_world) * local_normal).normalize_or(Vec3::Y),
         });
     }
-    // A planet's blocks are GPU meshes with no CPU triangles: its ground answers through the
-    // generator instead (#2002).
-    for ground in kooch_terrain::ground_hits(resources, ray.origin, ray.direction) {
+    // A planet's blocks are GPU meshes with no CPU triangles (#2002). The visibility buffer says
+    // what is drawn under the cursor at any distance (#2110); the generator's march only answers
+    // where it cannot: a pick not back yet, or ground behind a mesh.
+    let forward = transform.matrix.transform_vector3(Vec3::NEG_Z);
+    let along = ray.direction.dot(forward.normalize_or_zero());
+    let grounds = match drawn(resources, cursor / viewport_size, viewport_size) {
+        Drawn::Ground(depth) if along > 1e-4 => {
+            match kooch_terrain::ground_at(resources, ray.origin, ray.direction, depth / along) {
+                Some(ground) => vec![ground],
+                None => kooch_terrain::ground_hits(resources, ray.origin, ray.direction),
+            }
+        }
+        Drawn::Sky => Vec::new(),
+        _ => kooch_terrain::ground_hits(resources, ray.origin, ray.direction),
+    };
+    for ground in grounds {
         if exclude.contains(&ground.entity) {
             continue;
         }
@@ -167,6 +180,35 @@ fn cast(
     }
     hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     hits
+}
+
+/// How far, in viewport pixels, the cursor may be from where the last pick asked, and the pick
+/// still describe it. The answer lands a few frames late; a hand at rest has not moved.
+const PICKED_SPOT: f32 = 2.0;
+
+/// What the view drew under the cursor, as far as the last pick knows.
+enum Drawn {
+    /// A planet's ground, this far along the view axis.
+    Ground(f32),
+    /// Nothing.
+    Sky,
+    /// A mesh in front, or no answer for this spot yet.
+    Unknown,
+}
+
+fn drawn(resources: &Resources, at: Vec2, viewport_size: Vec2) -> Drawn {
+    let Some(pick) = resources.get::<kooch_render::meshlet::CursorPick>() else {
+        return Drawn::Unknown;
+    };
+    let off = ((pick.at - at) * viewport_size).length();
+    if !(off <= PICKED_SPOT) {
+        return Drawn::Unknown;
+    }
+    match pick.hit {
+        None => Drawn::Sky,
+        Some(hit) if hit.region && hit.depth > 0.0 => Drawn::Ground(hit.depth),
+        Some(_) => Drawn::Unknown,
+    }
 }
 
 /// A mesh resolved to something a ray can be tested against: its box, and where its triangles are.

@@ -183,6 +183,7 @@ impl MeshletRenderStage {
         if let (Some(scopes), Some(query)) = (scopes, raster_query) {
             scopes.end(&mut encoder, query);
         }
+        self.record_pick(view_id, device, queue, &mut encoder);
 
         // 2. 🔴 Shadow pages (#866), BETWEEN the raster and the shading, which is Unreal's order and
         // the only window where both halves can be right at once.
@@ -324,6 +325,7 @@ impl MeshletRenderStage {
         // readback here does.
         self.report_page_marking(resources);
         self.report_page_raster(resources);
+        self.poll_pick();
         if let Some(slot_idx) = timer_slot {
             self.gpu_timers.submit_readback(slot_idx);
         }

@@ -30,7 +30,7 @@ use crate::roster::{Roster, Signature};
 use crate::runtime::{Inputs, Runtime};
 use crate::sight::Cone;
 use crate::stamp::Stack;
-pub use ray::{GroundHit, ground_hit_without, ground_hits};
+pub use ray::{GroundHit, ground_at, ground_hit_without, ground_hits};
 use twin::{joined, key_of, load, load_fields, load_volumes, set_generator, source, store_fields};
 
 use crate::{BARE_SPHERE, Limits, Planets, Shape, View};

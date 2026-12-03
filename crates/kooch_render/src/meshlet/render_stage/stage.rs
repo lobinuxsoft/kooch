@@ -153,4 +153,11 @@ pub struct MeshletRenderStage {
     /// that is the contact-shadow jitter (#735): without it the dither pattern is frozen into the
     /// image and reads as a texture rather than as noise.
     pub(super) frames_recorded: u32,
+
+    /// The primary view's pick pass (#2110), built on the first request.
+    pub(super) pick: Option<crate::meshlet::vbuf64_stage::Pick>,
+    /// Where the next frame of the primary view is asked about, 0..1 across it.
+    pub(super) pick_at: Option<glam::Vec2>,
+    /// The newest answer to land.
+    pub(super) picked: Option<crate::meshlet::CursorPick>,
 }

@@ -40,6 +40,7 @@ mod config;
 mod frame;
 mod helpers;
 mod new;
+mod pick;
 mod stage;
 mod stats;
 mod view_targets;

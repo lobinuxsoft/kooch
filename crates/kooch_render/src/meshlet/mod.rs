@@ -88,7 +88,7 @@ pub use surface::{SurfaceHit, base_triangles, ray_hit, support};
 pub use system::{MESH_MAX_AGE, MeshletPipeline, instance_at_origin};
 pub use trim::{AlphaTrim, TRIM_SIDE};
 pub(crate) use vbuf64_stage::ShaderPipelines;
-pub use vbuf64_stage::{JITTER_BASE_PHASES, Jitter, ShadingRate, Vbuf64Stage};
+pub use vbuf64_stage::{CursorPick, JITTER_BASE_PHASES, Jitter, PickHit, ShadingRate, Vbuf64Stage};
 
 /// `KOOCH_COMPUTE_SHADING`, when it says anything. See
 /// [`crate::quality`] for why the variable outranks the settings asset.
