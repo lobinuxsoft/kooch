@@ -206,6 +206,7 @@ pub(crate) fn editor_render_system(resources: &mut Resources) {
         viewport: None,
         game: None,
         preview: None,
+        pick: None,
     };
     let mut input_owner = crate::input_focus::InputOwner::default();
     let mut game_clicked = false;
@@ -424,6 +425,11 @@ pub(crate) fn editor_render_system(resources: &mut Resources) {
     apply_viewport_edits(resources, &mut taken.overlay, viewport_input, &mut actions);
     stages.input_ms = crate::perf::ms_since(input_start);
 
+    requests.pick = viewport_input.and_then(|input| {
+        let size = input.viewport_size;
+        let cursor = input.cursor_local?;
+        (size.x >= 1.0 && size.y >= 1.0).then(|| cursor / size)
+    });
     let viewport_start = std::time::Instant::now();
     {
         profiling::scope!("editor: views");

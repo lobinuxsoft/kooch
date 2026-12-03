@@ -2,12 +2,12 @@
 //! triangles, so the ray is tested against the generator's CPU twin: the same SDF the blocks are
 //! meshed from, exact rather than at the level a block happens to show.
 
-use glam::{DVec3, Mat3, Vec3};
+use glam::{DMat3, DVec3, Mat3, Vec3};
 use kooch_core::resource::Resources;
 use kooch_ecs::Entity;
 use kooch_ecs::hierarchy::WorldOrigin;
 
-use super::{PlanetTerrain, gather};
+use super::{Found, PlanetTerrain, gather};
 use crate::eval::Generator;
 use crate::lod::{Shape, voxel_size};
 use crate::stamp::Stack;
@@ -72,13 +72,9 @@ fn hits(
         else {
             continue;
         };
-        // In f64 from the planet's own cell: narrowed, the centre a radius away snaps by metres.
-        let centre = planet.at - origin.from(Some(&planet.cell));
-        let basis = Mat3::from_mat4(planet.world).as_dmat3();
-        if !(basis.determinant().abs() > 1e-12) {
+        let Some((centre, to_local)) = local_frame(&planet, origin) else {
             continue;
-        }
-        let to_local = basis.inverse();
+        };
         let ray = Ray {
             from: to_local * (start.as_dvec3() - centre),
             along: to_local * direction.as_dvec3(),
@@ -121,6 +117,83 @@ fn hits(
     hits
 }
 
+/// The planet whose ground a drawn pixel shows `distance` along the ray (#2110): the visibility
+/// buffer tells ground and how far, not whose. Of the planets whose relief holds the point, the one
+/// whose surface passes nearest it, struck where its exact surface is.
+pub fn ground_at(
+    resources: &Resources,
+    start: Vec3,
+    direction: Vec3,
+    distance: f32,
+) -> Option<GroundHit> {
+    let state = resources.get::<PlanetTerrain>()?;
+    let origin = WorldOrigin::get(resources);
+    let mut best: Option<(f64, GroundHit)> = None;
+    for planet in gather(resources) {
+        let Some(index) = state.roster.index_of(planet.entity) else {
+            continue;
+        };
+        let i = index as usize;
+        let (Some(Some(generator)), Some(shape), Some(stack)) = (
+            state.generators.get(i),
+            state.planets.shape.get(i),
+            state.stacks.get(i),
+        ) else {
+            continue;
+        };
+        let Some((centre, to_local)) = local_frame(&planet, origin) else {
+            continue;
+        };
+        let ray = Ray {
+            from: to_local * (start.as_dvec3() - centre),
+            along: to_local * direction.as_dvec3(),
+        };
+        let local = ray.at(f64::from(distance));
+        let planet_ray = PlanetRay {
+            generator,
+            stack,
+            shape,
+            index,
+        };
+        if local.length() > planet_ray.reach() {
+            continue;
+        }
+        let Some(gap) = planet_ray.sample(local).map(f64::abs) else {
+            continue;
+        };
+        if best.as_ref().is_some_and(|(nearest, _)| *nearest <= gap) {
+            continue;
+        }
+        // The drawn block lies within a few of its voxels of the exact surface: a prefab dropped
+        // there lands on the generator's ground, not on the level showing.
+        let t = f64::from(distance);
+        let slack = 4.0 * planet_ray.drawn_voxel(t * ray.along.length());
+        let t = planet_ray
+            .cross(ray, (t - slack).max(0.0), t + slack)
+            .unwrap_or(t);
+        let normal = (to_local.transpose() * planet_ray.gradient(ray.at(t))).as_vec3();
+        let hit = GroundHit {
+            entity: planet.entity,
+            distance: t as f32,
+            normal: normal.normalize_or(Vec3::Y),
+        };
+        best = Some((gap, hit));
+    }
+    best.map(|(_, hit)| hit)
+}
+
+/// The planet's centre from the world origin and the map into its own space; `None` when its
+/// transform has collapsed.
+fn local_frame(planet: &Found, origin: WorldOrigin) -> Option<(DVec3, DMat3)> {
+    // In f64 from the planet's own cell: narrowed, the centre a radius away snaps by metres.
+    let centre = planet.at - origin.from(Some(&planet.cell));
+    let basis = Mat3::from_mat4(planet.world).as_dmat3();
+    if !(basis.determinant().abs() > 1e-12) {
+        return None;
+    }
+    Some((centre, basis.inverse()))
+}
+
 #[derive(Clone, Copy)]
 struct Ray {
     from: DVec3,
@@ -156,15 +229,8 @@ impl PlanetRay<'_> {
     /// there: at a fixed voxel, a ray to a far hill on an Earth-sized planet ran out of budget.
     fn first(&self, ray: Ray) -> Option<f64> {
         let (near, far) = self.span(ray)?;
-        let voxel = voxel_size(self.shape, 0);
         let speed = ray.along.length();
-        // Level L reaches lod_distance · 2^L: ground `d` away shows voxels of
-        // voxel · d / lod_distance or coarser, and nothing finer needs finding.
-        let ring = self.shape.lod_distance;
-        let leaf = |t: f64| match ring > 0.0 {
-            true => voxel * (t * speed / ring).max(1.0),
-            false => voxel,
-        };
+        let leaf = |t: f64| self.drawn_voxel(t * speed);
         let mut stack = vec![(near, far)];
         let mut spent = 0;
         while let Some((a, b)) = stack.pop() {
@@ -197,7 +263,7 @@ impl PlanetRay<'_> {
 
     /// The part of the ray inside the planet's highest relief, from no earlier than its start.
     fn span(&self, ray: Ray) -> Option<(f64, f64)> {
-        let reach = crate::lod::bounding(self.shape) + voxel_size(self.shape, 0);
+        let reach = self.reach();
         let a = ray.along.length_squared();
         let b = ray.from.dot(ray.along);
         let c = ray.from.length_squared() - reach * reach;
@@ -208,6 +274,21 @@ impl PlanetRay<'_> {
         let root = disc.sqrt();
         let (near, far) = ((-b - root) / a, (-b + root) / a);
         (far > 0.0).then_some((near.max(0.0), far))
+    }
+
+    /// The voxel ground `distance` away is drawn with, or coarser. Level L reaches
+    /// lod_distance · 2^L, so nothing finer needs finding there.
+    fn drawn_voxel(&self, distance: f64) -> f64 {
+        let voxel = voxel_size(self.shape, 0);
+        match self.shape.lod_distance > 0.0 {
+            true => voxel * (distance / self.shape.lod_distance).max(1.0),
+            false => voxel,
+        }
+    }
+
+    /// The radius the planet's highest relief stays inside, in its own space.
+    fn reach(&self) -> f64 {
+        crate::lod::bounding(self.shape) + voxel_size(self.shape, 0)
     }
 
     /// Where the SDF changes sign from outside to inside between `a` and `b`, bisected; `a` itself

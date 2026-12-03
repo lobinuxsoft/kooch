@@ -63,8 +63,8 @@ pub use stamp::{
     SHAPE_CONE, SHAPE_FIELD, SHAPE_SPHERE, SHAPE_TORUS, Stamp, StampBuffer, frame as stamp_frame,
 };
 pub use sync::{
-    GroundHit, PlanetStats, PlanetTerrain, PlanetViewers, ground_hit_without, ground_hits,
-    sync_planets,
+    GroundHit, PlanetStats, PlanetTerrain, PlanetViewers, ground_at, ground_hit_without,
+    ground_hits, sync_planets,
 };
 #[cfg(test)]
 pub(crate) use terrain::{CountedBlock, Pipeline};
