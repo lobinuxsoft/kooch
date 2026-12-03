@@ -467,7 +467,10 @@ fn a_lamp_reads_its_pages_without_a_cube_slot() {
     );
 
     // 🔴 And the reader agrees with the writer on depth, ALONG THE MAJOR AXIS. Two claims in one.
-    let depth = include_str!("../../../shaders/page_depth.wgsl");
+    let depth = concat!(
+        include_str!("../../../shaders/page_depth.wgsl"),
+        include_str!("../../../shaders/meshlet_terrain.wgsl"),
+    );
     assert!(
         depth.contains("page_clip_w("),
         "the lamp draw stopped handing the rasteriser a w; its triangles are being \

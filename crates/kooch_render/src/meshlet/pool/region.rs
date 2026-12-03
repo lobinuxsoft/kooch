@@ -1,16 +1,12 @@
-//! A producer's share of the pool that the GPU fills (#2076): mesh ids `0..meshes` and the first
-//! `sizes` of every payload array. A repack lays it out first, so it never moves and its
-//! descriptors, bounds and payload stay where the GPU wrote them.
+//! A producer's share of the pool that the GPU fills (#2076): mesh ids `0..meshes`, laid out first
+//! by a repack so they never move. Its payload is the terrain's own buffers (#2078), so `sizes`
+//! is what those hold, and only bounds the cull.
 
-use bytemuck::Zeroable;
-
-use crate::mesh::MeshVertex;
-use crate::meshlet::asset::MeshletDescriptor;
 use crate::meshlet::dispatcher::CULL_CHUNK_MESHLETS;
 use crate::meshlet::scene::MeshInstance;
 
 use super::gpu_owned::GpuMeshSizes;
-use super::pool::{GlobalMeshPool, take};
+use super::pool::GlobalMeshPool;
 use super::slots::{Slot, Span};
 
 /// How much of the pool and of the instance rows a producer holds.
@@ -55,50 +51,23 @@ impl GlobalMeshPool {
         (meshlets.max(1), chunked.max(1))
     }
 
-    /// Lays `size` out at the front of this pool, which must be empty: id 0 holds the payload,
-    /// the other ids hold none, and every one is GPU-owned so no CPU sync writes it.
+    /// Lays `size`'s ids out at the front of this pool, which must be empty. Every one is
+    /// GPU-owned, so no CPU sync writes it; the payload lives in the terrain's own buffers (#2078).
     pub(super) fn place_region(&mut self, size: RegionSize) {
         debug_assert!(self.mesh_descriptors.is_empty(), "the region goes first");
-        let payload = Slot {
-            vertices: take(
-                &mut self.free_vertices,
-                &mut self.vertices,
-                size.sizes.vertices as usize,
-                MeshVertex::zeroed(),
-            ),
-            meshlet_vertices: take(
-                &mut self.free_meshlet_vertices,
-                &mut self.meshlet_vertices,
-                size.sizes.meshlet_vertices as usize,
-                0,
-            ),
-            triangles: take(
-                &mut self.free_triangles,
-                &mut self.meshlet_triangles,
-                size.sizes.triangle_bytes as usize,
-                0,
-            ),
-            meshlets: take(
-                &mut self.free_meshlets,
-                &mut self.meshlets,
-                size.sizes.meshlets as usize,
-                MeshletDescriptor::zeroed(),
-            ),
-            groups: Span::default(),
-            live: true,
-            gpu: true,
-        };
-        for id in 0..size.meshes {
+        for _ in 0..size.meshes {
             let at = self.next_id() as usize;
-            self.slots[at] = match id {
-                0 => payload,
-                _ => Slot {
-                    live: true,
-                    gpu: true,
-                    ..Slot::default()
-                },
+            self.slots[at] = Slot {
+                live: true,
+                gpu: true,
+                ..Slot::default()
             };
         }
+        self.region = Some(size);
+    }
+
+    /// Takes the region's new payload sizes in place: its ids stay where they are.
+    pub(crate) fn resize_region(&mut self, size: RegionSize) {
         self.region = Some(size);
     }
 

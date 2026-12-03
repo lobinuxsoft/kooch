@@ -8,7 +8,10 @@ pub const RESOLVE_MATERIAL_DEPTH_SHADER: &str =
 /// Geometry bindings + barycentric attribute reconstruction, shared by
 /// BOTH shading paths (the R64 two-pass fragment route and the R32
 /// compute deferred). Prepended in Rust; WGSL has no `#include`.
-pub const SURFACE_RECONSTRUCT_SHADER: &str = include_str!("../../shaders/surface_reconstruct.wgsl");
+pub const SURFACE_RECONSTRUCT_SHADER: &str = concat!(
+    include_str!("../../shaders/surface_reconstruct.wgsl"),
+    include_str!("../../shaders/meshlet_terrain.wgsl"),
+);
 
 /// The R64 path's visibility-buffer read: the 64-bit storage binding, the frame uniforms, and
 /// `resolve_vertex_output`. Pairs with [`SURFACE_RECONSTRUCT_SHADER`], which owns everything

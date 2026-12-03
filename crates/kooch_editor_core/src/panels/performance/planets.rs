@@ -28,8 +28,7 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
                 mib(stats.region[0]),
                 mib(stats.region[1])
             ),
-            "Mesh memory the terrain's blocks take in the meshlet pool, against what its region \
-             there reserves.",
+            "Mesh memory the terrain's blocks take, against what its own buffers reserve.",
         );
         let limited = match stats.budget < stats.capacity {
             true => " · limited by mesh memory",

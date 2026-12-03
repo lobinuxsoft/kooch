@@ -10,7 +10,10 @@ use crate::meshlet::scene::MeshletScene;
 
 use super::CameraUbo;
 
-const SHADER_SOURCE: &str = include_str!("../../../shaders/meshlet_vbuf64.wgsl");
+const SHADER_SOURCE: &str = concat!(
+    include_str!("../../../shaders/meshlet_vbuf64.wgsl"),
+    include_str!("../../../shaders/meshlet_terrain.wgsl"),
+);
 
 pub(super) struct Vbuf64Rasterizer {
     /// Bind groups kept between frames (#1869).

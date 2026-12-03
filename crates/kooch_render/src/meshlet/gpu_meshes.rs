@@ -45,6 +45,8 @@ pub struct GpuMeshes {
     region_moved: Vec<[f32; 4]>,
     /// The producer's own moved list on the GPU, `[0].x` the count (#2076).
     region_list: Option<wgpu::Buffer>,
+    /// The region's payload, in the producer's own buffers (#2078).
+    payload: Option<super::TerrainPayload>,
 }
 
 /// The region a producer fills on the GPU (#2076), and how its rows are drawn: one template row
@@ -180,6 +182,15 @@ impl GpuMeshes {
 
     pub(crate) fn moved_list(&self) -> Option<&wgpu::Buffer> {
         self.region_list.as_ref()
+    }
+
+    /// The buffers the region's meshlets live in, current this frame: a grown one replaces them.
+    pub fn set_payload(&mut self, payload: Option<super::TerrainPayload>) {
+        self.payload = payload;
+    }
+
+    pub(crate) fn payload(&self) -> Option<&super::TerrainPayload> {
+        self.payload.as_ref()
     }
 
     pub(crate) fn take_moved(&mut self) -> Vec<[f32; 4]> {

@@ -14,7 +14,9 @@ pub(super) const TARGET_MAX_BIND_GROUPS: u32 = 6;
 /// The scene-pool atomic cull pipeline already binds 8 storage buffers (params + visible IDs +
 /// count + 2 pool descriptors + instances + group_max_err + reject_reasons). #454.6 adds a 9th for
 /// per-stage cull survivor counts. wgpu's default `max_storage_buffers_per_shader_stage` is 8.
-pub(super) const TARGET_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 16;
+/// The shared geometry group holds 8 since the terrain's payload got its own buffers (#2078), and
+/// the compute shading layout alone reaches 14.
+pub(super) const TARGET_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 24;
 
 /// The largest a SINGLE buffer may be, and the largest a single storage BINDING may be. Both are
 /// wgpu's conservative defaults, restated here on purpose.

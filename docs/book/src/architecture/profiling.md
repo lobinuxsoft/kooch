@@ -291,7 +291,7 @@ show this — the self-time column in the tree is what makes it obvious.
 
 | Owner | `device_bytes()` covers |
 |---|---|
-| `MeshletRenderStage` | every view's attachments, Hi-Z pyramids (live and retired), that view's cull buffers, the scene's instance mirror, the mesh pool's six buffers, the classic shadow atlas and cube array, the page table, and the page atlas |
+| `MeshletRenderStage` | every view's attachments, Hi-Z pyramids (live and retired), that view's cull buffers, the scene's instance mirror, the mesh pool's six buffers and the terrain's payload (#2078), the classic shadow atlas and cube array, the page table, and the page atlas |
 | `MaterialPipeline` | every uploaded texture with its mips, the three fallbacks, and the pool's two buffers |
 | `TargetPool` | whatever plugin passes allocated through it |
 

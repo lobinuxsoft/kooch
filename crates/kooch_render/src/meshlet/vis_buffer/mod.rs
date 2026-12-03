@@ -9,7 +9,10 @@ use wgpu::util::DeviceExt;
 
 use super::dispatcher::MeshletCull;
 
-const SHADER_SOURCE: &str = include_str!("../../../shaders/meshlet_vbuf.wgsl");
+const SHADER_SOURCE: &str = concat!(
+    include_str!("../../../shaders/meshlet_vbuf.wgsl"),
+    include_str!("../../../shaders/meshlet_terrain.wgsl"),
+);
 
 /// Visibility-buffer texture format. R32Uint = one packed id per pixel.
 pub const VISIBILITY_BUFFER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;

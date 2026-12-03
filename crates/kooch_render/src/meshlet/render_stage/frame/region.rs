@@ -40,6 +40,9 @@ impl MeshletRenderStage {
     ) {
         self.region.moved.extend(meshes.take_moved());
         self.region.list = meshes.moved_list().cloned();
+        if let Some(pool) = &mut self.gpu_pool {
+            pool.set_terrain(meshes.payload().cloned());
+        }
         let Some(size) = self.pipeline.region() else {
             self.slots.reserve(0, self.pipeline.empty_mesh());
             meshes.publish_region(None);

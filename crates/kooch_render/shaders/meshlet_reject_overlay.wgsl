@@ -78,6 +78,18 @@ struct SceneCullParams {
 @group(1) @binding(0) var<storage, read> mesh_descriptors: array<PoolMeshDescriptor>;
 @group(1) @binding(1) var<storage, read> meshlets: array<PoolMeshletDescriptor>;
 
+// The terrain's meshlets, held apart from the pool (#2078): an id with the bit set.
+@group(1) @binding(2) var<storage, read> terrain_meshlets: array<PoolMeshletDescriptor>;
+
+const TERRAIN_MESHLET: u32 = 0x80000000u;
+
+fn meshlet_at(m: u32) -> PoolMeshletDescriptor {
+    if ((m & TERRAIN_MESHLET) != 0u) {
+        return terrain_meshlets[m & ~TERRAIN_MESHLET];
+    }
+    return meshlets[m];
+}
+
 @group(2) @binding(0) var<storage, read> instances: array<MeshInstance>;
 @group(2) @binding(1) var<uniform> scene_params: SceneCullParams;
 
@@ -187,7 +199,7 @@ fn cs_reject_overlay(
         return;
     }
 
-    let m = meshlets[mesh_desc.first_meshlet + meshlet_offset];
+    let m = meshlet_at(mesh_desc.first_meshlet + meshlet_offset);
 
     // Project all 8 AABB corners through the instance transform + view_proj.
     var corners: array<vec3<f32>, 8> = array<vec3<f32>, 8>(

@@ -16,7 +16,10 @@ use super::point::{CUBE_FACES, PointShadowDraw};
 /// behind the cascades and the spots.
 const POINT_UBO_BASE: usize = CASCADE_COUNT + kooch_lighting::MAX_SPOT_SHADOWS;
 
-const SHADER_SOURCE: &str = include_str!("../../shaders/shadow_depth.wgsl");
+const SHADER_SOURCE: &str = concat!(
+    include_str!("../../shaders/shadow_depth.wgsl"),
+    include_str!("../../shaders/meshlet_terrain.wgsl"),
+);
 /// Appended to [`SHADER_SOURCE`] for the transparent casters' variant (#1224).
 const ALPHA_SOURCE: &str = include_str!("../../shaders/shadow_depth_alpha.wgsl");
 

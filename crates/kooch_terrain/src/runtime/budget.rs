@@ -1,9 +1,7 @@
-//! What the meshlet pool's bindings leave the runtime (#1968, #2076): the region grows only into
-//! what the other meshes leave, and the plan holds no more blocks than those bytes allow.
+//! What a binding holds of the terrain's payload (#1968, #2076, #2078): each array grows to `FILL` of
+//! it, and the plan holds no more blocks than those bytes allow.
 
-use kooch_render::meshlet::{GpuMeshSizes, PoolUsage};
-
-/// Share of each binding the region may fill; the rest absorbs a regeneration holding two meshes
+/// Share of each binding the payload may fill; the rest absorbs a regeneration holding two meshes
 /// per block, and blocks denser than the mean.
 const FILL: f64 = 0.85;
 
@@ -11,17 +9,11 @@ const FILL: f64 = 0.85;
 /// triangle words, meshlets. Mirrors `VERTEX_FLOATS` and `MESHLET_WORDS` in heap.wgsl.
 pub(super) const ELEMENT_BYTES: [u64; 4] = [32, 4, 4, 112];
 
-fn arrays(s: GpuMeshSizes) -> [u32; 4] {
-    [s.vertices, s.meshlet_vertices, s.triangle_bytes, s.meshlets]
-}
-
-/// Per payload array, the most the region may hold: `FILL` of its binding, less the other meshes.
-pub(super) fn ceiling(usage: PoolUsage, region: GpuMeshSizes) -> [u32; 4] {
-    let (used, room, region) = (arrays(usage.used), arrays(usage.room), arrays(region));
-    std::array::from_fn(|a| {
-        let others = used[a].saturating_sub(region[a]);
-        ((f64::from(room[a]) * FILL) as u32).saturating_sub(others)
-    })
+/// Per payload array, the most it may hold under a binding of `limit` bytes, in the units of
+/// `GpuMeshSizes` (triangles in bytes).
+pub(super) fn ceiling(limit: u64) -> [u32; 4] {
+    let room = (limit as f64 * FILL) as u64;
+    super::payload::STRIDES.map(|bytes| (room / bytes).min(u64::from(u32::MAX)) as u32)
 }
 
 /// Blocks whose meshes fit `ceiling` at what the `resident` ones hold now (`live`, in elements).

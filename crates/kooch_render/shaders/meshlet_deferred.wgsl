@@ -61,11 +61,9 @@ fn hash_to_rgb(x: u32) -> vec3<f32> {
 // Single-mesh path's own corner fetch: it addresses descriptors by
 // meshlet id directly and has no instance transform, so it cannot go
 // through `resolve_surface`.
-fn corner_normal(desc: MeshletDescriptor, tri_idx: u32, corner: u32) -> vec3<f32> {
-    let byte_offset = desc.triangle_offset + tri_idx * 3u + corner;
-    let local = fetch_local_vertex_index(byte_offset);
-    let global = meshlet_vertices[desc.vertex_offset + local];
-    let v = vertices[global];
+fn corner_normal(m: u32, desc: MeshletDescriptor, tri_idx: u32, corner: u32) -> vec3<f32> {
+    let local = corner_at(m, desc.triangle_offset + tri_idx * 3u + corner);
+    let v = vertex_at(vertex_id(m, desc.vertex_offset + local));
     return vec3<f32>(v.normal[0], v.normal[1], v.normal[2]);
 }
 
@@ -94,11 +92,11 @@ fn cs_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (packed != 0u) {
         let meshlet_id = (packed >> 7u) - 1u;
         let tri_idx = packed & 0x7Fu;
-        let desc = descriptors[meshlet_id];
+        let desc = meshlet_at(meshlet_id);
 
-        let n0 = corner_normal(desc, tri_idx, 0u);
-        let n1 = corner_normal(desc, tri_idx, 1u);
-        let n2 = corner_normal(desc, tri_idx, 2u);
+        let n0 = corner_normal(meshlet_id, desc, tri_idx, 0u);
+        let n1 = corner_normal(meshlet_id, desc, tri_idx, 1u);
+        let n2 = corner_normal(meshlet_id, desc, tri_idx, 2u);
         let avg = (n0 + n1 + n2) / 3.0;
         let world_n = (model.model * vec4<f32>(avg, 0.0)).xyz;
         let n = normalize(world_n);

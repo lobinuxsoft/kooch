@@ -75,12 +75,6 @@ struct VsOut {
     @location(0) @interpolate(flat) packed_id: u32,
 }
 
-fn fetch_local_vertex_index(byte_offset: u32) -> u32 {
-    let word_idx = byte_offset / 4u;
-    let byte_in_word = byte_offset & 3u;
-    let packed = meshlet_triangles[word_idx];
-    return (packed >> (byte_in_word * 8u)) & 0xffu;
-}
 
 @vertex
 fn vs_vbuf(
@@ -88,7 +82,7 @@ fn vs_vbuf(
     @builtin(instance_index) instance_index: u32,
 ) -> VsOut {
     let meshlet_id = visible_meshlets[instance_index].y;
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
     let triangle_idx = vertex_index / 3u;
     let corner_idx = vertex_index % 3u;
@@ -101,9 +95,9 @@ fn vs_vbuf(
     }
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = fetch_local_vertex_index(byte_offset);
-    let global_vertex_idx = meshlet_vertices[desc.vertex_offset + local_vertex_idx];
-    let v = vertices[global_vertex_idx];
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
+    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
+    let v = vertex_at(global_vertex_idx);
 
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world_pos = model.model * vec4<f32>(pos, 1.0);
@@ -127,7 +121,7 @@ fn vs_vbuf_scene(
     let meshlet_id = visible.y;
 
     let inst = instances[inst_id];
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
     let triangle_idx = vertex_index / 3u;
     let corner_idx = vertex_index % 3u;
@@ -141,9 +135,9 @@ fn vs_vbuf_scene(
     }
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = fetch_local_vertex_index(byte_offset);
-    let global_vertex_idx = meshlet_vertices[desc.vertex_offset + local_vertex_idx];
-    let v = vertices[global_vertex_idx];
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
+    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
+    let v = vertex_at(global_vertex_idx);
 
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world_pos = inst.transform * vec4<f32>(pos, 1.0);

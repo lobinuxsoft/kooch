@@ -67,12 +67,6 @@ struct PageVertex {
     @location(2) @interpolate(flat) material: u32,
 }
 
-fn fetch_local_vertex_index(byte_offset: u32) -> u32 {
-    let word_idx = byte_offset / 4u;
-    let byte_in_word = byte_offset & 3u;
-    let packed = meshlet_triangles[word_idx];
-    return (packed >> (byte_in_word * 8u)) & 0xffu;
-}
 
 /// A vertex placed in its page, plus what the CLIPPER needs to cut the
 /// triangle to that page — which the fragment path throws away and the
@@ -104,7 +98,7 @@ fn page_geometry(vertex_index: u32, instance_index: u32) -> PageGeom {
     let pair = pairs[instance_index];
     let inst_id = pair.z;
     let meshlet_id = pair.w;
-    let desc = descriptors[meshlet_id];
+    let desc = meshlet_at(meshlet_id);
 
     let id = page_decode(
         pair.x,
@@ -138,9 +132,9 @@ fn page_geometry(vertex_index: u32, instance_index: u32) -> PageGeom {
     }
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = fetch_local_vertex_index(byte_offset);
-    let global_vertex_idx = meshlet_vertices[desc.vertex_offset + local_vertex_idx];
-    let v = vertices[global_vertex_idx];
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
+    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
+    let v = vertex_at(global_vertex_idx);
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world = (instances[inst_id].transform * vec4<f32>(pos, 1.0)).xyz;
     out.uv = vec2<f32>(v.uv[0], v.uv[1]);

@@ -22,6 +22,17 @@ struct PoolMeshDescriptor {
 
 @group(1) @binding(0) var<storage, read> pool_mesh_descriptors: array<PoolMeshDescriptor>;
 @group(1) @binding(1) var<storage, read> pool_meshlets: array<MeshletDescriptor>;
+// The terrain's meshlets, held apart from the pool (#2078): a `first_meshlet` with the bit set.
+@group(1) @binding(2) var<storage, read> terrain_meshlets: array<MeshletDescriptor>;
+
+const TERRAIN_MESHLET: u32 = 0x80000000u;
+
+fn pool_meshlet(m: u32) -> MeshletDescriptor {
+    if ((m & TERRAIN_MESHLET) != 0u) {
+        return terrain_meshlets[m & ~TERRAIN_MESHLET];
+    }
+    return pool_meshlets[m];
+}
 // The pool's full bind-group layout exposes vertices / meshlet_vertices / meshlet_triangles at
 // bindings 2-4 for the rasterizer + deferred shader.
 
@@ -60,12 +71,12 @@ fn run_cull_scene_pool(thread_id: u32) {
     }
 
     let global_meshlet_idx = mesh_desc.first_meshlet + meshlet_offset;
-    let desc = pool_meshlets[global_meshlet_idx];
+    let desc = pool_meshlet(global_meshlet_idx);
 
-    // LOD selection — same boundary rule as run_cull_scene; parent
-    // indices are pool-global so the lookup stays in pool_meshlets.
+    // LOD selection — same boundary rule as run_cull_scene; parent indices are pool-global, and a
+    // terrain meshlet has none.
     if (desc.parent_meshlet_index != 0xFFFFFFFFu) {
-        let parent = pool_meshlets[desc.parent_meshlet_index];
+        let parent = pool_meshlet(desc.parent_meshlet_index);
         let world_center_self = (inst.transform * vec4<f32>(desc.bounds_center, 1.0)).xyz;
         let world_center_parent = (inst.transform * vec4<f32>(parent.bounds_center, 1.0)).xyz;
         let scale = instance_world_scale(inst.transform);
