@@ -54,6 +54,7 @@ impl MeshletRenderStage {
         if returned {
             self.slots.reserve(0, empty);
         }
+        let held = self.slots.reserved().0.len();
         let restarted = self.slots.reserve(size.rows, empty);
         if restarted {
             // The opaque rows started over: every kept one is placed again this frame.
@@ -68,11 +69,16 @@ impl MeshletRenderStage {
         }
         if restarted {
             // The buffer still holds the last region's rows or another scene's, which the producer
-            // overwrites only for the draws it takes: the rest drew stale meshes for good.
+            // overwrites only for the draws it takes: the rest drew stale meshes for good. A grown
+            // region keeps its producer's rows: wiping them blanked the terrain for a frame.
+            let grown = held > 0 && held < size.rows as usize;
+            let from = if grown { held } else { 0 };
             let (rows, previous) = self.slots.reserved();
             self.scene
-                .upload_rows(queue, rows, previous, &[0..size.rows as usize]);
-            self.region.resized();
+                .upload_rows(queue, rows, previous, &[from..size.rows as usize]);
+            if !grown {
+                self.region.resized();
+            }
         }
         self.instance_capacity = self.scene.capacity();
         let materials = resources.get::<MaterialPipeline>();

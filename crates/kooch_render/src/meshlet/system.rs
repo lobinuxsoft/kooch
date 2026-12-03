@@ -220,13 +220,18 @@ impl MeshletPipeline {
         self.repack(region);
     }
 
-    /// Gives the producer region `size` (#2076). True when that repacked the pool: only its ids
-    /// lead the arrays, since its payload is the producer's own buffers (#2078).
+    /// Gives the producer region `size` (#2076). True when the producer lost what it wrote: only
+    /// its ids lead the arrays, since its payload is the producer's own buffers (#2078).
     pub fn set_region(&mut self, size: Option<super::pool::RegionSize>) -> bool {
         match (self.pool.region(), size) {
             (old, new) if old == new => false,
             (Some(old), Some(new)) if old.meshes == new.meshes => {
                 self.pool.resize_region(new);
+                false
+            }
+            // A bigger region starts at 0 like the old one, and the mirror pins its spans.
+            (Some(old), Some(new)) if new.meshes > old.meshes => {
+                self.repack(size);
                 false
             }
             _ => {
