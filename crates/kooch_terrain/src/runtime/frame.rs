@@ -4,14 +4,17 @@ use kooch_ecs::MeshRenderer;
 use kooch_ecs::hierarchy::WorldOrigin;
 use kooch_render::meshlet::{GpuMeshes, RegionAsk, RegionSize};
 
-use super::budget;
 use super::groups::Bound;
 use super::layout::{F_ABORT, F_EDIT, F_PLACE, F_REPUBLISH, Frame, IDLE, StampBox};
 use super::record::{Recording, record};
 use super::run::{LINGER, MAX_MPM, MESHES_FRAME, Runtime, TILES_FRAME, templates_buffer};
 use super::tables::Scene;
+use super::{budget, payload};
 use crate::sync::Found;
 use crate::{Planets, View};
+
+/// Frames between two readings of the device's memory, ~1 s at 120 Hz.
+const VRAM_EVERY: u32 = 120;
 
 /// What the host found this frame.
 pub(crate) struct Inputs<'a> {
@@ -244,10 +247,30 @@ impl Runtime {
         let mut want = c;
         let mut sizes = self.payload.sizes;
         want.planets = c.planets.max(planets.next_power_of_two());
+        // A file read or a driver query; what others take moves slowly, so every ~1 s is enough.
+        if self
+            .vram_read
+            .is_none_or(|at| self.frame.wrapping_sub(at) >= VRAM_EVERY)
+        {
+            self.vram = kooch_core::gpu::vram::read(device, &device.adapter_info());
+            self.vram_read = Some(self.frame);
+        }
+        let [held, _] = self.memory();
+        self.cap = budget::cap(self.vram, held);
+        let mut spare = self.cap.saturating_sub(held);
         if let Some(s) = self.ring.last.filter(|s| s.frame > self.grew) {
             let slots = s.slots.saturating_sub(s.free_slots);
             let live = [s.live[0], s.live[1], s.live[2].saturating_mul(4), s.live[3]];
             self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
+            // A block costs its slot and its payload, doubled for the room its arrays grow into.
+            let payload: u64 = s
+                .live
+                .iter()
+                .zip(budget::ELEMENT_BYTES)
+                .map(|(&n, bytes)| u64::from(n) * bytes)
+                .sum();
+            let per_block = self.atlas.slot_bytes() + 2 * payload / u64::from(slots.max(1));
+            self.budget = self.budget.min(budget::affordable(self.cap, per_block));
             // Only while the atlas, not the pool's bytes, is what stops the ground.
             let bound = self.budget > c.slots;
             // Only a slot refusal is cured by more slots. `worst` also rises on tile, unknown and
@@ -255,9 +278,11 @@ impl Runtime {
             let [room, tiles, unknown, blocked, broods] = s.refused;
             let starved = room > self.room_refused;
             self.room_refused = room;
-            if bound && starved && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
+            let step = 1024 * self.atlas.slot_bytes();
+            if bound && starved && spare >= step && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
+                    spare -= step;
                     want.slots = self.atlas.capacity();
                     tracing::info!(
                         target: "kooch_terrain",
@@ -295,9 +320,18 @@ impl Runtime {
                 s.bumps[2].saturating_mul(4),
                 s.bumps[3],
             ];
-            for ((room, used), most) in room.into_iter().zip(used).zip(ceiling) {
+            let arrays = room
+                .into_iter()
+                .zip(used)
+                .zip(ceiling)
+                .zip(payload::STRIDES);
+            for (((room, used), most), stride) in arrays {
                 if full(used, *room) {
-                    *room = room.saturating_mul(2).min(most).max(*room);
+                    let afford = u64::from(*room) + spare / stride;
+                    let afford = afford.min(u64::from(u32::MAX)) as u32;
+                    let grown = room.saturating_mul(2).min(most).min(afford).max(*room);
+                    spare = spare.saturating_sub(u64::from(grown - *room) * stride);
+                    *room = grown;
                 }
             }
             self.mpm = self.mpm.max(s.largest.min(MAX_MPM));

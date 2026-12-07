@@ -25,6 +25,7 @@ pub mod sizing;
 pub mod targets;
 #[cfg(any(test, feature = "test-adapter"))]
 mod test_adapter;
+pub mod vram;
 
 #[cfg(test)]
 mod tests;

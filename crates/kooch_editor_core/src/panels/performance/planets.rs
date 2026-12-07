@@ -7,8 +7,10 @@ use super::widgets::{grid, metric, metric_with_tooltip};
 pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
     grid(ui, "perf_grid_planets", |ui| {
         let mib = |n: u64| n as f64 / 1_048_576.0;
-        let block = kooch_terrain::BLOCK_BYTES as u64;
         let (used, reserved) = (u64::from(stats.resident), u64::from(stats.capacity));
+        // The held bytes are the atlas plus the region's; the field alone misses the material.
+        let atlas = stats.memory[0].saturating_sub(stats.region[1]);
+        let block = atlas / reserved.max(1);
         // Two rows, not one: both figures on a line overflow the 264 px section.
         metric_with_tooltip(
             ui,
@@ -38,16 +40,20 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             "Mesh memory the terrain's blocks take, against what its own buffers reserve.",
         );
         let limited = match stats.budget < stats.capacity {
-            true => " · limited by mesh memory",
+            true => " · capped",
             false => "",
         };
         metric_with_tooltip(
             ui,
             "Budget",
-            &format!("{}{limited}", stats.budget),
-            "Blocks the terrain's mesh buffers can hold at what a block costs right now. Dense relief \
-             costs more per block, so near this limit the ground gets coarser instead of the \
-             render failing.",
+            &format!(
+                "{:.0} / {:.0} MiB{limited}",
+                mib(stats.memory[0]),
+                mib(stats.memory[1])
+            ),
+            "Memory the terrain holds (atlas and meshes) against the most it may: half of what the \
+             rest of the device leaves, at most 2 GiB, so textures and effects keep room. At the \
+             limit the far ground gets coarser and reuses its blocks instead of taking more.",
         );
         metric_with_tooltip(
             ui,

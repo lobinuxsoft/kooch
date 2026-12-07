@@ -155,6 +155,8 @@ impl Pace {
                 resident = stats.resident,
                 capacity = stats.capacity,
                 budget = stats.budget,
+                held_mib = stats.memory[0] >> 20,
+                cap_mib = stats.memory[1] >> 20,
                 worst = stats.worst,
                 refused_room = room,
                 refused_tiles = tiles,

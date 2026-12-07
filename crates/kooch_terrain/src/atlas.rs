@@ -94,6 +94,17 @@ impl BlockAtlas {
         max_blocks(device)
     }
 
+    /// Bytes both textures hold.
+    pub fn bytes(&self) -> u64 {
+        kooch_core::gpu::texture_bytes(&self.texture)
+            + kooch_core::gpu::texture_bytes(&self.material)
+    }
+
+    /// Bytes one slot costs.
+    pub fn slot_bytes(&self) -> u64 {
+        self.bytes() / u64::from(self.capacity().max(1))
+    }
+
     /// Tiles per axis.
     pub fn tiles(&self) -> UVec3 {
         self.tiles
