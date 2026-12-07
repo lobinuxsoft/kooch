@@ -60,6 +60,11 @@ pub(crate) struct Runtime {
     pub(super) recorded: bool,
     /// Blocks the pool's bytes allow at what a block costs now; the plan holds no more.
     pub(super) budget: u32,
+    /// The device's memory as last read, and the frame it was read on.
+    pub(super) vram: Option<kooch_core::gpu::vram::Vram>,
+    pub(super) vram_read: Option<u32>,
+    /// The most bytes the terrain may hold (#2114).
+    pub(super) cap: u64,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -167,6 +172,9 @@ impl Runtime {
             room_refused: 0,
             recorded: false,
             budget: u32::MAX,
+            vram: None,
+            vram_read: None,
+            cap: super::budget::CAP,
         })
     }
 
@@ -269,6 +277,11 @@ impl Runtime {
     /// Blocks the meshlet pool's bytes allow, at most the atlas.
     pub fn budget(&self) -> u32 {
         self.budget.min(self.buffers.capacity.slots)
+    }
+
+    /// Bytes the terrain holds (atlas and payload), and the most it may hold.
+    pub fn memory(&self) -> [u64; 2] {
+        [self.atlas.bytes() + self.region_bytes()[1], self.cap]
     }
 
     /// The region's payload: bytes live meshes take, and bytes its own buffers reserve.

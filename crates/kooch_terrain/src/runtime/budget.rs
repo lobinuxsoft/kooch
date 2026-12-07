@@ -5,6 +5,24 @@
 /// per block, and blocks denser than the mean.
 const FILL: f64 = 0.85;
 
+/// The most bytes the terrain holds, whatever the device offers (#2114).
+pub(super) const CAP: u64 = 2 << 30;
+
+/// Bytes the terrain may hold, `held` now: half of what the rest of the device's use leaves, so
+/// textures, effects and particles keep the other half, and never past `CAP`.
+pub(super) fn cap(vram: Option<kooch_core::gpu::vram::Vram>, held: u64) -> u64 {
+    let Some(vram) = vram else {
+        return CAP;
+    };
+    let others = vram.used.saturating_sub(held);
+    (vram.total.saturating_sub(others) / 2).min(CAP)
+}
+
+/// Blocks `cap` bytes hold at `per_block` each.
+pub(super) fn affordable(cap: u64, per_block: u64) -> u32 {
+    (cap / per_block.max(1)).min(u64::from(u32::MAX)) as u32
+}
+
 /// Bytes of one element per payload array as the heap counts it: vertices, meshlet vertices,
 /// triangle words, meshlets. Mirrors `VERTEX_FLOATS` and `MESHLET_WORDS` in heap.wgsl.
 pub(super) const ELEMENT_BYTES: [u64; 4] = [32, 4, 4, 112];

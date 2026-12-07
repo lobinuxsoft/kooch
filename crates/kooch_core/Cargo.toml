@@ -57,6 +57,10 @@ kooch_plugin_render.workspace = true
 wgpu-profiler = { workspace = true, optional = true }
 puffin = { workspace = true, optional = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# The memory budget wgpu queries but keeps private (#2114).
+ash.workspace = true
+
 [features]
 dynamic = ["dep:libloading", "dep:kooch_plugin_api"]
 # Per-pass GPU timings. Selected by `kooch/profiling`, never on in a

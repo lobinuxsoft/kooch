@@ -46,6 +46,8 @@ pub struct PlanetStats {
     /// Blocks the meshlet pool's bindings hold at the current cost per block; below `capacity`
     /// when the pool's bytes are the limit (#1968).
     pub budget: u32,
+    /// Bytes the terrain holds, and the most it may hold (#2114).
+    pub memory: [u64; 2],
     /// How many times closer than its ring allows the coarsest kept block sits; over 1 means the
     /// pool ran out before the ground near the camera reached its level.
     pub worst: f32,
@@ -267,10 +269,12 @@ pub fn sync_planets(resources: &mut Resources) {
         .unwrap_or_default();
     let capacity = state.runtime.as_ref().map_or(0, Runtime::capacity);
     let budget = state.runtime.as_ref().map_or(0, Runtime::budget);
+    let memory = state.runtime.as_ref().map_or([0; 2], Runtime::memory);
     let stats = PlanetStats {
         resident: s.slots.saturating_sub(s.free_slots),
         capacity,
         budget,
+        memory,
         worst: s.worst,
         waiting: s.listed,
         in_flight: s.jobs,

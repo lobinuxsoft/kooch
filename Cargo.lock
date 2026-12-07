@@ -2648,6 +2648,7 @@ dependencies = [
 name = "kooch_core"
 version = "0.98.260"
 dependencies = [
+ "ash",
  "bytemuck",
  "dlss_wgpu",
  "encase",

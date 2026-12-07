@@ -69,6 +69,8 @@ sha2 = "0.11"
 zeroize = { version = "1.9", features = ["derive"] }
 # GPU
 wgpu = "30"
+# Raw Vulkan for what wgpu reads but keeps private: the memory budget (#2114). wgpu-hal 30's ash.
+ash = "0.38"
 # Vector UI (#1865). `vello_svg` is an in-tree fork until upstream reaches vello 0.11.
 vello = { version = "0.11", default-features = false, features = ["wgpu"] }
 vello_svg = { path = "crates/vello_svg" }
