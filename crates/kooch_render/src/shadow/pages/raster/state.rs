@@ -140,6 +140,44 @@ impl PageRasterizer {
         self.produced = list;
     }
 
+    /// Pairs [`Self::pairs_buffer`] holds.
+    pub(super) fn pair_room(&self) -> u32 {
+        u32::try_from(self.pairs.size() / PAIR_BYTES).unwrap_or(u32::MAX)
+    }
+
+    /// Grows the pair list to what the last overflow measured, plus a quarter. A terrain LOD sweep
+    /// redraws every page at once, and an overflow voids every page again, so a fixed room kept
+    /// overflowing for as long as the sweep lasted (#2080).
+    pub(super) fn ensure_pairs(&mut self, device: &wgpu::Device) {
+        let limit = u64::from(device.limits().max_storage_buffer_binding_size) / PAIR_BYTES;
+        let ceiling = u32::try_from(limit).unwrap_or(u32::MAX).min(PAIR_CEILING);
+        let wanted = self
+            .pair_wanted
+            .saturating_add(self.pair_wanted / 4)
+            .checked_next_power_of_two()
+            .unwrap_or(ceiling)
+            .min(ceiling);
+        let room = self.pair_room();
+        if wanted <= room {
+            return;
+        }
+        tracing::info!(
+            target: "kooch_render::shadow",
+            demand = self.pair_wanted,
+            from = room,
+            to = wanted,
+            "the shadow page pair list grew",
+        );
+        self.pairs = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("page_raster_pairs"),
+            size: u64::from(wanted) * PAIR_BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        // The bind groups hold the old list.
+        self.bound = None;
+    }
+
     /// Grows the moved-caster list to what this frame actually moved.
     pub(super) fn ensure_moved(&mut self, device: &wgpu::Device, spheres: usize) {
         let wanted = u32::try_from(spheres)
@@ -221,7 +259,7 @@ impl PageRasterizer {
                 ],
                 chain: [
                     self.clipmap.levels,
-                    PAIR_CAPACITY,
+                    self.pair_room(),
                     bucket(self.pool),
                     // 🔴 Triangles a MESHLET may hold, which is the fixed vertex count the indirect
                     // draw issues — `max_triangles_per_meshlet * 3`, the same figure

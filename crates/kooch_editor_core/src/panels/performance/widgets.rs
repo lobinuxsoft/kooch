@@ -114,8 +114,13 @@ pub(super) fn grid(ui: &mut egui::Ui, salt: &str, body: impl FnOnce(&mut egui::U
 /// One label / value row inside a section grid.
 pub(super) fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.label(label);
-    ui.label(egui::RichText::new(value).monospace());
+    cell(ui, egui::RichText::new(value).monospace());
     ui.end_row();
+}
+
+/// A value wrapped inside the card: an overlay card is a fixed width, and a long value ran past it.
+fn cell(ui: &mut egui::Ui, text: egui::RichText) -> egui::Response {
+    ui.add(egui::Label::new(text).wrap())
 }
 
 /// A named block heading inside a section.
@@ -156,8 +161,7 @@ pub(super) fn metric_coloured(
     tooltip: &str,
 ) {
     ui.label(label).on_hover_text(tooltip);
-    ui.label(egui::RichText::new(value).monospace().color(colour))
-        .on_hover_text(tooltip);
+    cell(ui, egui::RichText::new(value).monospace().color(colour)).on_hover_text(tooltip);
     ui.end_row();
 }
 
@@ -166,8 +170,7 @@ pub(super) fn metric_coloured(
 /// non-zero floor in an empty scene).
 pub(super) fn metric_with_tooltip(ui: &mut egui::Ui, label: &str, value: &str, tooltip: &str) {
     ui.label(label).on_hover_text(tooltip);
-    ui.label(egui::RichText::new(value).monospace())
-        .on_hover_text(tooltip);
+    cell(ui, egui::RichText::new(value).monospace()).on_hover_text(tooltip);
     ui.end_row();
 }
 

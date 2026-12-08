@@ -44,6 +44,7 @@ impl PageRasterizer {
         let light_count = lamps.len() as u32;
         let view = view.min(atlas_layers(self.pool) - 1);
         self.write_moved(device, queue, moved);
+        self.ensure_pairs(device);
         self.write_uniform(queue, view, eye, sun, light_count);
         let gens = self.write_gens(queue, view, eye, sun, lamps);
         let uniform_offset = self.uniform_span(view).0 as u32;

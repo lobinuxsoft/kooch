@@ -187,6 +187,8 @@ pub struct PageRasterizer {
     gate_full: wgpu::Buffer,
     draw_args: wgpu::Buffer,
     pairs: wgpu::Buffer,
+    /// Pairs the last overflow measured; [`Self::pairs`] grows to it (#2080).
+    pair_wanted: u32,
     visible_counts: wgpu::Buffer,
     levels: wgpu::Buffer,
     level_stride: u64,
@@ -327,16 +329,10 @@ struct BoundKeys {
     slots: wgpu::Buffer,
     instances: wgpu::Buffer,
     descriptors: [wgpu::Buffer; 2],
-    // 🔴 In the key because it GROWS. The lights buffer is reallocated when the scene outgrows it,
-    // and a cached bind group holding the old one reads a lamp's range out of freed memory — or out
-    // of a buffer that is simply somebody else's now.
+    // 🔴 Keyed because these GROW: a cached group holding a reallocated buffer reads freed memory.
     lights: wgpu::Buffer,
     visible: Vec<wgpu::Buffer>,
-    /// The lamps' survivor arena — fixed-size today, in the key so a
-    /// future growth path cannot silently skip the rebuild.
     lamp_survivors: wgpu::Buffer,
-    /// The moved-caster spheres, which GROW with the scene. That future
-    /// the field above anticipates arrived here first.
     moved: wgpu::Buffer,
     produced: wgpu::Buffer,
 }
@@ -530,7 +526,7 @@ impl PageRasterizer {
             listed: words[..levels].iter().map(|&n| n.min(cap)).sum(),
             dropped: words[levels],
             local: words[levels + 1],
-            pairs: words[levels + 2].min(PAIR_CAPACITY),
+            pairs: words[levels + 2].min(self.pair_room()),
             overflow: words[levels + 3],
             cached: words[levels + 4],
             depth_rejected: words.get(levels * 3 + 5).copied().unwrap_or(0),
@@ -548,8 +544,12 @@ fn atlas_layers(pool: PoolConfig) -> u32 {
     pool.layers()
 }
 
-/// Pairs one frame may draw.
+/// Pairs the list starts with; an overflow grows it (#2080).
 pub const PAIR_CAPACITY: u32 = 1 << 18;
+/// One `(page, slot, meshlet)` pair, padded.
+const PAIR_BYTES: u64 = 16;
+/// Past this a pair list is 64 MiB: the room a sweep may grow to before overflow is the answer.
+const PAIR_CEILING: u32 = 1 << 22;
 
 fn count_slots(buckets: u32) -> u32 {
     // Per level, then: bucket overflow, local pages skipped, pairs, pair overflow, pages owned by
@@ -568,6 +568,8 @@ impl PageRasterizer {
         // the cache would keep. One generation bump redraws everything once.
         if counts.overflow > 0 {
             self.scene_gen = self.scene_gen.wrapping_add(1);
+            let demand = counts.pairs.saturating_add(counts.overflow);
+            self.pair_wanted = self.pair_wanted.max(demand);
         }
         Some(counts)
     }
