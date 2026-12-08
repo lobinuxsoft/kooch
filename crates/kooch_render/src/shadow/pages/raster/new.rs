@@ -278,7 +278,7 @@ impl PageRasterizer {
             }),
             pairs: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_pairs"),
-                size: PAIR_CAPACITY as u64 * 16,
+                size: PAIR_CAPACITY as u64 * PAIR_BYTES,
                 // COPY_SRC so a test can read the pairs back: the one claim #1022 makes is that the
                 // two shapes emit the SAME ones, and that is only checkable by comparing the lists.
                 usage: storage | wgpu::BufferUsages::COPY_SRC,
@@ -325,6 +325,7 @@ impl PageRasterizer {
                 mapped_at_creation: false,
             }),
             moved_capacity: MOVED_CAPACITY,
+            pair_wanted: 0,
             produced: None,
             nothing_moved: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_nothing_moved"),
