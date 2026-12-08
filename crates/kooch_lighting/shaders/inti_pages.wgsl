@@ -89,8 +89,9 @@ fn inti_page_filter(
             }
             let stored = textureLoad(inti_page_atlas, at, tap_layer, 0);
             // 🔴 The tap's own receiver depth, `dot(slope, k)` along the plane — comparing against
-            // the pixel's makes tilted surfaces self-shadow. See `receiver_slope`.
-            let here = receiver + dot(slope, reach - texel);
+            // the pixel's makes tilted surfaces self-shadow. From the tap's CENTRE: its index is a
+            // corner, half a texel short, which self-shadowed every slope facing one way (#2008).
+            let here = receiver + dot(slope, reach + 0.5 - texel);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
             let hit = select(1.0, 0.0, stored > here);
             lit = lit + hit * wx * wy;
@@ -130,7 +131,8 @@ fn inti_page_filter_inside(
                 layer,
             );
             // Gather order: x = (0, 1), y = (1, 1), z = (1, 0), w = (0, 0).
-            let r = receiver + dot(slope, base - texel);
+            // From the taps' centres, as `inti_page_filter`.
+            let r = receiver + dot(slope, base + 0.5 - texel);
             let here = vec4<f32>(r + slope.y, r + slope.x + slope.y, r + slope.x, r);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
             let hit = select(vec4<f32>(1.0), vec4<f32>(0.0), depths > here);

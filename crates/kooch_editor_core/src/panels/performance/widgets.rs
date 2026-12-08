@@ -83,6 +83,25 @@ pub(crate) fn stack_card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(6.0);
 }
 
+/// Pads `body` to the tallest it has been in the last two seconds: rows and alerts that come and go
+/// each frame made the card jump under the cursor.
+pub(super) fn steady(ui: &mut egui::Ui, salt: &str, body: impl FnOnce(&mut egui::Ui)) {
+    const HOLD: f64 = 2.0;
+    let id = ui.make_persistent_id(salt);
+    let now = ui.input(|i| i.time);
+    let height = ui.scope(body).response.rect.height();
+    let (mut tallest, mut at) = ui
+        .data(|d| d.get_temp::<(f32, f64)>(id))
+        .unwrap_or((0.0, now));
+    if height >= tallest || now - at > HOLD {
+        (tallest, at) = (height, now);
+    }
+    ui.data_mut(|d| d.insert_temp(id, (tallest, at)));
+    if tallest > height {
+        ui.add_space(tallest - height);
+    }
+}
+
 /// Two-column grid for label / value rows.
 pub(super) fn grid(ui: &mut egui::Ui, salt: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(salt)
