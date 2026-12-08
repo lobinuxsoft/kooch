@@ -34,6 +34,8 @@ pub struct MeshletRenderStats {
     pub page_marking: Option<crate::shadow::pages::mark::MarkCounts>,
     /// What the paged depth raster drew, a frame or two old.
     pub page_raster: Option<crate::shadow::pages::raster::RasterCounts>,
+    /// Caster spheres that moved this frame, `[scene, terrain]`: each voids the pages it touches.
+    pub moved_casters: [u32; 2],
     /// Per-stage cull survivor counts (#454.6). `[after_frustum, after_backface, after_hi_z,
     /// total_visible]`.
     pub cull_stage_counts: Option<CullStageCounts>,

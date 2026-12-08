@@ -21,6 +21,7 @@ mod material_pass;
 mod pool;
 mod reject_overlay;
 mod render_stage;
+mod room;
 mod scene;
 mod stage_counters;
 mod submitted;

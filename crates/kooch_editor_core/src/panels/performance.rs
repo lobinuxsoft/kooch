@@ -63,7 +63,12 @@ pub(crate) fn draw_performance_content(
             let mut pin_pages = hud_visibility.shadow_pages_window;
             section(ui, &mut pin_pages, surface, "Shadow pages", true, |ui| {
                 steady(ui, "shadow_pages_steady", |ui| {
-                    shadow_page_readout(ui, meshlet_stats.page_marking, meshlet_stats.page_raster);
+                    shadow_page_readout(
+                        ui,
+                        meshlet_stats.page_marking,
+                        meshlet_stats.page_raster,
+                        meshlet_stats.moved_casters,
+                    );
                 });
             });
             hud_visibility.shadow_pages_window = pin_pages;

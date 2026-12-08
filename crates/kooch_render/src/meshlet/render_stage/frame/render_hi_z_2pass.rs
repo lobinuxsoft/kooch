@@ -360,6 +360,7 @@ impl MeshletRenderStage {
             cluster_occupancy: self.lights.clusters().occupancy(),
             page_marking: None,
             page_raster: None,
+            moved_casters: self.moved_casters.1,
             cull_stage_counts: if cull_params.debug_active != 0 {
                 self.stage_counters.last_frame_counts()
             } else {

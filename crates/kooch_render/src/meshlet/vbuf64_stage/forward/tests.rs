@@ -48,7 +48,7 @@ fn far_glass_draws_first() {
     list.rebuild(
         &instances,
         1,
-        &bounds,
+        |i| bounds[i].center,
         Vec3::ZERO,
         &[mesh(0, 1)],
         &[meshlet(0)],
@@ -63,7 +63,14 @@ fn coarse_levels_are_skipped() {
     let (instances, bounds) = scene([1, 1, 1]);
     let mut list = ForwardList::default();
     let meshlets = [meshlet(0), meshlet(0), meshlet(1)];
-    list.rebuild(&instances, 3, &bounds, Vec3::ZERO, &[mesh(0, 3)], &meshlets);
+    list.rebuild(
+        &instances,
+        3,
+        |i| bounds[i].center,
+        Vec3::ZERO,
+        &[mesh(0, 3)],
+        &meshlets,
+    );
     let ids: Vec<u32> = list.entries.iter().map(|e| e[1]).collect();
     assert_eq!(ids, [0, 1]);
 }
@@ -76,7 +83,7 @@ fn runs_follow_the_order() {
     list.rebuild(
         &instances,
         1,
-        &bounds,
+        |i| bounds[i].center,
         Vec3::ZERO,
         &[mesh(0, 1)],
         &[meshlet(0)],
@@ -105,7 +112,7 @@ fn an_opaque_scene_is_empty() {
     list.rebuild(
         &instances,
         4,
-        &bounds,
+        |i| bounds[i].center,
         Vec3::ZERO,
         &[mesh(0, 1)],
         &[meshlet(0)],

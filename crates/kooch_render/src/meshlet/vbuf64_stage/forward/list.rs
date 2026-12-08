@@ -35,7 +35,7 @@ impl ForwardList {
         &mut self,
         instances: &[MeshInstance],
         first: usize,
-        bounds: &[crate::shadow::InstanceBounds],
+        centre: impl Fn(usize) -> Vec3,
         camera: Vec3,
         meshes: &[MeshDescriptor],
         meshlets: &[MeshletDescriptor],
@@ -43,10 +43,7 @@ impl ForwardList {
         self.entries.clear();
         self.runs.clear();
         let mut order: Vec<(f32, usize)> = (first..instances.len())
-            .map(|i| {
-                let centre = bounds.get(i).map_or(Vec3::ZERO, |b| b.center);
-                (centre.distance_squared(camera), i)
-            })
+            .map(|i| (centre(i).distance_squared(camera), i))
             .collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
 
