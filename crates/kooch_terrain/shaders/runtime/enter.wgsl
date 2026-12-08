@@ -7,7 +7,7 @@
 @group(0) @binding(1) var<storage, read_write> control: Control;
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(5) var<storage, read_write> lists: array<u32>;
-@group(0) @binding(6) var<storage, read_write> stacks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(8) var<storage, read> levels: array<Level>;
 @group(0) @binding(16) var<storage, read_write> gen_jobs: array<GenJob>;
@@ -18,7 +18,7 @@ const ANCHOR: i32 = 32;
 fn pop_slot() -> u32 {
     let top = atomicSub(&control.slot_top, 1u);
     if (top - 1u < STACK_LIMIT) {
-        return stacks[frame.stack_slot + top - 1u];
+        return atomicLoad(&stacks[frame.stack_slot + top - 1u]);
     }
     atomicAdd(&control.slot_top, 1u);
     let s = atomicAdd(&control.slot_bump, 1u);
@@ -84,7 +84,7 @@ fn enter_main(
     }
     let p = planet_of(nodes[x].tag);
     nodes[x].next_rev = planets[p].revision & 0x7fffffffu;
-    stacks[frame.slot_gen + slot] = control.plan;
+    atomicStore(&stacks[frame.slot_gen + slot], control.plan);
     let k = min(planets[p].pass_index, MAX_PASSES - 1u);
     let j = atomicAdd(&control.gen_count[k], 1u);
     if (j < frame.gen_tiles) {

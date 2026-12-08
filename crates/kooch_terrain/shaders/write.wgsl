@@ -1,12 +1,9 @@
 // Planet meshing, second pass (#313): each block's vertices and grid meshlets, written straight
-// into the ranges the meshlet pool reserved for it. Appended to nets.wgsl.
+// into the vertex pages and meshlet slots the runtime took for it (#2114). Appended to nets.wgsl.
 
 struct Job {
     slot: u32,
     voxel: f32,
-    first_vertex: u32,
-    first_meshlet_vertex: u32,
-    first_byte: u32,
     first_meshlet: u32,
     // What the count pass found; a block that meshes otherwise is not written.
     vertices: u32,
@@ -17,6 +14,8 @@ struct Job {
     // Per region, the bricks its meshlets start at, as the count pass packed them.
     cuts: array<u32, CUT_WORDS>,
     part: u32,
+    // The block's vertex `n` is vertex `n % PAGE` of page `pages[n / PAGE]`.
+    pages: array<u32, PAGES>,
 }
 
 const MAP_WORDS: u32 = 2916u;
@@ -24,6 +23,11 @@ const MAP_WORDS: u32 = 2916u;
 const VERTEX_FLOATS: u32 = 8u;
 const MESHLET_WORDS: u32 = 28u;
 const NONE: u32 = 0xffffffffu;
+// Mirror `PAGE`, `PAGES`, `MV_SLOT` and `TRI_WORDS` in common.wgsl.
+const PAGE: u32 = 64u;
+const PAGES: u32 = 64u;
+const MV_SLOT: u32 = 256u;
+const TRI_WORDS: u32 = 93u;
 
 @group(0) @binding(1) var<storage, read> jobs: array<Job>;
 @group(0) @binding(2) var<storage, read_write> pool_vertices: array<f32>;
@@ -52,8 +56,6 @@ var<workgroup> job: Job;
 const MAX_PACKS: u32 = 312u;
 // Region 6 bits, first brick 6, end 7, quads 6, cells 7.
 var<workgroup> packs: array<u32, MAX_PACKS>;
-// Its first meshlet vertex (15 bits) and triangle byte (17), within the block.
-var<workgroup> pack_at: array<u32, MAX_PACKS>;
 // Per patch, its cells and bytes << 8; zero when it has no meshlet.
 var<workgroup> patch_sizes: array<u32, 48>;
 var<workgroup> listed: u32;
@@ -105,6 +107,16 @@ fn width_of(t: u32) -> u32 {
     return ((atomicLoad(&wide[t >> 4u]) >> (2u * (t & 15u))) & 3u) + 1u;
 }
 
+// The pool vertex behind the block's vertex `n`.
+fn paged(n: u32) -> u32 {
+    return job.pages[n / PAGE] * PAGE + n % PAGE;
+}
+
+// Meshlet `t`'s first meshlet vertex: its slot's, which the runtime left in its descriptor.
+fn slot_of(t: u32) -> u32 {
+    return pool_meshlets[(job.first_meshlet + t) * MESHLET_WORDS];
+}
+
 fn position(v: u32) -> vec3<f32> {
     let o = v * VERTEX_FLOATS;
     return vec3<f32>(pool_vertices[o], pool_vertices[o + 1u], pool_vertices[o + 2u]);
@@ -150,7 +162,7 @@ fn put_vertex(first_mv: u32, r: u32, c: vec3<u32>, sheet: u32, lo: ptr<function,
     if (sheet > 0u && is_multi(i)) {
         last = cell_sheets(c) - 1u;
     }
-    let v = job.first_vertex + vertex_of(i) - 1u + min(sheet, last);
+    let v = paged(vertex_of(i) - 1u + min(sheet, last));
     pool_meshlet_vertices[first_mv + r] = v;
     let p = position(v);
     *lo = min(*lo, p);
@@ -158,10 +170,10 @@ fn put_vertex(first_mv: u32, r: u32, c: vec3<u32>, sheet: u32, lo: ptr<function,
 }
 
 // One patch as a meshlet: its vertex set, its triangles, its descriptor.
-fn emit(cut: Region, at: vec3<u32>) {
+fn emit(cut: Region, t: u32) {
     var mask: array<u32, 4>;
     let quads = fill(cut, &mask);
-    let first_mv = job.first_meshlet_vertex + at.y;
+    let first_mv = slot_of(t);
     let count = ones(&mask);
     let width = patch_widest(cut, &mask);
     var lo = vec3<f32>(3.4e38);
@@ -175,7 +187,7 @@ fn emit(cut: Region, at: vec3<u32>) {
             }
         }
     }
-    var t = Strip(job.first_byte + at.z, 0u, 0u, 0u);
+    var strip = Strip(first_mv / MV_SLOT * TRI_WORDS * 4u, 0u, 0u, 0u);
     for (var i = 0u; i < cut.size.x * cut.size.y * cut.size.z; i++) {
         let s = start_of(i, cut);
         for (var axis = 0u; axis < 3u; axis++) {
@@ -188,18 +200,18 @@ fn emit(cut: Region, at: vec3<u32>) {
             for (var k = 0u; k < 4u; k++) {
                 q[k] = rank(&mask, cell_bit(cells[k], cut)) + sheet_at(cells[k], s, axis) * count;
             }
-            put_quad(&t, q, found.y != 0u);
+            put_quad(&strip, q, found.y != 0u);
         }
     }
-    end_strip(&t);
-    describe(at.x, first_mv, t.first, count * width, quads, lo, hi);
+    end_strip(&strip);
+    describe(t, first_mv, strip.first, count * width, quads, lo, hi);
 }
 
-// Meshlet `at.x`: bricks `first..next` of region `q`, its cells in mask `slot` and their ranks in
+// Meshlet `t`: bricks `first..next` of region `q`, its cells in mask `slot` and their ranks in
 // `before[slot]`.
-fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32, width: u32) {
+fn emit_pack(q: u32, first: u32, next: u32, quads: u32, t: u32, slot: u32, width: u32) {
     let origin = region(q).base;
-    let first_mv = job.first_meshlet_vertex + at.y;
+    let first_mv = slot_of(t);
     var lo = vec3<f32>(3.4e38);
     var hi = vec3<f32>(-3.4e38);
     var count = 0u;
@@ -219,7 +231,7 @@ fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32
             count = r;
         }
     }
-    var t = Strip(job.first_byte + at.z, 0u, 0u, 0u);
+    var strip = Strip(first_mv / MV_SLOT * TRI_WORDS * 4u, 0u, 0u, 0u);
     for (var m = first; m < next; m++) {
         let b = brick_base(origin, m);
         var word = brick_edges(b);
@@ -236,11 +248,11 @@ fn emit_pack(q: u32, first: u32, next: u32, quads: u32, at: vec3<u32>, slot: u32
                 let sheet = sheet_at(cells[k], e.xyz, e.w);
                 corners[k] = before[slot][cell >> 5u] + countOneBits(low) + sheet * count;
             }
-            put_quad(&t, corners, ((inside >> (bit & 7u)) & 1u) != 0u);
+            put_quad(&strip, corners, ((inside >> (bit & 7u)) & 1u) != 0u);
         }
     }
-    end_strip(&t);
-    describe(at.x, first_mv, t.first, count * width, quads, lo, hi);
+    end_strip(&strip);
+    describe(t, first_mv, strip.first, count * width, quads, lo, hi);
 }
 
 // The block's inner meshlets: those its cuts start.
@@ -373,10 +385,13 @@ fn write_main(
         var n = min(inner, MAX_PACKS);
         var mv = 0u;
         var bytes = 0u;
+        // A meshlet past its slot would write into the next one.
+        var slotted = true;
         for (var t = 0u; t < n; t++) {
-            pack_at[t] = mv | (bytes << 15u);
-            mv += (packs[t] >> 25u) * width_of(t);
-            bytes += quad_bytes((packs[t] >> 19u) & 63u);
+            let own = vec2<u32>((packs[t] >> 25u) * width_of(t), quad_bytes((packs[t] >> 19u) & 63u));
+            slotted = slotted && own.x <= MV_SLOT && own.y <= TRI_WORDS * 4u;
+            mv += own.x;
+            bytes += own.y;
         }
         for (var k = 0u; k < 48u; k++) {
             let size = patch_sizes[k];
@@ -384,7 +399,7 @@ fn write_main(
                 continue;
             }
             packs[n] = pack_info(INNER + k, 0u, 0u, 0u, 0u);
-            pack_at[n] = mv | (bytes << 15u);
+            slotted = slotted && (size & 0xffu) <= MV_SLOT && (size >> 8u) <= TRI_WORDS * 4u;
             mv += size & 0xffu;
             bytes += size >> 8u;
             n += 1u;
@@ -394,7 +409,7 @@ fn write_main(
         let found = vec4<u32>(atomicLoad(&counter), n, mv, bytes);
         // A first vertex past 15 bits would not fit its map entry.
         let mapped = atomicLoad(&counter) <= 0x7fffu;
-        fits = select(0u, 1u, all(found == reserved) && inner <= MAX_PACKS && mapped);
+        fits = select(0u, 1u, all(found == reserved) && inner <= MAX_PACKS && mapped && slotted);
     }
     // Writing past what was counted would land in another mesh's ranges.
     let ok = workgroupUniformLoad(&fits);
@@ -424,7 +439,7 @@ fn write_main(
             let placed = frame_vertex(f, word, sheet);
             // Sample 1 is the block's corner.
             let p = (placed[0] - vec3<f32>(1.0)) * job.voxel;
-            let o = (job.first_vertex + n - 1u + sheet) * VERTEX_FLOATS;
+            let o = paged(n - 1u + sheet) * VERTEX_FLOATS;
             pool_vertices[o] = p.x;
             pool_vertices[o + 1u] = p.y;
             pool_vertices[o + 2u] = p.z;
@@ -442,14 +457,13 @@ fn write_main(
     for (var t = lid; lid < MASK_SLOTS && t < listed; t += MASK_SLOTS) {
         let info = packs[t];
         let q = info & 63u;
-        let at = vec3<u32>(t, pack_at[t] & 0x7fffu, pack_at[t] >> 15u);
         if (q >= INNER) {
-            emit(region(q), at);
+            emit(region(q), t);
             continue;
         }
         if (inner > MASK_SLOTS) {
             build_pack(t, lid);
         }
-        emit_pack(q, (info >> 6u) & 63u, (info >> 12u) & 127u, (info >> 19u) & 63u, at, lid, width_of(t));
+        emit_pack(q, (info >> 6u) & 63u, (info >> 12u) & 127u, (info >> 19u) & 63u, t, lid, width_of(t));
     }
 }

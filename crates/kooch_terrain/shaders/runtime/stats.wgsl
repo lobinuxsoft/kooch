@@ -40,6 +40,9 @@ struct Stats {
     live: vec4<u32>,
     // Refusals since the start, by reason (#2114).
     refused: array<u32, 5>,
+    // Frees of a mesh already freed (#2114).
+    doubles: u32,
+    sigma: f32,
 }
 
 @compute @workgroup_size(1)
@@ -58,6 +61,7 @@ fn stats_main() {
     s.largest = atomicLoad(&control.largest);
     s.worst = bitcast<f32>(atomicLoad(&control.worst));
     s.tau = control.tau;
+    s.sigma = control.sigma;
     s.moved = atomicLoad(&control.moved);
     s.moved_over = control.moved_over;
     s.spills = atomicLoad(&control.spills);
@@ -74,6 +78,7 @@ fn stats_main() {
         atomicLoad(&heap.live[3]),
     );
     s.ids = atomicLoad(&heap.id_bump);
+    s.doubles = atomicLoad(&heap.doubles);
     for (var r = 0u; r < 5u; r++) {
         s.refused[r] = atomicLoad(&control.refused[r]);
     }

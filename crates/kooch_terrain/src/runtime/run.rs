@@ -65,6 +65,10 @@ pub(crate) struct Runtime {
     pub(super) vram_read: Option<u32>,
     /// The most bytes the terrain may hold (#2114).
     pub(super) cap: u64,
+    /// A ceiling below `cap` a host imposes: the stress test squeezes the budget with it.
+    pub(super) limit: u64,
+    /// What the planets' LOD distance is scaled by: below 1 while memory is short (#2114).
+    pub(super) lod_scale: f32,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -175,6 +179,8 @@ impl Runtime {
             vram: None,
             vram_read: None,
             cap: super::budget::CAP,
+            limit: u64::MAX,
+            lod_scale: 1.0,
         })
     }
 
@@ -280,6 +286,11 @@ impl Runtime {
     }
 
     /// Bytes the terrain holds (atlas and payload), and the most it may hold.
+    /// What the LOD distance is scaled by: 1 unless memory is short (#2114).
+    pub fn lod_scale(&self) -> f32 {
+        self.lod_scale
+    }
+
     pub fn memory(&self) -> [u64; 2] {
         [self.atlas.bytes() + self.region_bytes()[1], self.cap]
     }
@@ -306,6 +317,18 @@ impl Runtime {
     /// The buffers the region's meshlets live in, for the renderer to bind (#2078).
     pub fn payload(&self) -> &kooch_render::meshlet::TerrainPayload {
         &self.payload.buffers
+    }
+
+    /// How many times the runtime's own buffers were replaced by a growth, heap included.
+    #[cfg(test)]
+    pub(crate) fn version(&self) -> u64 {
+        self.buffers.version
+    }
+
+    /// Holds the terrain under `bytes`, below what the device would allow.
+    #[cfg(test)]
+    pub(crate) fn squeeze(&mut self, bytes: u64) {
+        self.limit = bytes;
     }
 
     /// The newest stats read back, a few frames old.

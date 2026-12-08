@@ -511,7 +511,9 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         let planet = key.planet as usize;
         let shape = self.planets.shape[planet];
         let (min, max) = bounds(&shape, key);
-        let distance = nearest(self.planets.viewers(planet), min, max);
+        // A viewer inside the block is a voxel away, not zero: the error stays finite and highest.
+        let distance =
+            nearest(self.planets.viewers(planet), min, max).max(voxel_size(&shape, key.level));
         // Over 1 while the block sits inside its level's ring: level L reaches lod_distance · 2^L,
         // so a level-L block belongs past the reach of level L − 1.
         shape.lod_distance * (1u64 << key.level) as f64 * 0.5 / distance

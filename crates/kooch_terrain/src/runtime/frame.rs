@@ -50,11 +50,18 @@ impl Runtime {
             return false;
         }
         let count = inputs.placed.len() as u32;
+        let ceiling = budget::ceiling(device.limits().max_storage_buffer_binding_size);
+        // The swap is already done, so its copies go now: a frame that returns early dropped
+        // them with its encoder, and the GPU state restarted empty (#2114).
+        let mut moved = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("kooch_terrain::runtime::grow"),
+        });
+        if self.grow(device, queue, &mut moved, count, ceiling) {
+            queue.submit([moved.finish()]);
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::runtime"),
         });
-        let ceiling = budget::ceiling(device.limits().max_storage_buffer_binding_size);
-        self.grow(device, queue, &mut encoder, count, ceiling);
         self.stamps.upload(device, queue);
         let stamps: Vec<[u32; 2]> = (0..count).map(|p| self.stamps.range(p)).collect();
         let edits = std::mem::take(&mut self.edits);
@@ -68,6 +75,7 @@ impl Runtime {
             passes: &self.planet_pass,
             stamps: &stamps,
             edits: &edits,
+            lod_scale: self.lod_scale,
         });
         let c = self.buffers.capacity;
         meshes.ask_region(Some(RegionAsk {
@@ -168,6 +176,7 @@ impl Runtime {
             buffers: &self.buffers,
             region: &region,
             payload: &self.payload.buffers,
+            free: &self.payload.free,
             templates: &self.templates,
             atlas: &self.atlas,
             stamps: &self.stamps,
@@ -242,7 +251,7 @@ impl Runtime {
         encoder: &mut wgpu::CommandEncoder,
         planets: u32,
         ceiling: [u32; 4],
-    ) {
+    ) -> bool {
         let c = self.buffers.capacity;
         let mut want = c;
         let mut sizes = self.payload.sizes;
@@ -256,7 +265,7 @@ impl Runtime {
             self.vram_read = Some(self.frame);
         }
         let [held, _] = self.memory();
-        self.cap = budget::cap(self.vram, held);
+        self.cap = budget::cap(self.vram, held).min(self.limit);
         let mut spare = self.cap.saturating_sub(held);
         if let Some(s) = self.ring.last.filter(|s| s.frame > self.grew) {
             let slots = s.slots.saturating_sub(s.free_slots);
@@ -276,9 +285,12 @@ impl Runtime {
             // Only a slot refusal is cured by more slots. `worst` also rises on tile, unknown and
             // blocked refusals, and stays stale between plans: 5 of 8 steps on earth_test_100 (#2114).
             let [room, tiles, unknown, blocked, broods] = s.refused;
-            let starved = room > self.room_refused;
+            // A tier above zero is demand past the atlas, held back before it could be refused.
+            let starved = room > self.room_refused || s.sigma > 0.0;
             self.room_refused = room;
             let step = 1024 * self.atlas.slot_bytes();
+            // The slot tier gives a full atlas's slots to what ranks highest; only the payload is short.
+            let mut short = false;
             if bound && starved && spare >= step && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
@@ -323,26 +335,34 @@ impl Runtime {
             let arrays = room
                 .into_iter()
                 .zip(used)
+                .zip(live)
                 .zip(ceiling)
                 .zip(payload::STRIDES);
-            for (((room, used), most), stride) in arrays {
+            for ((((room, used), live), most), stride) in arrays {
                 if full(used, *room) {
                     let afford = u64::from(*room) + spare / stride;
                     let afford = afford.min(u64::from(u32::MAX)) as u32;
                     let grown = room.saturating_mul(2).min(most).min(afford).max(*room);
+                    // The bump never falls, so only what is held says coarser LOD would free room:
+                    // by the bump alone the scale sat on its floor with the free lists half empty.
+                    short |= full(live, *room) && grown < room.saturating_mul(2).min(most);
                     spare = spare.saturating_sub(u64::from(grown - *room) * stride);
                     *room = grown;
                 }
             }
             self.mpm = self.mpm.max(s.largest.min(MAX_MPM));
+            let free = c.slots.min(self.budget).saturating_sub(slots);
+            self.lod_scale = budget::rescale(self.lod_scale, short, free, c.slots);
         }
         want.meshes = want.meshes.max(2 * want.slots + c.jobs);
-        if self.payload.grow(device, encoder, sizes) {
-            self.grew = self.frame;
-        }
+        let mut grew = self.payload.grow(device, encoder, sizes);
         if want != c {
             self.buffers.grow(device, queue, encoder, want);
+            grew = true;
+        }
+        if grew {
             self.grew = self.frame;
         }
+        grew
     }
 }

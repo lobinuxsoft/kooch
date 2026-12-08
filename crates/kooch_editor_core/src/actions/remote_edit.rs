@@ -168,11 +168,10 @@ pub(crate) fn dispatch(resources: &mut Resources, action: &EditorAction) -> bool
 
     resources.insert(state);
 
-    // Stop puts the authored world back: what Play built is replaced, and the caches keyed by the
-    // scene epoch, the terrain's among them, start over (#2078).
+    // Play and Stop both start the caches keyed by the scene epoch over, the terrain's among
+    // them: Stop drops what Play built, Play drops what the scene view fragmented (#2078, #2114).
     if sent
         && is_play_toggle
-        && !playing
         && let Some(manager) = resources.get_mut::<kooch_ecs::SceneManager>()
     {
         manager.world_replaced();

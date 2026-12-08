@@ -60,6 +60,8 @@ pub(crate) struct Buffers {
     pub write_jobs: wgpu::Buffer,
     pub gen_jobs: wgpu::Buffer,
     pub meshes: wgpu::Buffer,
+    /// The free mesh ids, a stack counted in the heap (#2114).
+    pub free_ids: wgpu::Buffer,
     pub heap: wgpu::Buffer,
     pub moved: wgpu::Buffer,
     pub stats: wgpu::Buffer,
@@ -231,6 +233,12 @@ impl Buffers {
                 u64::from(c.meshes) * MESH_BYTES,
                 STORAGE,
             ),
+            free_ids: make(
+                device,
+                "kooch_terrain::runtime::free_ids",
+                u64::from(c.meshes) * 4,
+                STORAGE,
+            ),
             heap,
             moved: make(
                 device,
@@ -325,6 +333,12 @@ impl Buffers {
             &self.meshes,
             &fresh.meshes,
             u64::from(old.meshes) * MESH_BYTES,
+        );
+        whole(
+            encoder,
+            &self.free_ids,
+            &fresh.free_ids,
+            u64::from(old.meshes) * 4,
         );
         whole(encoder, &self.heap, &fresh.heap, self.heap.size());
         // A generation in flight reads its jobs after the growth.

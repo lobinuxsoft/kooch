@@ -205,7 +205,9 @@ impl GpuMeshes {
         std::mem::take(&mut self.region_moved)
     }
 
-    pub(crate) fn publish_region(&mut self, region: Option<GpuRegion>) {
+    /// Public only so a headless test can stand in for the stage that grants the region.
+    #[doc(hidden)]
+    pub fn publish_region(&mut self, region: Option<GpuRegion>) {
         self.region = region;
     }
 }

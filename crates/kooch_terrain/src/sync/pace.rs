@@ -49,6 +49,7 @@ pub(super) struct Pace {
     since: Option<Instant>,
     frames: u32,
     meshed: u64,
+    dropped: u64,
     refused: [u32; 5],
     /// Per phase, summed over the window.
     spent: [Duration; PHASES],
@@ -152,17 +153,20 @@ impl Pace {
                 waiting = stats.waiting,
                 in_flight = stats.in_flight,
                 meshed = stats.meshed.saturating_sub(self.meshed),
+                dropped = stats.dropped.saturating_sub(self.dropped),
                 resident = stats.resident,
                 capacity = stats.capacity,
                 budget = stats.budget,
                 held_mib = stats.memory[0] >> 20,
                 cap_mib = stats.memory[1] >> 20,
+                lod_scale = stats.lod_scale,
                 worst = stats.worst,
                 refused_room = room,
                 refused_tiles = tiles,
                 refused_unknown = unknown,
                 refused_blocked = blocked,
                 refused_broods = broods,
+                sigma = stats.sigma,
                 known = held.known,
                 levels = ?&levels[..top],
                 "terrain pace"
@@ -171,6 +175,7 @@ impl Pace {
         *self = Self {
             since: Some(now),
             meshed: stats.meshed,
+            dropped: stats.dropped,
             refused: stats.refused,
             ..Self::default()
         };

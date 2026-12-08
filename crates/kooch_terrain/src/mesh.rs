@@ -4,8 +4,9 @@
 
 use bytemuck::{Pod, Zeroable};
 #[cfg(test)]
+use kooch_render::meshlet::GpuMeshSizes;
+#[cfg(test)]
 use kooch_render::meshlet::PoolBuffers;
-use kooch_render::meshlet::{GpuMeshSizes, MeshDescriptor};
 
 #[cfg(test)]
 use super::atlas::BlockAtlas;
@@ -34,7 +35,7 @@ pub(super) const COUNT_WORDS: u64 = 39;
 
 /// Workgroup memory the write pass declares, summed by hand from `write.wgsl` + `nets.wgsl`. wgpu
 /// does not check a shader against the device's limit, so the terrain does (#1938).
-pub(super) const WRITE_SHARED_BYTES: u32 = 30_680;
+pub(super) const WRITE_SHARED_BYTES: u32 = 29_676;
 
 /// Per inner region, the bricks its meshlets start at: what the count pass packed, so the write
 /// pass does not pack again (#1938).
@@ -91,16 +92,14 @@ impl CountJob {
     }
 }
 
-/// One block for the write pass: where its ranges start, what the count pass found, and the
-/// neighbours it counted with.
+/// One block for the write pass: what the count pass found, the neighbours it counted with, and
+/// where it writes: its first meshlet, whose descriptors hold each meshlet's slot, and its vertex
+/// pages (#2114).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct WriteJob {
     slot: u32,
     voxel: f32,
-    first_vertex: u32,
-    first_meshlet_vertex: u32,
-    first_byte: u32,
     first_meshlet: u32,
     vertices: u32,
     meshlets: u32,
@@ -109,14 +108,21 @@ pub struct WriteJob {
     near: Near,
     cuts: Cuts,
     part: u32,
+    pages: [u32; PAGES],
 }
 
+/// Vertex pages a block may take, 64 vertices each: 4096, past any 16³ block's surface. Mirrors
+/// `PAGES` in write.wgsl and common.wgsl.
+pub(crate) const PAGES: usize = 64;
+
+#[cfg(test)]
 impl WriteJob {
+    /// A job writing from meshlet `first[0]` on, its vertex pages running on from `first[1]`.
     pub fn new(
         slot: u32,
         voxel: f32,
         sizes: GpuMeshSizes,
-        at: &MeshDescriptor,
+        first: [u32; 2],
         near: Near,
         cuts: Cuts,
         part: Part,
@@ -124,10 +130,7 @@ impl WriteJob {
         Self {
             slot,
             voxel,
-            first_vertex: at.vertex_offset,
-            first_meshlet_vertex: at.meshlet_vertex_offset,
-            first_byte: at.meshlet_triangle_offset,
-            first_meshlet: at.first_meshlet,
+            first_meshlet: first[0],
             vertices: sizes.vertices,
             meshlets: sizes.meshlets,
             meshlet_vertices: sizes.meshlet_vertices,
@@ -135,6 +138,7 @@ impl WriteJob {
             near,
             cuts,
             part: part as u32,
+            pages: std::array::from_fn(|i| first[1] + i as u32),
         }
     }
 }

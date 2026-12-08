@@ -146,7 +146,7 @@ fn stamp_distance(s: Stamp, p: vec3<f32>, planet: u32) -> f32 {
             input.radius = z.x;
             input.planet = planet;
             input.slope = 0.0;
-            return max(stamp_volume(u32(z.y), input), length(p) - z.x);
+            return max(stamp_volume(s.field, input), length(p) - z.x);
         }
         case 6u: {
             return stamp_field(s, p);
@@ -167,36 +167,43 @@ fn stamp_field(s: Stamp, p: vec3<f32>) -> f32 {
     let n = max(vec3<u32>(fields[d + 2u], fields[d + 3u], fields[d + 4u]), vec3<u32>(1u));
     let ax = field_along(t.x, n.x);
     let az = field_along(t.z, n.z);
-    let x0 = u32(ax.x);
-    let x1 = u32(ax.y);
-    let z0 = u32(az.x);
-    let z1 = u32(az.y);
+    let x0 = ax.i;
+    let x1 = ax.j;
+    let z0 = az.i;
+    let z1 = az.j;
     if (fields[d + 1u] == 0u) {
-        let r0 = field_lerp(field_at(d, n, x0, 0u, z0), field_at(d, n, x1, 0u, z0), ax.z);
-        let r1 = field_lerp(field_at(d, n, x0, 0u, z1), field_at(d, n, x1, 0u, z1), ax.z);
-        let h = field_lerp(r0, r1, az.z);
+        let r0 = field_lerp(field_at(d, n, x0, 0u, z0), field_at(d, n, x1, 0u, z0), ax.w);
+        let r1 = field_lerp(field_at(d, n, x0, 0u, z1), field_at(d, n, x1, 0u, z1), ax.w);
+        let h = field_lerp(r0, r1, az.w);
         let surface = -half.y + 2.0 * half.y * h;
         let b = abs(p) - half;
         let boxed = length(max(b, vec3<f32>(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0);
         return max((p.y - surface) * s.gain, boxed);
     }
     let ay = field_along(t.y, n.y);
-    let y0 = u32(ay.x);
-    let y1 = u32(ay.y);
-    let a0 = field_lerp(field_at(d, n, x0, y0, z0), field_at(d, n, x1, y0, z0), ax.z);
-    let a1 = field_lerp(field_at(d, n, x0, y0, z1), field_at(d, n, x1, y0, z1), ax.z);
-    let b0 = field_lerp(field_at(d, n, x0, y1, z0), field_at(d, n, x1, y1, z0), ax.z);
-    let b1 = field_lerp(field_at(d, n, x0, y1, z1), field_at(d, n, x1, y1, z1), ax.z);
-    let v = field_lerp(field_lerp(a0, a1, az.z), field_lerp(b0, b1, az.z), ay.z);
+    let y0 = ay.i;
+    let y1 = ay.j;
+    let a0 = field_lerp(field_at(d, n, x0, y0, z0), field_at(d, n, x1, y0, z0), ax.w);
+    let a1 = field_lerp(field_at(d, n, x0, y0, z1), field_at(d, n, x1, y0, z1), ax.w);
+    let b0 = field_lerp(field_at(d, n, x0, y1, z0), field_at(d, n, x1, y1, z0), ax.w);
+    let b1 = field_lerp(field_at(d, n, x0, y1, z1), field_at(d, n, x1, y1, z1), ax.w);
+    let v = field_lerp(field_lerp(a0, a1, az.w), field_lerp(b0, b1, az.w), ay.w);
     return v * s.gain + length(p - q);
 }
 
+// Texel indices stay integers: a float carrying them could drift a texel.
+struct Along {
+    i: u32,
+    j: u32,
+    w: f32,
+}
+
 // The two texels around `t` (0..1 over `n` texels) and how far between them.
-fn field_along(t: f32, n: u32) -> vec3<f32> {
+fn field_along(t: f32, n: u32) -> Along {
     let x = t * f32(n - 1u);
     let i = min(u32(max(floor(x), 0.0)), max(n, 2u) - 2u);
     let j = min(i + 1u, n - 1u);
-    return vec3<f32>(f32(i), f32(j), clamp(x - f32(i), 0.0, 1.0));
+    return Along(i, j, clamp(x - f32(i), 0.0, 1.0));
 }
 
 fn field_lerp(a: f32, b: f32, f: f32) -> f32 {

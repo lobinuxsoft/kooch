@@ -8,6 +8,8 @@ mod bodies;
 mod pace;
 mod ray;
 mod stack;
+#[cfg(test)]
+mod stress;
 mod twin;
 
 use std::sync::Arc;
@@ -48,6 +50,8 @@ pub struct PlanetStats {
     pub budget: u32,
     /// Bytes the terrain holds, and the most it may hold (#2114).
     pub memory: [u64; 2],
+    /// What the LOD distance is scaled by: 1 unless memory is short (#2114).
+    pub lod_scale: f32,
     /// How many times closer than its ring allows the coarsest kept block sits; over 1 means the
     /// pool ran out before the ground near the camera reached its level.
     pub worst: f32,
@@ -68,6 +72,8 @@ pub struct PlanetStats {
     pub region: [u64; 2],
     /// Refusals since the start: slots, tiles, unknown, blocked, broods (#2114).
     pub refused: [u32; 5],
+    /// The slot tier: the lowest priority a split may take a slot at; 0 while all fit.
+    pub sigma: f32,
 }
 
 /// Which active cameras the octree refines for. A game leaves it at `Every`; a host that draws a
@@ -275,6 +281,7 @@ pub fn sync_planets(resources: &mut Resources) {
         capacity,
         budget,
         memory,
+        lod_scale: state.runtime.as_ref().map_or(1.0, Runtime::lod_scale),
         worst: s.worst,
         waiting: s.listed,
         in_flight: s.jobs,
@@ -282,6 +289,7 @@ pub fn sync_planets(resources: &mut Resources) {
         dropped: u64::from(s.dropped),
         held: u64::from(s.held),
         refused: s.refused,
+        sigma: s.sigma,
         region: state.runtime.as_ref().map_or([0; 2], Runtime::region_bytes),
         triangles: 0,
         meshlets: 0,

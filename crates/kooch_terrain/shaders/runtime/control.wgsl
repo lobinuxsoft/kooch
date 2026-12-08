@@ -8,8 +8,9 @@
 @group(0) @binding(2) var<storage, read_write> args: array<u32>;
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(5) var<storage, read_write> lists: array<u32>;
-@group(0) @binding(6) var<storage, read_write> stacks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
+@group(0) @binding(24) var<storage, read_write> heap: Heap;
 @group(0) @binding(29) var<storage, read_write> held: array<Held>;
 @group(0) @binding(31) var<storage, read_write> slices: array<u32>;
 // Slots each planet holds as a plan begins; cleared by the CPU every frame.
@@ -41,14 +42,14 @@ fn job_total() -> u32 {
 
 fn push_brood(b: u32) {
     let top = atomicAdd(&control.brood_top, 1u);
-    stacks[frame.stack_brood + top] = b;
+    atomicStore(&stacks[frame.stack_brood + top], b);
 }
 
 fn take_brood() -> u32 {
     let top = atomicLoad(&control.brood_top);
     if (top > 0u) {
         atomicStore(&control.brood_top, top - 1u);
-        return stacks[frame.stack_brood + top - 1u];
+        return atomicLoad(&stacks[frame.stack_brood + top - 1u]);
     }
     let b = atomicLoad(&control.brood_bump);
     if (b >= frame.nodes / 8u) {
@@ -164,7 +165,9 @@ fn begin_main() {
     control.write_now = 0u;
     for (var b = 0u; b < HIST_BINS; b++) {
         atomicStore(&control.hist[b], 0u);
+        atomicStore(&control.slot_hist[b], 0u);
     }
+    atomicStore(&control.roots, 0u);
     let bump = min(atomicLoad(&control.slot_bump), frame.slots);
     control.room = atomicLoad(&control.slot_top) + frame.slots - bump;
     var deficit = 0u;
@@ -246,6 +249,18 @@ fn plan_end_main() {
         }
     }
     control.tau = tau;
+    // The same cut against the atlas: the lowest priority whose splits, with all above, fit it.
+    var sigma = 0.0;
+    var held = atomicLoad(&control.roots);
+    for (var b = HIST_BINS; b > 0u; b--) {
+        let above = held;
+        held += atomicLoad(&control.slot_hist[b - 1u]);
+        if (held > frame.slots) {
+            sigma = bin_floor(select(min(b, HIST_BINS - 1u), b - 1u, above == atomicLoad(&control.roots)));
+            break;
+        }
+    }
+    control.sigma = sigma;
     let n = listed();
     if (n == 0u) {
         settle_roots();
@@ -348,7 +363,9 @@ fn commit_step_main() {
     }
     let n = listed();
     let jobs = job_total();
-    open(A_FREE, max(max(n, jobs), min(atomicLoad(&control.spills), SPILLS)), 64u);
+    // Every id handed out, for the quarantine's release (#2114).
+    let ids = atomicLoad(&heap.id_bump);
+    open(A_FREE, max(max(max(n, jobs), min(atomicLoad(&control.spills), SPILLS)), ids), 64u);
     open(A_COMMIT, max(n, jobs), 64u);
     open(A_NEAR, jobs, 64u);
     settle_roots();

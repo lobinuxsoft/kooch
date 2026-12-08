@@ -39,9 +39,9 @@ pub(super) fn planet_readout(ui: &mut egui::Ui, stats: PlanetStats) {
             ),
             "Mesh memory the terrain's blocks take, against what its own buffers reserve.",
         );
-        let limited = match stats.budget < stats.capacity {
-            true => " · capped",
-            false => "",
+        let limited = match stats.lod_scale > 0.0 && stats.lod_scale < 1.0 {
+            true => format!(" · LOD ×{:.2}", stats.lod_scale),
+            false => String::new(),
         };
         metric_with_tooltip(
             ui,

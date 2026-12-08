@@ -6,7 +6,7 @@
 @group(0) @binding(1) var<storage, read_write> control: Control;
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(5) var<storage, read> lists: array<u32>;
-@group(0) @binding(6) var<storage, read_write> stacks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<atomic<u32>>;
 @group(0) @binding(14) var<storage, read> job_meta: array<JobMeta>;
 @group(0) @binding(17) var<storage, read_write> meshes: array<Mesh>;
 
@@ -23,11 +23,11 @@ fn abort_main(
     let x = lists[frame.list_g + i];
     let op = nodes[x].op;
     if ((op & S_SPLIT) != 0u && nodes[x].next_brood != NONE) {
-        stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = nodes[x].next_brood;
+        atomicStore(&stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)], nodes[x].next_brood);
         nodes[x].next_brood = NONE;
     }
     if ((op & S_SLOT) != 0u && nodes[x].slot != NONE) {
-        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
+        atomicStore(&stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)], nodes[x].slot);
         nodes[x].slot = NONE;
     }
     if ((op & S_FREE_SLOT) != 0u) {
@@ -51,6 +51,6 @@ fn abort_jobs_main(
         drain_spill(i);
     }
     if (i < min(atomicLoad(&control.jobs), frame.jobs)) {
-        free_mesh(job_meta[i].mesh);
+        free_mesh(job_meta[i].mesh, owner_of(job_meta[i].node, job_meta[i].part));
     }
 }
