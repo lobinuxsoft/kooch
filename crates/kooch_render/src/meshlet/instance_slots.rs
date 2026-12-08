@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use super::DrawKey;
 use super::pool::{Holes, Span};
+use super::room::shed_half;
 use super::scene::{INSTANCE_EMPTY, INSTANCE_TRANSPARENT, MeshInstance};
 
 type Matrix = [[f32; 4]; 4];
@@ -151,8 +152,17 @@ impl InstanceSlots {
         )
     }
 
+    /// How many leading rows the GPU writes.
+    pub fn reserved_len(&self) -> u32 {
+        self.opaque.reserved
+    }
+
     /// Compares the rows with what the GPU holds. Call after the last write to the rows.
     pub fn diff(&mut self) {
+        // Last frame's lists still hold what it used.
+        shed_half(&mut self.moved);
+        shed_half(&mut self.dirty);
+        shed_half(&mut self.runs);
         self.moved.clear();
         self.dirty.clear();
         let reserved = self.opaque.reserved as usize;
@@ -175,6 +185,8 @@ impl InstanceSlots {
         let len = self.rows.len();
         self.sent.truncate(len);
         self.sent_previous.truncate(len);
+        shed_half(&mut self.sent);
+        shed_half(&mut self.sent_previous);
         // The reserved rows hold a place in `sent`, so a push below still lands at its index.
         while self.sent.len() < reserved.min(len) {
             self.sent.push(self.rows[self.sent.len()]);
@@ -265,6 +277,8 @@ impl InstanceSlots {
         self.previous.clear();
         self.previous.extend_from_slice(&self.opaque.previous);
         self.previous.extend_from_slice(&self.transparent.previous);
+        shed_half(&mut self.rows);
+        shed_half(&mut self.previous);
     }
 }
 
@@ -382,6 +396,12 @@ impl Region {
         self.groups.truncate(len);
         self.seen.truncate(len);
         self.kept.truncate(len);
+        shed_half(&mut self.key);
+        shed_half(&mut self.rows);
+        shed_half(&mut self.previous);
+        shed_half(&mut self.groups);
+        shed_half(&mut self.seen);
+        shed_half(&mut self.kept);
         self.group_end = self.free_groups.trim(self.group_end);
     }
 

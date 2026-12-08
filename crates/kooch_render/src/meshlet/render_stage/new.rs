@@ -111,6 +111,7 @@ impl MeshletRenderStage {
             upscale_technique: crate::quality::UpscaleTechnique::None,
             render_scale: 100,
             casters: Default::default(),
+            moved_casters: (None, [0; 2]),
             forward_list: Default::default(),
             shadow_alpha: crate::shadow::ShadowAlpha::new(device),
             masked,

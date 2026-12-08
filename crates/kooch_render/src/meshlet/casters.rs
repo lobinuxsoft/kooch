@@ -3,6 +3,7 @@
 
 use glam::{DVec3, Vec3};
 
+use super::room::shed_half;
 use super::scene::{INSTANCE_EMPTY, INSTANCE_MASKED, INSTANCE_TRANSPARENT, MeshInstance};
 use crate::shadow::InstanceBounds;
 
@@ -10,30 +11,37 @@ const SEE_THROUGH: u32 = INSTANCE_TRANSPARENT | INSTANCE_MASKED;
 
 #[derive(Default)]
 pub(crate) struct Casters {
+    /// Row `base + k`'s sphere at `k`: the region's leading rows are the GPU's, never diffed (#2086).
     bounds: Vec<InstanceBounds>,
+    base: u32,
     /// Each row's mesh and flags, beside `bounds`: a re-set row with them unchanged only moved.
     shape: Vec<[u32; 2]>,
     /// Rows that may cover with time, checked every frame.
     see_through: Vec<u32>,
     stamp: u64,
     moved: Vec<[f32; 4]>,
+    /// How many of `moved` the scene's rows gave; the rest the region's producer did.
+    scene_moved: u32,
     /// The floating origin the bounds are relative to.
     origin: DVec3,
 }
 
 impl Casters {
-    /// Updates the rows in `changed` (ascending), drops those past the end, and re-stamps every
+    /// Updates the rows in `changed` (ascending, all at or past `base`), drops those past the end,
+    /// and re-stamps every
     /// see-through row `animated` says covers with time: its pages and cube faces redraw, or its
     /// shadow freezes at the frame they were cached (#1224). A rebase to `origin` moves no caster:
     /// the kept bounds follow it, and a row whose only change is the shift reaches no page (#2009).
     pub fn update(
         &mut self,
         rows: &[MeshInstance],
+        base: u32,
         changed: &[u32],
         origin: DVec3,
         sphere: impl Fn(&MeshInstance) -> (Vec3, f32),
         animated: impl Fn(&MeshInstance) -> bool,
     ) {
+        shed_half(&mut self.moved);
         self.moved.clear();
         let shift = (self.origin - origin).as_vec3();
         self.origin = origin;
@@ -42,14 +50,25 @@ impl Casters {
                 bounds.center += shift;
             }
         }
-        let kept = rows.len().min(self.bounds.len());
+        if base != self.base {
+            // A new region size starts the scene rows over: every one is in `changed` again.
+            for gone in self.bounds.drain(..) {
+                push(&mut self.moved, gone);
+            }
+            self.shape.clear();
+            self.see_through.clear();
+            self.base = base;
+        }
+        let first = base as usize;
+        let kept = rows.len().saturating_sub(first).min(self.bounds.len());
         self.shape.truncate(kept);
         for gone in self.bounds.drain(kept..) {
             push(&mut self.moved, gone);
         }
         self.see_through.retain(|&i| (i as usize) < rows.len());
         for &i in changed {
-            let Some(row) = rows.get(i as usize) else {
+            let (Some(row), Some(k)) = (rows.get(i as usize), (i as usize).checked_sub(first))
+            else {
                 continue;
             };
             let (center, radius) = match row.flags & INSTANCE_EMPTY {
@@ -57,14 +76,13 @@ impl Casters {
                 _ => (Vec3::ZERO, 0.0),
             };
             let shape = [row.mesh_id, row.flags];
-            let kept = self.shape.get(i as usize) == Some(&shape);
-            // Ascending, and every row past the old end changed, so a push lands at its index.
-            match self.bounds.get_mut(i as usize) {
+            let kept = self.shape.get(k) == Some(&shape);
+            match self.bounds.get_mut(k) {
                 Some(was) if kept && shift != Vec3::ZERO && same(was, center, radius) => {
                     was.center = center;
                 }
                 Some(was) => {
-                    if let Some(at) = self.shape.get_mut(i as usize) {
+                    if let Some(at) = self.shape.get_mut(k) {
                         *at = shape;
                     }
                     self.stamp += 1;
@@ -77,6 +95,9 @@ impl Casters {
                     push(&mut self.moved, now);
                 }
                 None => {
+                    // Every row past the old end changed, so this pads nothing unless one did not.
+                    self.bounds.resize(k, InstanceBounds::default());
+                    self.shape.resize(k, [u32::MAX; 2]);
                     self.shape.push(shape);
                     self.stamp += 1;
                     let now = InstanceBounds {
@@ -98,8 +119,11 @@ impl Casters {
             }
         }
         for &i in &self.see_through {
-            let (Some(row), Some(bounds)) = (rows.get(i as usize), self.bounds.get_mut(i as usize))
-            else {
+            let at = (i as usize).checked_sub(first);
+            let (Some(row), Some(bounds)) = (
+                rows.get(i as usize),
+                at.and_then(|k| self.bounds.get_mut(k)),
+            ) else {
                 continue;
             };
             if animated(row) {
@@ -108,11 +132,22 @@ impl Casters {
                 push(&mut self.moved, *bounds);
             }
         }
+        self.scene_moved = self.moved.len() as u32;
+        shed_half(&mut self.bounds);
+        shed_half(&mut self.shape);
+        shed_half(&mut self.see_through);
     }
 
-    /// One per row, in row order.
+    /// One per row from [`Self::base`], in row order.
     pub fn bounds(&self) -> &[InstanceBounds] {
         &self.bounds
+    }
+
+    /// Row `row`'s sphere centre, or the origin for a row it holds none for.
+    pub fn centre(&self, row: usize) -> Vec3 {
+        row.checked_sub(self.base as usize)
+            .and_then(|k| self.bounds.get(k))
+            .map_or(Vec3::ZERO, |b| b.center)
     }
 
     /// This frame's moved-caster spheres, old and new bounds alike, for the page cache (#477).
@@ -122,6 +157,12 @@ impl Casters {
 
     pub fn moved(&self) -> &[[f32; 4]] {
         &self.moved
+    }
+
+    /// This frame's moved spheres, `[scene, terrain]`.
+    pub fn moved_counts(&self) -> [u32; 2] {
+        let all = self.moved.len() as u32;
+        [self.scene_moved, all.saturating_sub(self.scene_moved)]
     }
 }
 

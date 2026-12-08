@@ -231,6 +231,7 @@ impl MeshletRenderStage {
             let origin = kooch_ecs::hierarchy::WorldOrigin::get(resources).offset();
             self.casters.update(
                 self.slots.rows(),
+                self.slots.reserved_len(),
                 self.slots.moved(),
                 origin,
                 sphere,
@@ -238,10 +239,16 @@ impl MeshletRenderStage {
             );
             // The region's rows change on the GPU alone; its producer says where (#2076).
             self.casters.extend_moved(self.region.moved.drain(..));
+            let frame = resources
+                .get::<kooch_core::time::Time>()
+                .map(|t| t.frame_count());
+            if frame.is_none() || self.moved_casters.0 != frame {
+                self.moved_casters = (frame, self.casters.moved_counts());
+            }
             self.forward_list.rebuild(
                 self.slots.rows(),
                 self.slots.opaque(),
-                self.casters.bounds(),
+                |i| self.casters.centre(i),
                 cam_pos,
                 &pool.mesh_descriptors,
                 &pool.meshlets,

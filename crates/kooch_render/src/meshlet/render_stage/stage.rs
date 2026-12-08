@@ -61,6 +61,9 @@ pub struct MeshletRenderStage {
     /// Every row's bounds and change stamp, and the cached cube key per point-shadow slot (#778).
     /// Together they answer "may last frame's six faces stand".
     pub(super) casters: crate::meshlet::casters::Casters,
+    /// The frame's moved spheres `[scene, terrain]`, from its first view: a later view finds the
+    /// rows already diffed and would read 0.
+    pub(super) moved_casters: (Option<u64>, [u32; 2]),
     /// Transparent casters' coverage for the shadow rasters (#1224).
     pub(super) shadow_alpha: crate::shadow::ShadowAlpha,
     /// Masked materials' rasters (#452), shared by every view.

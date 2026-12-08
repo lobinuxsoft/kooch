@@ -366,6 +366,7 @@ impl MeshletRenderStage {
             // reports the other one's frustum.
             page_marking: self.page_marking_for(view_id),
             page_raster: self.page_raster_for(view_id),
+            moved_casters: self.moved_casters.1,
             cull_stage_counts: if cull_params.debug_active != 0 {
                 self.stage_counters.last_frame_counts()
             } else {
