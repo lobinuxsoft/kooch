@@ -71,6 +71,11 @@ fn holds_mesh(m: u32) -> bool {
     return m < EMPTY_MESH;
 }
 
+// The node part a mesh belongs to, in `Mesh.held.z`.
+fn owner_of(x: u32, part: u32) -> u32 {
+    return x * 2u + part;
+}
+
 // The answer word after the surface words: the planet revision it answers, and this bit once an
 // edit reached it.
 const ANSWER_STALE: u32 = 0x80000000u;
@@ -264,6 +269,7 @@ struct Frame {
     list_b: u32,
     list_g: u32,
     list_s: u32,
+    // Stack entries are atomics, as list links: a plain load can read a CU's stale copy (#2114).
     stack_brood: u32,
     stack_slot: u32,
     stack_draw: u32,
@@ -297,6 +303,8 @@ struct Control {
     jobs: atomic<u32>,
     spills: atomic<u32>,
     tau: f32,
+    // The next plan's slot tier: splits below it wait, splits under half of it collapse (#2114).
+    sigma: f32,
     worst: atomic<u32>,
     stalled: u32,
     aborted: u32,
@@ -314,6 +322,9 @@ struct Control {
     draw_top: atomic<u32>,
     draw_bump: atomic<u32>,
     hist: array<atomic<u32>, HIST_BINS>,
+    // Slots each split costs past its parent's, by priority; `roots` the present roots' own.
+    slot_hist: array<atomic<u32>, HIST_BINS>,
+    roots: atomic<u32>,
     // Totals since the start, for the stats.
     meshed: atomic<u32>,
     dropped: atomic<u32>,
@@ -337,13 +348,17 @@ const CLASSES: u32 = 128u;
 struct Heap {
     heads: array<atomic<u32>, 512>,
     bump: array<atomic<u32>, 4>,
-    // Free mesh ids, linked through `Mesh.first.x`, and the bump past every id handed out.
-    ids: atomic<u32>,
+    // The bump past every mesh id handed out.
     id_bump: atomic<u32>,
-    // Elements per payload array held by meshes, class-rounded: what the pool's budget is read from.
+    // How many free pages, slots and mesh ids `free_pages`, `free_slots` and `free_ids` stack.
+    tops: array<atomic<u32>, 3>,
+    // Elements per payload array held by meshes, rounded to pages, slots and classes: what the
+    // pool's budget is read from.
     live: array<atomic<u32>, 4>,
     // What splits left over, (array, first, elements) each, pushed by the next push-only pass.
     spill: array<u32, 768>,
+    // Frees of a mesh already freed: each one would alias two meshes (#2114).
+    doubles: atomic<u32>,
 }
 
 const SPILLS: u32 = 256u;
@@ -374,9 +389,6 @@ struct JobMeta {
 struct WriteJob {
     slot: u32,
     voxel: f32,
-    first_vertex: u32,
-    first_meshlet_vertex: u32,
-    first_byte: u32,
     first_meshlet: u32,
     vertices: u32,
     meshlets: u32,
@@ -385,6 +397,7 @@ struct WriteJob {
     near: Near,
     cuts: array<u32, 16>,
     part: u32,
+    pages: array<u32, PAGES>,
 }
 
 // Mirrors `Job` in generate.wgsl and generate.rs.
@@ -402,11 +415,21 @@ struct GenJob {
     level: u32,
 }
 
-// What a mesh id holds, by payload array (vertices, meshlet vertices, triangle words, meshlets):
-// each range's first element, NONE when not taken, and the elements counted.
+// Nanite's answer to a heap that fragments (#2114): fixed units, so any free one fits any request.
+// A block's vertices take pages of `PAGE`, found through its page table; each meshlet takes one
+// slot of `MV_SLOT` meshlet vertices and `TRI_WORDS` triangle words, kept in its descriptor's
+// first word. Mirror `PAGE`, `PAGES`, `MV_SLOT` and `TRI_WORDS` in write.wgsl; `PAGES` in mesh.rs.
+const PAGE: u32 = 64u;
+const PAGES: u32 = 64u;
+const MV_SLOT: u32 = 256u;
+const TRI_WORDS: u32 = 93u;
+
+// What a mesh id holds: `held` its pages, slots, owner (`owner_of`) and first meshlet (NONE when
+// not taken); `sizes` what it counted (vertices, meshlet vertices, triangle words, meshlets).
 struct Mesh {
-    first: vec4<u32>,
+    held: vec4<u32>,
     sizes: vec4<u32>,
+    pages: array<u32, PAGES>,
 }
 
 fn level_of(tag: u32) -> u32 {

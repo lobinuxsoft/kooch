@@ -28,6 +28,8 @@ pub(crate) struct Scene<'a> {
     pub stamps: &'a [[u32; 2]],
     /// Boxes edited since the last frame, per planet, in planet space.
     pub edits: &'a [(u32, DVec3, DVec3)],
+    /// Every planet's LOD distance is scaled by this while memory is short (#2114).
+    pub lod_scale: f32,
 }
 
 /// Where a planet stood, to tell a move of the planet from a move of the world origin.
@@ -162,7 +164,7 @@ impl Tables {
             relief: shape.relief as f32,
             depth: shape.depth as f32,
             voxel: shape.voxel as f32,
-            lod: shape.lod_distance as f32,
+            lod: shape.lod_distance as f32 * scene.lod_scale,
             reach: shape.reach as f32,
             flags,
             root: u32::from(root_level(shape)),

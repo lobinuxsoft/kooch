@@ -1,6 +1,6 @@
 // After the last count (#2076): each job's node learns what its count answers, then its mesh takes
-// an id and its ranges, all or none, and its write job is laid out. A job that gets no room keeps
-// zero sizes, so the write skips it and the commit drops it.
+// an id, its descriptors, vertex pages and meshlet slots, all or none, and its write job is laid
+// out. A job that gets no room keeps zero sizes, so the write skips it and the commit drops it.
 // Appended to common.wgsl and heap.wgsl.
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -36,15 +36,9 @@ fn learn(j: u32, x: u32) {
 }
 
 fn pop_id() -> u32 {
-    // Every other job can win the head first: a bound below that drops a mesh with ids left.
-    for (var guard = 0u; guard <= frame.jobs; guard++) {
-        let h = atomicLoad(&heap.ids);
-        if (h == NONE) {
-            break;
-        }
-        if (atomicCompareExchangeWeak(&heap.ids, h, meshes[h].first.x).exchanged) {
-            return h;
-        }
+    let n = take_ticket(STACK_IDS);
+    if (n != NONE) {
+        return free_ids[n];
     }
     let id = atomicAdd(&heap.id_bump, 1u);
     if (id >= frame.meshes) {
@@ -85,8 +79,9 @@ fn alloc_main(
         write_jobs[j] = job;
         return;
     }
-    // Too big for the cull's arena until the CPU raises it.
-    if (n.w > frame.mpm) {
+    // Too big for the cull's arena until the CPU raises it, or for a page table.
+    let pages = (n.x + PAGE - 1u) / PAGE;
+    if (n.w > frame.mpm || pages > PAGES) {
         write_jobs[j] = job;
         return;
     }
@@ -96,29 +91,37 @@ fn alloc_main(
         return;
     }
     job_meta[j].mesh = m;
-    var first = vec4<u32>(NONE);
-    var whole = true;
-    for (var a = 0u; a < 4u; a++) {
-        if (n[a] > 0u) {
-            first[a] = take_range(a, n[a]);
-            whole = whole && first[a] != NONE;
+    var held = Mesh(vec4<u32>(0u, 0u, owner_of(x, job.part), take_range(3u, n.w)), n, array<u32, PAGES>());
+    var whole = held.held.w != NONE;
+    for (var i = 0u; whole && i < pages; i++) {
+        let p = take_unit(0u);
+        whole = p != NONE;
+        if (whole) {
+            held.pages[i] = p;
+            held.held.x = i + 1u;
         }
     }
-    meshes[m] = Mesh(first, n);
+    // Each meshlet's slot rides in its descriptor's first word until the write fills the rest.
+    for (var t = 0u; whole && t < n.w; t++) {
+        let u = take_unit(1u);
+        whole = u != NONE;
+        if (whole) {
+            atomicStore(&pool_meshlets[(held.held.w + t) * MESHLET_WORDS], u * MV_SLOT);
+            held.held.y = t + 1u;
+        }
+    }
+    meshes[m] = held;
     if (!whole) {
         write_jobs[j] = job;
         return;
     }
-    let at = select(first, vec4<u32>(0u), first == vec4<u32>(NONE));
-    job.first_vertex = at.x;
-    job.first_meshlet_vertex = at.y;
-    job.first_byte = at.z * 4u;
-    job.first_meshlet = at.w;
+    job.pages = held.pages;
+    job.first_meshlet = held.held.w;
     job.vertices = n.x;
     job.meshlet_vertices = n.y;
     job.bytes = counts[base + 3u];
     job.meshlets = n.w;
     write_jobs[j] = job;
-    descriptors[m] = Descriptor(at.w | TERRAIN_MESHLET, n.w, at.x, at.y, at.z * 4u, 0u, 0u, 0u);
+    descriptors[m] = Descriptor(held.held.w | TERRAIN_MESHLET, n.w, 0u, 0u, 0u, 0u, 0u, 0u);
     bounds[m] = sphere(job.voxel, job.near);
 }

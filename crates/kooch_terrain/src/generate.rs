@@ -66,7 +66,7 @@ pub fn validate_generator(generator: &str) -> Result<(), String> {
 }
 
 /// The generate shader for `generator`, over an atlas of `tiles`.
-fn compose(generator: &str, tiles: glam::UVec3) -> String {
+pub(crate) fn compose(generator: &str, tiles: glam::UVec3) -> String {
     let mut material = if paints(generator) {
         String::new()
     } else {

@@ -19,6 +19,19 @@ pub(super) fn cap(vram: Option<kooch_core::gpu::vram::Vram>, held: u64) -> u64 {
 }
 
 /// Blocks `cap` bytes hold at `per_block` each.
+/// The LOD scale's next step: down while the ground asks for room the cap will not give, back up
+/// once an eighth of the slots sits free. Far blocks fall under their ring first and give theirs up.
+pub(super) fn rescale(scale: f32, short: bool, free: u32, slots: u32) -> f32 {
+    const FLOOR: f32 = 0.25;
+    if short {
+        (scale * 0.97).max(FLOOR)
+    } else if u64::from(free) * 8 > u64::from(slots) {
+        (scale * 1.01).min(1.0)
+    } else {
+        scale
+    }
+}
+
 pub(super) fn affordable(cap: u64, per_block: u64) -> u32 {
     (cap / per_block.max(1)).min(u64::from(u32::MAX)) as u32
 }

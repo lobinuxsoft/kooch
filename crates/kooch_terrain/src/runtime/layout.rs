@@ -51,10 +51,11 @@ pub const IDLE: u32 = 0;
 /// Bytes of the GPU-only records the CPU only sizes.
 pub const NODE_BYTES: u64 = 160;
 pub const DRAW_BYTES: u64 = 112;
-pub const CONTROL_BYTES: u64 = 129 * 4;
-pub const HEAP_WORDS: usize = 512 + 4 + 2 + 4 + 768;
+pub const CONTROL_BYTES: u64 = 195 * 4;
+pub const HEAP_WORDS: usize = 512 + 4 + 4 + 4 + 768 + 1;
 pub const JOB_META_BYTES: u64 = 16;
-pub const MESH_BYTES: u64 = 32;
+/// Two words of four, then the vertex page table. Mirrors `Mesh` in common.wgsl.
+pub const MESH_BYTES: u64 = 32 + 4 * crate::mesh::PAGES as u64;
 /// Words of a count: sizes, cuts, then what may hold surface. Mirrors `COUNT_WORDS`.
 pub const COUNT_WORDS: u64 = 39;
 
@@ -197,14 +198,18 @@ pub struct RuntimeStats {
     pub live: [u32; 4],
     /// Refusals since the start: slots, tiles, unknown, blocked, broods (#2114).
     pub refused: [u32; 5],
-    pub _pad: [u32; 3],
+    /// Frees of a mesh already freed (#2114).
+    pub doubles: u32,
+    /// The slot tier: the lowest priority a split may take a slot at; 0 while all fit.
+    pub sigma: f32,
+    /// `Stats` holds vec4s, so WGSL rounds its size to 16 bytes.
+    pub _pad: u32,
 }
 
 /// The heap as it starts: every free list and the id list empty.
 pub fn heap_init() -> Vec<u32> {
     let mut words = vec![0; HEAP_WORDS];
     words[..512].fill(NONE);
-    words[516] = NONE;
     words
 }
 

@@ -1,13 +1,22 @@
-// The region's payload ranges (#2076): segregated free lists, linked through each free range's
-// first word. WGSL orders no store between workgroups, so a dispatch either pops (by CAS) or
-// pushes, never both: what a split leaves over spills, and the next push-only pass lists it.
-// Needs `frame`, `control` and `meshes`.
+// The region's payload (#2076, #2114): vertex pages and meshlet slots of one size each, so they
+// never fragment, kept free as stacks of indices; the meshlets' descriptors in segregated free
+// lists by class, linked through their first word. A dispatch either takes or gives back, never
+// both: what a split leaves over spills, and the next give-back pass lists it. Needs `frame`,
+// `control` and `meshes`.
 
 @group(0) @binding(24) var<storage, read_write> heap: Heap;
-@group(0) @binding(25) var<storage, read_write> pool_vertices: array<f32>;
-@group(0) @binding(26) var<storage, read_write> pool_meshlet_vertices: array<u32>;
-@group(0) @binding(27) var<storage, read_write> pool_triangles: array<u32>;
-@group(0) @binding(28) var<storage, read_write> pool_meshlets: array<u32>;
+// Words, not floats: a link is a page index, a subnormal as f32 that may flush to zero (#2114).
+// Atomic, so a link is read from L2: a plain load can hit a CU's cache holding the unit's old
+// link while the atomic head is current, and the list hands one unit out twice (#2114).
+@group(0) @binding(25) var<storage, read_write> pool_vertices: array<atomic<u32>>;
+@group(0) @binding(26) var<storage, read_write> pool_meshlet_vertices: array<atomic<u32>>;
+@group(0) @binding(27) var<storage, read_write> pool_triangles: array<atomic<u32>>;
+@group(0) @binding(28) var<storage, read_write> pool_meshlets: array<atomic<u32>>;
+// Free mesh ids, pages and slots, each a stack whose count is in `heap`: nothing links through a
+// free unit, so neither a write into one nor a pop losing a race can hand it out twice (#2114).
+@group(0) @binding(33) var<storage, read_write> free_ids: array<u32>;
+@group(0) @binding(34) var<storage, read_write> free_pages: array<u32>;
+@group(0) @binding(35) var<storage, read_write> free_slots: array<u32>;
 
 // Mirror `VERTEX_FLOATS` and `MESHLET_WORDS` in write.wgsl.
 const VERTEX_FLOATS: u32 = 8u;
@@ -52,25 +61,32 @@ fn capacity(a: u32) -> u32 {
 
 fn link_of(a: u32, r: u32) -> u32 {
     switch a {
-        case 0u: { return bitcast<u32>(pool_vertices[r * VERTEX_FLOATS]); }
-        case 1u: { return pool_meshlet_vertices[r]; }
-        case 2u: { return pool_triangles[r]; }
-        default: { return pool_meshlets[r * MESHLET_WORDS]; }
+        case 0u: { return atomicLoad(&pool_vertices[r * VERTEX_FLOATS]); }
+        case 1u: { return atomicLoad(&pool_meshlet_vertices[r]); }
+        case 2u: { return atomicLoad(&pool_triangles[r]); }
+        default: { return atomicLoad(&pool_meshlets[r * MESHLET_WORDS]); }
     }
 }
 
 fn set_link(a: u32, r: u32, next: u32) {
     switch a {
-        case 0u: { pool_vertices[r * VERTEX_FLOATS] = bitcast<f32>(next); }
-        case 1u: { pool_meshlet_vertices[r] = next; }
-        case 2u: { pool_triangles[r] = next; }
-        default: { pool_meshlets[r * MESHLET_WORDS] = next; }
+        case 0u: { atomicStore(&pool_vertices[r * VERTEX_FLOATS], next); }
+        case 1u: { atomicStore(&pool_meshlet_vertices[r], next); }
+        case 2u: { atomicStore(&pool_triangles[r], next); }
+        default: { atomicStore(&pool_meshlets[r * MESHLET_WORDS], next); }
     }
 }
 
+// Links `r` before it shows: a head swapped first let a pop read a link not yet written (#2114).
 fn push_range(a: u32, c: u32, r: u32) {
-    let next = atomicExchange(&heap.heads[a * CLASSES + c], r);
-    set_link(a, r, next);
+    let list = a * CLASSES + c;
+    loop {
+        let h = atomicLoad(&heap.heads[list]);
+        set_link(a, r, h);
+        if (atomicCompareExchangeWeak(&heap.heads[list], h, r).exchanged) {
+            return;
+        }
+    }
 }
 
 // Gives back a range taken for `n` elements.
@@ -163,14 +179,126 @@ fn spill_count() -> u32 {
     return min(atomicLoad(&control.spills), SPILLS);
 }
 
-// A mesh's ranges and its id go back. Push-only passes.
-fn free_mesh(m: u32) {
+// Elements of array `a` one unit takes: a page of vertices, a slot's meshlet vertices.
+fn unit_size(a: u32) -> u32 {
+    return select(MV_SLOT, PAGE, a == 0u);
+}
+
+// Units array `a` holds; a slot also needs its triangle words.
+fn units(a: u32) -> u32 {
+    if (a == 0u) {
+        return capacity(0u) / PAGE;
+    }
+    return min(capacity(1u) / MV_SLOT, capacity(2u) / TRI_WORDS);
+}
+
+// `heap.tops` of the id stack; pages and slots are counted at their array's index.
+const STACK_IDS: u32 = 2u;
+
+// Stack `s`'s top index, NONE when empty. Only a take-only pass calls it: once one call finds the
+// stack empty every later one does, so handing the ticket back is safe.
+fn take_ticket(s: u32) -> u32 {
+    let n = bitcast<i32>(atomicSub(&heap.tops[s], 1u));
+    if (n > 0) {
+        return u32(n - 1);
+    }
+    atomicAdd(&heap.tops[s], 1u);
+    return NONE;
+}
+
+fn stacked(a: u32, i: u32) -> u32 {
+    if (a == 0u) {
+        return free_pages[i];
+    }
+    return free_slots[i];
+}
+
+// Gives unit `u` back; each unit is in the stack once, so it never overflows.
+fn stack(a: u32, u: u32) {
+    let i = atomicAdd(&heap.tops[a], 1u);
+    if (a == 0u && i < arrayLength(&free_pages)) {
+        free_pages[i] = u;
+    } else if (a == 1u && i < arrayLength(&free_slots)) {
+        free_slots[i] = u;
+    }
+}
+
+// One vertex page (`a` 0) or meshlet slot (`a` 1): a freed one, else fresh room.
+fn take_unit(a: u32) -> u32 {
+    let size = unit_size(a);
+    var u = NONE;
+    let n = take_ticket(a);
+    if (n != NONE) {
+        u = stacked(a, n);
+    } else {
+        let b = atomicAdd(&heap.bump[a], size);
+        if (b / size >= units(a)) {
+            atomicSub(&heap.bump[a], size);
+            return NONE;
+        }
+        u = b / size;
+        if (a == 1u) {
+            atomicAdd(&heap.bump[2], TRI_WORDS);
+        }
+    }
+    atomicAdd(&heap.live[a], size);
+    if (a == 1u) {
+        atomicAdd(&heap.live[2], TRI_WORDS);
+    }
+    return u;
+}
+
+fn free_unit(a: u32, u: u32) {
+    stack(a, u);
+    atomicSub(&heap.live[a], unit_size(a));
+    if (a == 1u) {
+        atomicSub(&heap.live[2], TRI_WORDS);
+    }
+}
+
+// A freed mesh waits `QUARANTINE` generations before its pages, slots, descriptors and id go back,
+// so nothing still reading it sees them taken again (#2114). Its owner word holds the generation.
+const QUARANTINE: u32 = 2u;
+const RETIRED: u32 = 0x80000000u;
+
+// `owner` is the node part that took it: an id freed and taken again by another part is not
+// the caller's to free (#2114). Push-only passes.
+fn free_mesh(m: u32, owner: u32) {
     if (!holds_mesh(m)) {
         return;
     }
     let held = meshes[m];
-    for (var a = 0u; a < 4u; a++) {
-        free_range(a, held.first[a], held.sizes[a]);
+    if (held.held.z != owner || held.sizes.w == 0u) {
+        atomicAdd(&heap.doubles, 1u);
+        return;
     }
-    meshes[m].first.x = atomicExchange(&heap.ids, m);
+    meshes[m].held.z = RETIRED | (control.plan & ~RETIRED);
+}
+
+// Thread `m` of a push-only pass gives back mesh `m` once its quarantine is over.
+fn release_due(m: u32) {
+    if (m >= atomicLoad(&heap.id_bump)) {
+        return;
+    }
+    let held = meshes[m];
+    let z = held.held.z;
+    if (z < RETIRED || z == NONE || ((control.plan - z) & ~RETIRED) < QUARANTINE) {
+        return;
+    }
+    for (var i = 0u; i < min(held.held.x, PAGES); i++) {
+        free_unit(0u, held.pages[i]);
+    }
+    // Read before the descriptors go back: a freed range links through its first word.
+    for (var t = 0u; t < held.held.y; t++) {
+        let first_mv = atomicLoad(&pool_meshlets[(held.held.w + t) * MESHLET_WORDS]);
+        free_unit(1u, first_mv / MV_SLOT);
+    }
+    free_range(3u, held.held.w, held.sizes.w);
+    meshes[m].sizes = vec4<u32>(0u);
+    meshes[m].held.z = NONE;
+    meshes[m].held.x = 0u;
+    let i = atomicAdd(&heap.tops[STACK_IDS], 1u);
+    if (i < arrayLength(&free_ids)) {
+        free_ids[i] = m;
+    }
 }

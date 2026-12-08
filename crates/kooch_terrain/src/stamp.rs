@@ -236,10 +236,11 @@ pub struct GpuStamp {
     pub z: [f32; 3],
     pub layer: u32,
     /// Half extents of a box; else the radius in `x` and, by shape, the capsule's half segment,
-    /// the torus' tube, the cone's half height or the volume's index in `y`.
+    /// the torus' tube or the cone's half height in `y`.
     pub size: [f32; 3],
     pub paint: f32,
-    /// The terrain's field a field stamp samples, and its gain from `Field::gain`.
+    /// The terrain's field a field stamp samples, or the volume a volume stamp evaluates; and a
+    /// field's gain from `Field::gain`.
     pub field: u32,
     pub gain: f32,
     pub pad: [u32; 2],
@@ -250,6 +251,8 @@ pub struct GpuStamp {
 struct Placed {
     /// A field stamp's texels, its index among the terrain's fields, and its gain.
     field: Option<(Arc<Field>, u32, f64)>,
+    /// A volume stamp's index among the joined volumes.
+    volume: u32,
     centre: DVec3,
     /// Rows: the terrain's space into the stamp's.
     turn: DMat3,
@@ -291,7 +294,7 @@ impl Stack {
                 let mut placed = place(stamp, base);
                 if stamp.shape == SHAPE_VOLUME {
                     let index = volumes.iter().position(|v| Some(*v) == stamp.volume)?;
-                    placed.size.y = index as f64;
+                    placed.volume = u32::try_from(index).ok()?;
                 }
                 if stamp.shape == SHAPE_FIELD {
                     let index = fields.iter().position(|(g, _)| Some(*g) == stamp.field)?;
@@ -443,6 +446,7 @@ fn place(stamp: &Stamp, base: Base) -> Placed {
     };
     Placed {
         field: None,
+        volume: 0,
         centre,
         turn: DMat3::from_cols(x, up, z).transpose(),
         shape: stamp.shape,
@@ -470,7 +474,10 @@ fn record(stamp: &Stamp, placed: &Placed, fine: f64) -> GpuStamp {
         layer: stamp.layer.min(crate::LAYERS as u32 - 1),
         size: placed.size.as_vec3().to_array(),
         paint: stamp.paint.clamp(0.0, 1.0),
-        field: placed.field.as_ref().map_or(0, |(_, index, _)| *index),
+        field: placed
+            .field
+            .as_ref()
+            .map_or(placed.volume, |(_, index, _)| *index),
         gain: placed
             .field
             .as_ref()
@@ -507,9 +514,7 @@ fn shape_range(stamp: &Placed, p: DVec3, reach: f64, joined: Joined<'_>) -> (f64
     }
     let around = (p - DVec3::splat(reach), p + DVec3::splat(reach));
     let (vlo, vhi) = joined
-        .and_then(|(generator, planet)| {
-            generator.volume_range(stamp.size.y as u32, around, r, planet)
-        })
+        .and_then(|(generator, planet)| generator.volume_range(stamp.volume, around, r, planet))
         .unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
     (vlo.max(blo), vhi.max(bhi))
 }
@@ -543,8 +548,8 @@ fn distance(stamp: &Placed, p: DVec3, joined: Joined<'_>) -> f64 {
         // Without the generator the CPU keeps the bounding sphere.
         SHAPE_VOLUME => {
             let ball = p.length() - s.x;
-            let inside =
-                joined.and_then(|(generator, planet)| generator.volume(s.y as u32, p, s.x, planet));
+            let inside = joined
+                .and_then(|(generator, planet)| generator.volume(stamp.volume, p, s.x, planet));
             inside.map_or(ball, |v| v.max(ball))
         }
         _ => p.length() - s.x,

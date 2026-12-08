@@ -2,7 +2,8 @@ use rustc_hash::FxHashSet;
 use std::collections::HashMap;
 
 use glam::{DVec3, IVec3, Vec3};
-use kooch_render::meshlet::{GlobalMeshPool, MeshBounds, PoolBuffers};
+use kooch_render::meshlet::PoolBuffers;
+use wgpu::util::DeviceExt;
 
 use super::{COUNT_WGSL, NETS_WGSL, PARTS, WRITE_WGSL};
 use crate::test_device::try_acquire;
@@ -175,27 +176,42 @@ fn meshed(
         keys.len() * PARTS,
         "every mesh of every block comes back"
     );
-    let mut pool = GlobalMeshPool::new();
-    let ids: Vec<u32> = blocks
+    // Laid out as the runtime lays it out (#2114): vertex pages of 64, a slot of 256 meshlet
+    // vertices and 93 triangle words per meshlet, its first word in the meshlet's descriptor.
+    let mut at = [0u32; 2];
+    let placed: Vec<[u32; 3]> = blocks
         .iter()
-        .map(|b| pool.reserve_gpu(b.sizes, MeshBounds::default()).mesh_id)
+        .map(|b| {
+            let pages = b.sizes.vertices.div_ceil(64);
+            let first = [at[0], at[1], pages];
+            at = [at[0] + b.sizes.meshlets, at[1] + pages];
+            first
+        })
         .collect();
+    let [meshlets, pages] = at;
+    let mut records = vec![0u32; meshlets as usize * 28];
+    for m in 0..meshlets as usize {
+        records[m * 28] = m as u32 * 256;
+    }
     let buffers = PoolBuffers {
-        vertices: storage(&device, pool.vertices.len() * 8),
-        meshlet_vertices: storage(&device, pool.meshlet_vertices.len()),
-        meshlet_triangles: storage(&device, pool.meshlet_triangles.len().div_ceil(4)),
-        meshlets: storage(&device, pool.meshlets.len() * 28),
+        vertices: storage(&device, pages as usize * 64 * 8),
+        meshlet_vertices: storage(&device, meshlets as usize * 256),
+        meshlet_triangles: storage(&device, meshlets as usize * 93),
+        meshlets: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&records),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        }),
     };
-    let descriptor = |id: u32| pool.mesh_descriptors[id as usize];
     let jobs: Vec<WriteJob> = blocks
         .iter()
-        .zip(&ids)
-        .map(|(b, &id)| {
+        .zip(&placed)
+        .map(|(b, at)| {
             WriteJob::new(
                 b.slot,
                 b.voxel,
                 b.sizes,
-                &descriptor(id),
+                [at[0], at[1]],
                 b.near,
                 b.cuts,
                 b.part,
@@ -210,11 +226,10 @@ fn meshed(
         .flat_map(|w| w.to_le_bytes())
         .collect();
     let meshlets = read(&device, &queue, &buffers.meshlets);
-    let meshes = blocks.into_iter().zip(&ids).map(|(block, &id)| {
-        let mesh = descriptor(id);
-        let range = mesh.vertex_offset..mesh.vertex_offset + block.sizes.vertices;
+    let meshes = blocks.into_iter().zip(&placed).map(|(block, at)| {
+        let range = at[1]..at[1] + at[2];
         let mut triangles = Vec::new();
-        for m in mesh.first_meshlet..mesh.first_meshlet + mesh.meshlet_count {
+        for m in at[0]..at[0] + block.sizes.meshlets {
             let d = &meshlets[m as usize * 28..m as usize * 28 + 28];
             let (first_mv, first_byte, count, tris) = (d[0], d[1], d[2], d[3]);
             assert!(
@@ -225,7 +240,7 @@ fn meshed(
                 let local = u32::from(bytes[(first_byte + t * 3 + k) as usize]);
                 assert!(local < count, "a corner outside its meshlet");
                 let v = meshlet_vertices[(first_mv + local) as usize];
-                assert!(range.contains(&v), "a vertex outside its mesh");
+                assert!(range.contains(&(v / 64)), "a vertex outside its pages");
                 let p = &vertices[v as usize * 8..v as usize * 8 + 3];
                 let p = Vec3::from_array([0, 1, 2].map(|k| f32::from_bits(p[k])));
                 block.origin + p.as_dvec3()

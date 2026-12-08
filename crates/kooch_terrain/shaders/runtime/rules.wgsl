@@ -35,10 +35,8 @@ fn nearest(p: u32, level: u32, cell: vec3<i32>) -> f32 {
 
 // How many times too close for its level the block sits. Mirrors `Refine::error`.
 fn error_of(p: u32, level: u32, cell: vec3<i32>) -> f32 {
-    let d = nearest(p, level, cell);
-    if (!(d > 0.0)) {
-        return 3.4e38;
-    }
+    // A viewer inside the block is a voxel away, not zero: the error stays finite and highest.
+    let d = max(nearest(p, level, cell), level_row(p, level).voxel);
     return planets[p].lod * exp2(f32(level)) * 0.5 / d;
 }
 

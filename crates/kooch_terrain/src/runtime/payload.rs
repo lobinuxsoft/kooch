@@ -14,11 +14,29 @@ pub(super) struct Payload {
     pub buffers: TerrainPayload,
     /// What the buffers hold, which the heap allocates within.
     pub sizes: GpuMeshSizes,
+    /// The free vertex pages and meshlet slots, a stack of indices each (#2114).
+    pub free: [wgpu::Buffer; 2],
 }
 
 fn arrays(s: GpuMeshSizes) -> [u32; 4] {
     [s.vertices, s.meshlet_vertices, s.triangle_bytes, s.meshlets]
 }
+
+// Mirror `PAGE`, `MV_SLOT` and `TRI_WORDS` in common.wgsl.
+const PAGE: u32 = 64;
+pub(super) const MV_SLOT: u32 = 256;
+const TRI_WORDS: u32 = 93;
+
+/// Vertex pages and meshlet slots `s` holds, as `units` in heap.wgsl counts them.
+pub(super) fn units(s: GpuMeshSizes) -> [u32; 2] {
+    let slots = (s.meshlet_vertices / MV_SLOT).min(s.triangle_bytes / 4 / TRI_WORDS);
+    [s.vertices / PAGE, slots]
+}
+
+const FREE_LABELS: [&str; 2] = [
+    "kooch_terrain::payload::free_pages",
+    "kooch_terrain::payload::free_slots",
+];
 
 fn buffer(device: &wgpu::Device, label: &str, elements: u32, stride: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -41,6 +59,7 @@ impl Payload {
     pub fn new(device: &wgpu::Device, sizes: GpuMeshSizes) -> Self {
         let [vertices, indices, triangles, meshlets] =
             std::array::from_fn(|a| buffer(device, LABELS[a], arrays(sizes)[a], STRIDES[a]));
+        let free = std::array::from_fn(|k| buffer(device, FREE_LABELS[k], units(sizes)[k], 4));
         Self {
             buffers: TerrainPayload {
                 vertices,
@@ -49,6 +68,7 @@ impl Payload {
                 meshlets,
             },
             sizes,
+            free,
         }
     }
 
@@ -78,12 +98,31 @@ impl Payload {
             *slot = grown;
             grew = true;
         }
+        let before = units(self.sizes);
         self.sizes = GpuMeshSizes {
             vertices: new[0].max(old[0]),
             meshlet_vertices: new[1].max(old[1]),
             triangle_bytes: new[2].max(old[2]),
             meshlets: new[3].max(old[3]),
         };
+        // A stack keeps its entries: what it counts lives in the heap.
+        for (k, (after, before)) in units(self.sizes).into_iter().zip(before).enumerate() {
+            if after > before {
+                let grown = buffer(device, FREE_LABELS[k], after, 4);
+                encoder.copy_buffer_to_buffer(&self.free[k], 0, &grown, 0, self.free[k].size());
+                self.free[k] = grown;
+                grew = true;
+            }
+        }
+        if grew {
+            // A grow short of double happens only under the memory cap (#2114).
+            tracing::info!(
+                target: "kooch_terrain",
+                from = ?old,
+                to = ?arrays(self.sizes),
+                "terrain payload grew"
+            );
+        }
         grew
     }
 }

@@ -14,6 +14,8 @@ pub(crate) struct Bound<'a> {
     pub buffers: &'a Buffers,
     pub region: &'a GpuRegion,
     pub payload: &'a TerrainPayload,
+    /// The free page and slot stacks, sized with the payload.
+    pub free: &'a [wgpu::Buffer; 2],
     pub templates: &'a wgpu::Buffer,
     pub atlas: &'a BlockAtlas,
     pub stamps: &'a StampBuffer,
@@ -32,6 +34,8 @@ impl Bound<'_> {
             self.payload.indices.clone(),
             self.payload.triangles.clone(),
             self.payload.meshlets.clone(),
+            self.free[0].clone(),
+            self.free[1].clone(),
             self.templates.clone(),
             self.stamps.buffer().clone(),
             self.stamps.fields().clone(),
@@ -74,6 +78,9 @@ impl Bound<'_> {
             30 => &b.stats,
             31 => &b.slices,
             32 => &b.census,
+            33 => &b.free_ids,
+            34 => &self.free[0],
+            35 => &self.free[1],
             _ => return None,
         };
         Some(buffer.as_entire_binding())

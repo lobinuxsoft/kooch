@@ -8,7 +8,7 @@
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 @group(0) @binding(5) var<storage, read> lists: array<u32>;
-@group(0) @binding(6) var<storage, read_write> stacks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(8) var<storage, read> levels: array<Level>;
 @group(0) @binding(12) var<storage, read> count_jobs: array<CountJob>;
@@ -77,11 +77,11 @@ fn keep(x: u32) {
     atomicOr(&nodes[x].need, NEED_HELD);
     let op = nodes[x].op;
     if ((op & S_SPLIT) != 0u && nodes[x].next_brood != NONE) {
-        stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = nodes[x].next_brood;
+        atomicStore(&stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)], nodes[x].next_brood);
         nodes[x].next_brood = NONE;
     }
     if ((op & S_SLOT) != 0u && nodes[x].slot != NONE) {
-        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
+        atomicStore(&stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)], nodes[x].slot);
         nodes[x].slot = NONE;
     }
     // Its tile went back during the plan and may be written over: the mesh stays, the tile does not.
@@ -120,23 +120,34 @@ fn stays(op: u32) -> bool {
 fn free_node(x: u32) {
     let op = nodes[x].op;
     let d = nodes[x].draw;
+    // A leaf that entered with no draw row still holds its meshes.
+    if (!stays(op)) {
+        free_mesh(nodes[x].shown.x, owner_of(x, 0u));
+        free_mesh(nodes[x].shown.y, owner_of(x, SEAM));
+        nodes[x].shown = vec2<u32>(NONE);
+    }
     if (d != NONE && !stays(op)) {
         hide_row(2u * d);
         hide_row(2u * d + 1u);
-        free_mesh(nodes[x].shown.x);
-        free_mesh(nodes[x].shown.y);
-        nodes[x].shown = vec2<u32>(NONE);
         nodes[x].draw = NONE;
-        stacks[frame.stack_draw + atomicAdd(&control.draw_top, 1u)] = d;
+        atomicStore(&stacks[frame.stack_draw + atomicAdd(&control.draw_top, 1u)], d);
     }
     let brood = nodes[x].brood;
     if ((op & (S_COLLAPSE | S_RETIRE)) != 0u && brood != NONE) {
-        stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)] = brood;
+        atomicStore(&stacks[frame.stack_brood + atomicAdd(&control.brood_top, 1u)], brood);
     }
     if ((op & S_EMPTY) != 0u && nodes[x].slot != NONE) {
-        stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)] = nodes[x].slot;
+        atomicStore(&stacks[frame.stack_slot + atomicAdd(&control.slot_top, 1u)], nodes[x].slot);
         nodes[x].slot = NONE;
     }
+}
+
+// Whether the commit takes a job's mesh: `enter` for a listed node, `commit_seam` otherwise.
+fn lands(op: u32, part: u32) -> bool {
+    if ((op & S_LISTED) == 0u) {
+        return part == SEAM;
+    }
+    return (op & (S_ENTER | S_REGEN)) != 0u && (op & (S_EMPTY | S_RETIRE | S_SPLIT)) == 0u;
 }
 
 // A failed job keeps what the part showed and asks for the tile again; a done one replaces it.
@@ -146,7 +157,7 @@ fn free_job(j: u32) {
     let m = job_meta[j].mesh;
     let kept = held(x);
     if (failed(j)) {
-        free_mesh(m);
+        free_mesh(m, owner_of(x, part));
         if (!kept) {
             atomicOr(&nodes[x].need, NEED_RETRY);
         }
@@ -154,12 +165,21 @@ fn free_job(j: u32) {
         return;
     }
     if (kept) {
-        free_mesh(m);
+        free_mesh(m, owner_of(x, part));
         return;
     }
     atomicAdd(&control.meshed, 1u);
-    // Only a drawn leaf has jobs and something shown, so no other thread frees it.
-    free_mesh(nodes[x].shown[part]);
+    let op = nodes[x].op;
+    let listed = (op & S_LISTED) != 0u;
+    // A mesh the commit never takes is freed, or the node draws a freed id (#2114).
+    if (!lands(op, part)) {
+        free_mesh(m, owner_of(x, part));
+        return;
+    }
+    // A listed node that does not stay has `free_node` free what it shows, on another thread.
+    if (!listed || stays(op)) {
+        free_mesh(nodes[x].shown[part], owner_of(x, part));
+    }
     nodes[x].fresh[part] = m;
 }
 
@@ -184,12 +204,13 @@ fn free_main(
     if (i < job_total()) {
         free_job(i);
     }
+    release_due(i);
 }
 
 fn pop_draw() -> u32 {
     let top = atomicSub(&control.draw_top, 1u);
     if (top - 1u < STACK_LIMIT) {
-        return stacks[frame.stack_draw + top - 1u];
+        return atomicLoad(&stacks[frame.stack_draw + top - 1u]);
     }
     atomicAdd(&control.draw_top, 1u);
     let d = atomicAdd(&control.draw_bump, 1u);

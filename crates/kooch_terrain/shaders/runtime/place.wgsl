@@ -67,9 +67,9 @@ fn describe(m: u32, voxel: f32, near: Near) {
     if (!holds_mesh(m)) {
         return;
     }
-    let held = meshes[m];
-    let at = select(held.first, vec4<u32>(0u), held.first == vec4<u32>(NONE));
-    descriptors[m] = Descriptor(at.w | TERRAIN_MESHLET, held.sizes.w, at.x, at.y, at.z * 4u, 0u, 0u, 0u);
+    let first = meshes[m].held.w;
+    let at = select(first, 0u, first == NONE);
+    descriptors[m] = Descriptor(at | TERRAIN_MESHLET, meshes[m].sizes.w, 0u, 0u, 0u, 0u, 0u, 0u);
     bounds[m] = sphere(voxel, near);
 }
 

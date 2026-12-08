@@ -7,7 +7,7 @@
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(4) var<storage, read> draws: array<Draw>;
 @group(0) @binding(5) var<storage, read_write> lists: array<u32>;
-@group(0) @binding(6) var<storage, read> stacks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> stacks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(12) var<storage, read_write> count_jobs: array<CountJob>;
 @group(0) @binding(14) var<storage, read_write> job_meta: array<JobMeta>;
@@ -77,7 +77,7 @@ fn moved(x: u32, near: Near) -> bool {
         if (draw == NONE || side != draws[draw].near[d]) {
             return true;
         }
-        if (side != OWN && side != FINER && stacks[frame.slot_gen + (side & SLOT_MASK)] == control.plan) {
+        if (side != OWN && side != FINER && atomicLoad(&stacks[frame.slot_gen + (side & SLOT_MASK)]) == control.plan) {
             return true;
         }
     }
