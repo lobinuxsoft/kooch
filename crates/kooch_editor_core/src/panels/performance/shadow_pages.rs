@@ -7,6 +7,7 @@ pub(super) fn shadow_page_readout(
     ui: &mut egui::Ui,
     page_counts: Option<kooch_render::shadow::pages::mark::MarkCounts>,
     raster_counts: Option<kooch_render::shadow::pages::raster::RasterCounts>,
+    [scene_moved, terrain_moved]: [u32; 2],
 ) {
     use kooch_render::shadow::pages::PageConfig;
 
@@ -383,6 +384,18 @@ pub(super) fn shadow_page_readout(
             "cached",
             &thousands(raster.cached as u64),
             "Resident pages whose content survived from an earlier frame. They cost nothing.",
+        );
+        metric_with_tooltip(
+            ui,
+            "moved casters",
+            &format!(
+                "{} scene · {} terrain",
+                thousands(u64::from(scene_moved)),
+                thousands(u64::from(terrain_moved))
+            ),
+            "Caster spheres that moved this frame; each voids the pages it touches. A caster \
+             that moves gives two, where it was and where it is: one rolling ball is 2 scene. \
+             Still scenery reads 0.",
         );
         metric_with_tooltip(
             ui,
