@@ -260,7 +260,10 @@ impl MeshletRenderStage {
         raster.set_softness(settings.softness);
         raster.set_march(settings.march);
         raster.set_geometry(settings.geometry);
-        raster.set_bias(settings.normal_offset, lens);
+        // The step is a share of the TEXEL, and density makes a texel `100 / density` pixels wide:
+        // at Quarter the pixel-sized step left speckle on every rough slope (#2008).
+        let texel_pixels = 100.0 / settings.density.clamp(1, 400) as f32;
+        raster.set_bias(settings.normal_offset, lens * texel_pixels);
         // Before anything reads a stamp this frame: a world that was
         // replaced must not be sampled through the previous one's
         // pages (#971).
