@@ -312,6 +312,7 @@ fn inti_page_shadow(
     let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
     let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
     var level = sun_level(reach, base, side);
+    let contain = level;
 
     // 🔴 Jump instead of walk: `cs_lod_offsets` stored how many levels up the first readable page is
     // (Unreal's `LODOffset`). The loop stays for stale hints.
@@ -386,9 +387,12 @@ fn inti_page_shadow(
             side,
         );
     }
-    // No page anywhere in the chain: past the clipmap, or never seated. The far field answers,
-    // coarser; lit where it has no data either (#2026).
-    return inti_far_shadow(world_position, normal, to_light);
+    // Past the clipmap, the far field answers (#2026). Inside it, a point with no page is one the frame
+    // never looked at: lit, since a kilometre texel guessing there paints stripes over fine ground.
+    if contain >= inti_pages.chain.x {
+        return inti_far_shadow(world_position, normal, to_light);
+    }
+    return 1.0;
 }
 /// A local light's shadow from the page pool, so lamps past the cube budget still shadow. Walks
 /// finest first and never lands coarser than marked; a spot writes the one face `mark_local`

@@ -28,14 +28,22 @@ struct FarFill {
 const FAR_CLAMP: f32 = 60000.0;
 const TILE_DIM: u32 = 18u;
 
-// The distance from planet `p`'s shell, in planet metres: a lower bound outside it.
+// The distance from planet `p`'s shell, in planet metres: a lower bound above it, an upper one
+// (negative, solid) below it, and the altitude itself inside the band the ground lives in.
 fn shell(planet: Planet, at: vec3<f32>) -> f32 {
+    var altitude = length(at) - planet.radius;
+    var aside = 0.0;
     if ((planet.flags & P_PLANE) != 0u) {
-        let out = max(max(abs(at.x), abs(at.z)) - planet.extent, 0.0);
-        return length(vec2<f32>(out, max(at.y - planet.relief, 0.0))) + min(at.y + planet.depth, 0.0);
+        altitude = at.y;
+        aside = max(max(abs(at.x), abs(at.z)) - planet.extent, 0.0);
     }
-    let altitude = length(at) - planet.radius;
-    return max(altitude - planet.relief, -(altitude + planet.depth));
+    if (altitude > planet.relief) {
+        return length(vec2<f32>(aside, altitude - planet.relief));
+    }
+    if (altitude < -planet.depth) {
+        return select(altitude + planet.depth, aside, aside > 0.0);
+    }
+    return select(altitude, aside, aside > 0.0);
 }
 
 // Planet `p`'s ground from render-space `w`, in render metres.
@@ -51,9 +59,9 @@ fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
     let row0 = levels[p * LEVELS];
     let at = rel + row0.origin_frac + vec3<f32>(row0.origin_cell) * row0.side;
     let outside = shell(planet, at);
-    // Well clear of the shell, or no tree: the shell is the answer.
+    // Well clear of the band, above or below, or no tree: the shell is the answer.
     let h = held[p];
-    if (outside > row0.side * 16.0 || h.roots == NONE) {
+    if (abs(outside) > row0.side * 16.0 || h.roots == NONE) {
         return outside * scale;
     }
     let blocks = (rel + row0.origin_frac) / row0.side;
@@ -80,7 +88,7 @@ fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
     if (slot == NONE || (flags & (STALE_TILE | TILELESS)) != 0u || (flags & PRESENT) == 0u) {
         // No surface here, or none readable yet: at least as far as the leaf's own walls.
         let wall = min(within, vec3<f32>(1.0) - within);
-        return max(min(min(wall.x, wall.y), wall.z) * row.side, outside) * scale;
+        return max(min(min(wall.x, wall.y), wall.z) * row.side, abs(outside)) * scale;
     }
     let tiles = textureDimensions(atlas) / TILE_DIM;
     let tile = vec3<u32>(slot % tiles.x, (slot / tiles.x) % tiles.y, slot / (tiles.x * tiles.y));
