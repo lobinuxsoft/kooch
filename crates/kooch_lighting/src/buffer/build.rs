@@ -148,6 +148,29 @@ impl GpuLights {
                     },
                     count: None,
                 },
+                // The far field (#2026): its uniform, three cascades and their Repeat sampler.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<
+                            crate::FarUniform,
+                        >()
+                            as u64),
+                    },
+                    count: None,
+                },
+                far_cascade(15),
+                far_cascade(16),
+                far_cascade(17),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 18,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 11,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -207,6 +230,17 @@ impl GpuLights {
             mapped_at_creation: false,
         });
         let dummy_page_atlas = create_dummy_page_atlas(device);
+        let far_dummy = create_far_dummy(device);
+        let far_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("inti_far_sampler"),
+            // Repeat: a cascade is addressed by absolute texel, wrapped (#2026).
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let clusters = GpuClusters::new(device);
         let bind_group = create_bind_group(
             device,
@@ -225,6 +259,11 @@ impl GpuLights {
                 work: &dummy_page_buffer,
                 atlas: &dummy_page_atlas,
                 lamps: &light_buffer,
+            },
+            FarBinding {
+                uniform: &far_dummy.0,
+                cascades: [&far_dummy.1; crate::FAR_CASCADES],
+                sampler: &far_sampler,
             },
         );
         Self {
@@ -246,10 +285,52 @@ impl GpuLights {
             dummy_page_atlas,
             shadow_atlas: None,
             shadow_cubes: None,
+            far: None,
+            far_dummy,
+            far_sampler,
             clusters,
             capacity: INITIAL_CAPACITY,
             light_count: 0,
             uploaded: Vec::new(),
         }
     }
+}
+
+/// A cascade of the far field: a filterable 3D texture.
+fn far_cascade(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+/// A 1³ cascade and a zeroed uniform, bound while nothing feeds the far field.
+fn create_far_dummy(device: &wgpu::Device) -> (wgpu::Buffer, wgpu::TextureView) {
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("inti_far_dummy"),
+        size: std::mem::size_of::<crate::FarUniform>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("inti_far_dummy"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: crate::FAR_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    (uniform, texture.create_view(&Default::default()))
 }

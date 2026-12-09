@@ -115,6 +115,8 @@ pub struct PlanetTerrain {
     pub(crate) roster: Roster,
     /// Selection, generation and meshing, all on the GPU (#2076).
     pub(crate) runtime: Option<Runtime>,
+    /// The far field's fill (#2026), started with the runtime.
+    far: Option<crate::runtime::FarFill>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
     /// The scene epoch last seen; a new one restarts the runtime at its first size (#2078).
@@ -167,6 +169,9 @@ pub fn sync_planets(resources: &mut Resources) {
     // in it, and a runtime outliving it allocates over a wiped region.
     if (found.is_empty() || renewed) && state.runtime.take().is_some() {
         tracing::debug!(target: "kooch_terrain", renewed, "the runtime and its region are released");
+        // The cascades hold the old tree's ground, and nothing refills them until a runtime runs.
+        state.far = None;
+        resources.remove::<kooch_lighting::FarField>();
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
@@ -262,6 +267,17 @@ pub fn sync_planets(resources: &mut Resources) {
             renderers: renderers(&placed, &found),
         };
         busy = runtime.frame(&device, &queue, &mut meshes, inputs);
+        if let Some(&eye) = viewers.first() {
+            far(
+                resources,
+                &device,
+                &queue,
+                runtime,
+                &mut state.far,
+                origin.offset(),
+                eye,
+            );
+        }
         meshes.set_moved_list(runtime.moved().cloned());
         meshes.set_payload(Some(runtime.payload().clone()));
         pool = meshes.usage();
@@ -317,6 +333,37 @@ pub fn sync_planets(resources: &mut Resources) {
     }
     resources.insert(state);
     resources.insert(stats);
+}
+
+/// Keeps the far field (#2026) around the first viewer at render-space `eye`; a fill that does not
+/// compile leaves the field unfed, and shading lit past the clipmap.
+fn far(
+    resources: &mut Resources,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    runtime: &Runtime,
+    fill: &mut Option<crate::runtime::FarFill>,
+    origin: DVec3,
+    eye: DVec3,
+) {
+    if fill.is_none() {
+        match crate::runtime::FarFill::new(device) {
+            Ok(made) => *fill = Some(made),
+            Err(why) => {
+                tracing::error!(target: "kooch_terrain", "far field unavailable:\n{why}");
+                return;
+            }
+        }
+    }
+    let Some(fill) = fill else {
+        return;
+    };
+    if resources.get::<kooch_lighting::FarField>().is_none() {
+        resources.insert(kooch_lighting::FarField::new(device));
+    }
+    if let Some(field) = resources.get::<kooch_lighting::FarField>() {
+        fill.run(device, queue, runtime, field, origin + eye, origin);
+    }
 }
 
 /// Gives a new runtime every generator held. The roster only sends one when a signature changes,

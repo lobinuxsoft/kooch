@@ -1532,6 +1532,28 @@ and each try is one indexed load.
 
 That walk is also what absorbs the frame of latency below.
 
+### Past the clipmap, the far field answers (#2026)
+
+The clipmap reaches about ±42 km from the camera, as Unreal's does by
+default. A walk that finds no page there falls through to the **far
+field**: three camera-centred SDF cascades of 128³ texels, 128 km,
+512 km and 2 048 km across, with texels of 1, 4 and 16 km. The reader
+sphere-traces them toward the sun and gives a `k·d/t` penumbra. Where
+the field has no data either, the point reads lit.
+
+- **Who fills it.** `kooch_lighting::FarField` owns the textures and the
+  uniform, and the terrain fills them. One compute thread per texel
+  finds the committed leaf of the planet's tree holding the texel's
+  centre and samples that leaf's tile from the block atlas. An empty
+  leaf answers the distance to its own walls, and a point clear of the
+  shell answers the shell. A scene without terrain binds a zeroed
+  uniform, so `count == 0` and nothing is marched.
+- **The update is toroidal.** Each cascade is addressed by absolute
+  texel and wrapped by a Repeat sampler. A camera crossing a texel
+  refills only the slab that entered the window. Beyond that, one
+  sixteenth of one cascade is refilled every frame, which picks up LOD
+  and stamp changes.
+
 ### ⚠️ The pages sampled this frame were filled the previous one
 
 The raster and the shading here are **one fused fragment shader**, so

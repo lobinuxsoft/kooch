@@ -386,9 +386,9 @@ fn inti_page_shadow(
             side,
         );
     }
-    // No page anywhere in the chain. Lit, not shadowed: a point nobody marked is a point the frame
-    // never looked at, and guessing dark there would put shadow where no data exists.
-    return 1.0;
+    // No page anywhere in the chain: past the clipmap, or never seated. The far field answers,
+    // coarser; lit where it has no data either (#2026).
+    return inti_far_shadow(world_position, normal, to_light);
 }
 /// A local light's shadow from the page pool, so lamps past the cube budget still shadow. Walks
 /// finest first and never lands coarser than marked; a spot writes the one face `mark_local`

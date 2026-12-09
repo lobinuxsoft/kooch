@@ -196,6 +196,9 @@ impl MeshletRenderStage {
         resources: &Resources,
         view_id: crate::meshlet::render_stage::ViewId,
     ) {
+        // What the pages leave past the clipmap (#2026); the dummies while nothing fills it.
+        self.lights
+            .bind_far_field(device, resources.get::<kooch_lighting::FarField>());
         if !page_settings(resources).enabled {
             return;
         }

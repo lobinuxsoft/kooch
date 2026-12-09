@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 
 use crate::cluster::{ClusterCamera, ClusterSettings, GpuClusters};
 use crate::extract::over_linear_budget;
+use crate::far_field::{FAR_CASCADES, FarField};
 use crate::frame::{AmbientLight, Exposure, FrameShadows, IntiFrame};
 use crate::gpu_light::GpuLight;
 use crate::light_frame::LightFrame;
@@ -52,6 +53,10 @@ pub struct GpuLights {
     dummy_page_atlas: wgpu::TextureView,
     /// The cube array currently bound, or `None` while the dummy is.
     shadow_cubes: Option<wgpu::TextureView>,
+    /// The far field (#2026) bound, or `None` for the dummies: a zeroed uniform reads `count == 0`.
+    far: Option<(wgpu::Buffer, [wgpu::TextureView; FAR_CASCADES])>,
+    far_dummy: (wgpu::Buffer, wgpu::TextureView),
+    far_sampler: wgpu::Sampler,
     /// The froxel grid (#780), owned here: its buffers are bindings in this group and its input is
     /// this light buffer.
     clusters: GpuClusters,
@@ -122,6 +127,27 @@ impl GpuLights {
         self.rebuild_bind_group(device);
     }
 
+    /// Binds the far field (#2026), or the dummies for `None`; a no-op while nothing changed, since
+    /// this runs every frame.
+    pub fn bind_far_field(&mut self, device: &wgpu::Device, far: Option<&FarField>) {
+        let bound = far.and_then(|far| {
+            let views = [far.view(0)?, far.view(1)?, far.view(2)?];
+            Some((far.uniform(), views))
+        });
+        let unchanged = match (&self.far, &bound) {
+            (None, None) => true,
+            (Some((buffer, views)), Some((uniform, wanted))) => {
+                buffer == *uniform && views.iter().zip(wanted).all(|(a, b)| a == *b)
+            }
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.far = bound.map(|(uniform, views)| (uniform.clone(), views.map(Clone::clone)));
+        self.rebuild_bind_group(device);
+    }
+
     /// Rebuilds the bind group in one place, so growth and atlas binding agree on what is bound.
     fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
         self.bind_group = create_bind_group(
@@ -149,7 +175,23 @@ impl GpuLights {
                 atlas: self.page_atlas.as_ref().unwrap_or(&self.dummy_page_atlas),
                 lamps: self.page_lamps.as_ref().unwrap_or(&self.light_buffer),
             },
+            self.far_binding(),
         );
+    }
+
+    fn far_binding(&self) -> FarBinding<'_> {
+        match &self.far {
+            Some((uniform, views)) => FarBinding {
+                uniform,
+                cascades: [&views[0], &views[1], &views[2]],
+                sampler: &self.far_sampler,
+            },
+            None => FarBinding {
+                uniform: &self.far_dummy.0,
+                cascades: [&self.far_dummy.1; FAR_CASCADES],
+                sampler: &self.far_sampler,
+            },
+        }
     }
 
     /// Records the four grid passes (#780) before the shading pass that reads them; nothing when
@@ -404,6 +446,14 @@ pub struct PageBinding<'a> {
     pub lamps: &'a wgpu::Buffer,
 }
 
+/// The far field's bindings (#2026): its uniform, cascades and their Repeat sampler.
+#[derive(Clone, Copy)]
+struct FarBinding<'a> {
+    uniform: &'a wgpu::Buffer,
+    cascades: [&'a wgpu::TextureView; FAR_CASCADES],
+    sampler: &'a wgpu::Sampler,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_bind_group(
     device: &wgpu::Device,
@@ -416,6 +466,7 @@ fn create_bind_group(
     shadow_cubes: &wgpu::TextureView,
     clusters: &GpuClusters,
     pages: PageBinding<'_>,
+    far: FarBinding<'_>,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("inti_lights_bg"),
@@ -476,6 +527,26 @@ fn create_bind_group(
             wgpu::BindGroupEntry {
                 binding: 13,
                 resource: pages.lamps.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: far.uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: wgpu::BindingResource::TextureView(far.cascades[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 16,
+                resource: wgpu::BindingResource::TextureView(far.cascades[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 17,
+                resource: wgpu::BindingResource::TextureView(far.cascades[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 18,
+                resource: wgpu::BindingResource::Sampler(far.sampler),
             },
         ],
     })

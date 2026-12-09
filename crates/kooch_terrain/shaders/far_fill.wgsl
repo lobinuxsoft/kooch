@@ -1,0 +1,109 @@
+// The far field's fill (#2026): one thread per cascade texel, the distance in metres from its centre
+// to the nearest planet's ground, read from the committed leaf's tile. Appended to common.wgsl.
+
+struct FarFill {
+    // The window's lowest corner in render space, and metres per texel.
+    lo_render: vec3<f32>,
+    texel: f32,
+    // The window's lowest texel, wrapped into the texture.
+    wrap: vec3<u32>,
+    side: u32,
+    // The box this dispatch fills, window-relative.
+    first: vec3<u32>,
+    _pad0: u32,
+    size: vec3<u32>,
+    _pad1: u32,
+}
+
+@group(0) @binding(0) var<uniform> fill: FarFill;
+@group(0) @binding(1) var<storage, read_write> nodes: array<Node>;
+@group(0) @binding(2) var<storage, read> planets: array<Planet>;
+@group(0) @binding(3) var<storage, read> levels: array<Level>;
+@group(0) @binding(4) var<storage, read> held: array<Held>;
+@group(0) @binding(5) var atlas: texture_3d<f32>;
+@group(0) @binding(6) var atlas_sampler: sampler;
+@group(0) @binding(7) var cascade: texture_storage_3d<r16float, write>;
+
+// R16Float's largest finite value is 65504: a texel further than this is simply far.
+const FAR_CLAMP: f32 = 60000.0;
+const TILE_DIM: u32 = 18u;
+
+// The distance from planet `p`'s shell, in planet metres: a lower bound outside it.
+fn shell(planet: Planet, at: vec3<f32>) -> f32 {
+    if ((planet.flags & P_PLANE) != 0u) {
+        let out = max(max(abs(at.x), abs(at.z)) - planet.extent, 0.0);
+        return length(vec2<f32>(out, max(at.y - planet.relief, 0.0))) + min(at.y + planet.depth, 0.0);
+    }
+    let altitude = length(at) - planet.radius;
+    return max(altitude - planet.relief, -(altitude + planet.depth));
+}
+
+// Planet `p`'s ground from render-space `w`, in render metres.
+fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
+    let planet = planets[p];
+    let turn = mat3x3<f32>(planet.turn_x.xyz, planet.turn_y.xyz, planet.turn_z.xyz);
+    let scale = length(planet.turn_x.xyz);
+    if (!(scale > 0.0)) {
+        return FAR_CLAMP;
+    }
+    // Rotation · uniform scale: the inverse is the transpose over the scale squared.
+    let rel = (transpose(turn) * w) / (scale * scale);
+    let row0 = levels[p * LEVELS];
+    let at = rel + row0.origin_frac + vec3<f32>(row0.origin_cell) * row0.side;
+    let outside = shell(planet, at);
+    // Well clear of the shell, or no tree: the shell is the answer.
+    let h = held[p];
+    if (outside > row0.side * 16.0 || h.roots == NONE) {
+        return outside * scale;
+    }
+    let blocks = (rel + row0.origin_frac) / row0.side;
+    let cell0 = row0.origin_cell + vec3<i32>(floor(blocks));
+    let frac0 = fract(blocks);
+    let rc = coarser(cell0, h.level);
+    if (any(rc < vec3<i32>(-1)) || any(rc > vec3<i32>(0))) {
+        return outside * scale;
+    }
+    var a = h.roots + octant_of(rc + vec3<i32>(1));
+    for (var guard = 0u; guard < 64u; guard++) {
+        let la = level_of(nodes[a].tag);
+        let b = nodes[a].brood;
+        if (la == 0u || b == NONE) {
+            break;
+        }
+        a = b * 8u + octant_of(coarser(cell0, la - 1u));
+    }
+    let la = level_of(nodes[a].tag);
+    let row = levels[p * LEVELS + la];
+    let within = (vec3<f32>(cell0 - (nodes[a].cell << vec3<u32>(la))) + frac0) / f32(1u << la);
+    let flags = nodes[a].flags;
+    let slot = nodes[a].slot;
+    if (slot == NONE || (flags & (STALE_TILE | TILELESS)) != 0u || (flags & PRESENT) == 0u) {
+        // No surface here, or none readable yet: at least as far as the leaf's own walls.
+        let wall = min(within, vec3<f32>(1.0) - within);
+        return max(min(min(wall.x, wall.y), wall.z) * row.side, outside) * scale;
+    }
+    let tiles = textureDimensions(atlas) / TILE_DIM;
+    let tile = vec3<u32>(slot % tiles.x, (slot / tiles.x) % tiles.y, slot / (tiles.x * tiles.y));
+    // Sample `i` sits at voxel `cell·16 − 1 + i`, so a block's corner is sample 1.
+    let texel = vec3<f32>(tile * TILE_DIM) + vec3<f32>(1.5) + within * BLOCK_SAMPLES;
+    let voxels = textureSampleLevel(atlas, atlas_sampler, texel / vec3<f32>(textureDimensions(atlas)), 0.0).x;
+    return voxels * row.voxel * scale;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn far_fill_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(id >= fill.size)) {
+        return;
+    }
+    let t = fill.first + id;
+    let w = fill.lo_render + (vec3<f32>(t) + vec3<f32>(0.5)) * fill.texel;
+    var d = FAR_CLAMP;
+    for (var p = 0u; p < arrayLength(&planets); p++) {
+        if ((planets[p].flags & P_ALIVE) == 0u) {
+            continue;
+        }
+        d = min(d, planet_distance(p, w));
+    }
+    let at = (fill.wrap + t) % vec3<u32>(fill.side);
+    textureStore(cascade, vec3<i32>(at), vec4<f32>(clamp(d, -FAR_CLAMP, FAR_CLAMP), 0.0, 0.0, 0.0));
+}

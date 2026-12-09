@@ -1,0 +1,283 @@
+//! The far field's fill (#2026): keeps each camera-centred cascade of `kooch_lighting::FarField`
+//! holding the terrain's distance, from the committed leaves' tiles. The cascades are addressed by
+//! absolute texel, so a camera crossing a texel refills only the slab that entered the window.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec3, I64Vec3, UVec3};
+use kooch_lighting::{FAR_CASCADES, FAR_EXTENTS, FAR_SIDE, FarCascade, FarField, FarUniform};
+
+use super::Runtime;
+use super::passes::compile;
+use super::shaders::FAR;
+
+/// Uniform slots, 256 bytes apart: three slabs per cascade plus the refresh slice.
+const JOBS: usize = 3 * FAR_CASCADES + 1;
+const SLOT: u64 = 256;
+/// A cascade is refreshed in this many slices, one a frame, so a LOD or stamp change reaches it
+/// within `SLICES · FAR_CASCADES` frames.
+const SLICES: u32 = 16;
+const GROUP: u32 = 4;
+
+/// Mirrors `FarFill` in far_fill.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct FillUniform {
+    lo_render: [f32; 3],
+    texel: f32,
+    wrap: [u32; 3],
+    side: u32,
+    first: [u32; 3],
+    _pad0: u32,
+    size: [u32; 3],
+    _pad1: u32,
+}
+
+/// A box of one cascade's window to fill.
+struct Job {
+    cascade: usize,
+    first: UVec3,
+    size: UVec3,
+}
+
+pub(crate) struct FarFill {
+    pipeline: wgpu::ComputePipeline,
+    sampler: wgpu::Sampler,
+    uniforms: wgpu::Buffer,
+    /// Each cascade's lowest absolute texel, once filled.
+    windows: [Option<I64Vec3>; FAR_CASCADES],
+    cursor: u32,
+}
+
+impl FarFill {
+    pub fn new(device: &wgpu::Device) -> Result<Self, String> {
+        let pass = compile(device, FAR.name, &FAR.source(), FAR.entries, &[])?
+            .into_iter()
+            .next()
+            .ok_or("terrain_far has no far_fill_main")?;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain_far_atlas"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain_far_fill"),
+            size: SLOT * JOBS as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            pipeline: pass.pipeline,
+            sampler,
+            uniforms,
+            windows: [None; FAR_CASCADES],
+            cursor: 0,
+        })
+    }
+
+    /// Refills what the camera at absolute `eye` brought into each window, plus one refresh slice,
+    /// and writes the uniform shading reads against the world `origin`.
+    pub fn run(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        runtime: &Runtime,
+        field: &FarField,
+        eye: DVec3,
+        origin: DVec3,
+    ) {
+        profiling::scope!("planet: far field");
+        let side = i64::from(FAR_SIDE);
+        let mut jobs = Vec::with_capacity(JOBS);
+        let mut lows = [I64Vec3::ZERO; FAR_CASCADES];
+        for (cascade, extent) in FAR_EXTENTS.iter().enumerate() {
+            let texel = extent / f64::from(FAR_SIDE);
+            let lo = (eye / texel).floor().as_i64vec3() - I64Vec3::splat(side / 2);
+            lows[cascade] = lo;
+            slabs(cascade, self.windows[cascade], lo, &mut jobs);
+            self.windows[cascade] = Some(lo);
+        }
+        // One slice of one cascade a frame picks up what changed inside the windows.
+        let cascade = (self.cursor / SLICES) as usize % FAR_CASCADES;
+        let slice = self.cursor % SLICES;
+        let thick = FAR_SIDE / SLICES;
+        self.cursor = (self.cursor + 1) % (SLICES * FAR_CASCADES as u32);
+        if jobs.len() < JOBS
+            && !jobs
+                .iter()
+                .any(|j| j.cascade == cascade && j.size == UVec3::splat(FAR_SIDE))
+        {
+            jobs.push(Job {
+                cascade,
+                first: UVec3::new(0, 0, slice * thick),
+                size: UVec3::new(FAR_SIDE, FAR_SIDE, thick),
+            });
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("terrain_far_fill"),
+        });
+        for (k, job) in jobs.iter().enumerate() {
+            let Some(target) = field.view(job.cascade) else {
+                continue;
+            };
+            let lo = lows[job.cascade];
+            let texel = FAR_EXTENTS[job.cascade] / f64::from(FAR_SIDE);
+            let uniform = FillUniform {
+                lo_render: (lo.as_dvec3() * texel - origin).as_vec3().to_array(),
+                texel: texel as f32,
+                wrap: wrap(lo).to_array(),
+                side: FAR_SIDE,
+                first: job.first.to_array(),
+                size: job.size.to_array(),
+                ..Default::default()
+            };
+            let offset = SLOT * k as u64;
+            queue.write_buffer(&self.uniforms, offset, bytemuck::bytes_of(&uniform));
+            let group = runtime.far_group(
+                device,
+                &self.pipeline.get_bind_group_layout(0),
+                wgpu::BufferBinding {
+                    buffer: &self.uniforms,
+                    offset,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<FillUniform>() as u64),
+                },
+                &self.sampler,
+                target,
+            );
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("terrain_far_fill"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            let groups = (job.size + UVec3::splat(GROUP - 1)) / GROUP;
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+        queue.submit([encoder.finish()]);
+        field.write(queue, &shading(&lows, origin));
+    }
+}
+
+/// The boxes of `cascade` that came into the window moving from `old` to `lo`: all of it the first
+/// time or after a jump past its width, else a slab per axis it moved along.
+fn slabs(cascade: usize, old: Option<I64Vec3>, lo: I64Vec3, jobs: &mut Vec<Job>) {
+    let side = i64::from(FAR_SIDE);
+    let full = UVec3::splat(FAR_SIDE);
+    let Some(old) = old else {
+        jobs.push(Job {
+            cascade,
+            first: UVec3::ZERO,
+            size: full,
+        });
+        return;
+    };
+    let delta = lo - old;
+    if delta.abs().max_element() >= side {
+        jobs.push(Job {
+            cascade,
+            first: UVec3::ZERO,
+            size: full,
+        });
+        return;
+    }
+    for axis in 0..3 {
+        let d = delta[axis];
+        if d == 0 {
+            continue;
+        }
+        let thick = d.unsigned_abs() as u32;
+        let mut first = UVec3::ZERO;
+        let mut size = full;
+        size[axis] = thick;
+        if d > 0 {
+            first[axis] = FAR_SIDE - thick;
+        }
+        jobs.push(Job {
+            cascade,
+            first,
+            size,
+        });
+    }
+}
+
+/// Where absolute texel `lo` sits in a wrapped cascade.
+fn wrap(lo: I64Vec3) -> UVec3 {
+    let side = i64::from(FAR_SIDE);
+    UVec3::new(
+        lo.x.rem_euclid(side) as u32,
+        lo.y.rem_euclid(side) as u32,
+        lo.z.rem_euclid(side) as u32,
+    )
+}
+
+/// The uniform shading reads: every window, from the world origin.
+fn shading(lows: &[I64Vec3; FAR_CASCADES], origin: DVec3) -> FarUniform {
+    let cascades = std::array::from_fn(|i| {
+        let texel = FAR_EXTENTS[i] / f64::from(FAR_SIDE);
+        FarCascade {
+            lo_render: (lows[i].as_dvec3() * texel - origin).as_vec3().to_array(),
+            texel: texel as f32,
+            wrap: wrap(lows[i]).as_vec3().to_array(),
+            ready: 1,
+        }
+    });
+    FarUniform {
+        cascades,
+        count: FAR_CASCADES as u32,
+        steps: 64,
+        softness: 8.0,
+        _pad: 0,
+    }
+}
+
+impl Runtime {
+    /// The fill's bindings over this runtime's committed tree and atlas.
+    fn far_group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniform: wgpu::BufferBinding<'_>,
+        sampler: &wgpu::Sampler,
+        target: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let b = &self.buffers;
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain_far_fill"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(uniform),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: b.nodes.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: b.planets.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: b.levels.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: b.held.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(self.atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(target),
+                },
+            ],
+        })
+    }
+}

@@ -142,19 +142,26 @@ pub(crate) const STATS: Module = Module {
     entries: &["stats_main"],
 };
 
+/// The far field's fill (#2026): built by `FarFill`, not by the runtime's pass table.
+pub(crate) const FAR: Module = Module {
+    name: "terrain_far",
+    parts: &[COMMON, include_str!("../../shaders/far_fill.wgsl")],
+    entries: &["far_fill_main"],
+};
+
 pub(crate) const MODULES: [&Module; 11] = [
     &MARK, &CONTROL, &PLAN, &TOUCH, &ENTER, &JOBS, &ALLOC, &COMMIT, &ABORT, &PLACE, &STATS,
 ];
 
 #[cfg(test)]
 mod tests {
-    use super::MODULES;
+    use super::{FAR, MODULES};
 
     /// Every module's errors at once: naga stops at a module's first one.
     #[test]
     fn every_module_validates() {
         let mut errors = Vec::new();
-        for module in MODULES {
+        for module in MODULES.into_iter().chain([&FAR]) {
             let source = module.source();
             let parsed = match naga::front::wgsl::parse_str(&source) {
                 Ok(parsed) => parsed,

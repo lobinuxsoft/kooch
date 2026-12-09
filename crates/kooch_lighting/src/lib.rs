@@ -6,6 +6,7 @@ mod bodies;
 mod buffer;
 mod cluster;
 mod extract;
+mod far_field;
 mod frame;
 mod gpu_light;
 
@@ -13,6 +14,9 @@ pub use bodies::{Bodies, MAX_BODIES};
 pub use buffer::{GpuLights, PageBinding};
 pub use cluster::{
     ClusterCamera, ClusterDraw, ClusterGrid, ClusterSettings, ClusterViewUniform, GpuClusters,
+};
+pub use far_field::{
+    FAR_CASCADES, FAR_EXTENTS, FAR_FORMAT, FAR_SIDE, FarCascade, FarField, FarUniform,
 };
 pub mod light_frame;
 pub use extract::{
@@ -33,6 +37,7 @@ pub use light_frame::LightFrame;
 /// `#include`). Use [`inti_pbr_shader`].
 const INTI_PBR_TEMPLATE: &str = concat!(
     include_str!("../shaders/inti_pbr.wgsl"),
+    include_str!("../shaders/inti_far.wgsl"),
     include_str!("../shaders/inti_pages.wgsl"),
     include_str!("../shaders/inti_bodies.wgsl"),
     include_str!("../shaders/inti_shade.wgsl"),
