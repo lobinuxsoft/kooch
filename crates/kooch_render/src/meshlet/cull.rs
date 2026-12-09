@@ -142,6 +142,13 @@ impl CullParams {
         self.culling_mask = mask;
         self
     }
+
+    /// Drops the depth-1 plane, so a caster nearer the light than the clip survives the cull and the
+    /// raster pancakes it onto the near plane (#2135). The far plane stands in for it.
+    pub fn without_near_plane(mut self) -> Self {
+        self.planes[5] = self.planes[4];
+        self
+    }
 }
 
 /// Recovers the projection's vertical scale from a combined view-projection matrix.

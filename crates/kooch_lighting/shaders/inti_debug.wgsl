@@ -347,9 +347,9 @@ fn inti_page_age_debug(world_position: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-/// Virtual page residency (#866): red no resident page at any level · yellow mapped but never drawn
-/// · green real depth that compares lit · blue shadowed · magenta paging off. The comparison is the
-/// shading pass's.
+/// Virtual page residency (#866): cyan past the clipmap · red no resident page at any level · yellow
+/// mapped but never drawn · green real depth that compares lit · blue shadowed · magenta paging off.
+/// The comparison is the shading pass's.
 fn inti_page_debug(world_position: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // The same term the shading pass feeds the bias, so a surface at a
     // grazing angle is judged the way the frame judges it.
@@ -366,6 +366,11 @@ fn inti_page_debug(world_position: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
     let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
     var level = sun_level(reach, base, side);
+    // Cyan: past the outermost level, where no page can exist. Red is then only a page the chain
+    // covers and nobody seated.
+    if (level >= levels) {
+        return vec3<f32>(0.0, 1.0, 1.0);
+    }
 
     for (; level < levels; level = level + 1u) {
         // The same absolute-world key the marking wrote; a debug view on

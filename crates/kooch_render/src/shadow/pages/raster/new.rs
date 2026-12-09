@@ -63,6 +63,11 @@ impl PageRasterizer {
         } else {
             ""
         };
+        // Clamp depth rather than clip it, as Unreal and Timberdoodle do, so a caster nearer the sun
+        // than the level's span lands on the near plane instead of vanishing (#2135).
+        let unclipped = device
+            .features()
+            .contains(wgpu::Features::DEPTH_CLIP_CONTROL);
         let tail = if clipped { DEPTH_CLIPPED } else { "" };
         let depth_source = format!("{enable}{CLUSTER_COMMON}\n{TABLE}\n{DEPTH}\n{tail}");
         let depth_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -146,7 +151,7 @@ impl PageRasterizer {
                     "vs_page"
                 }),
                 buffers: &[],
-                compilation_options: Default::default(),
+                compilation_options: alpha::page_options(unclipped),
             },
             // 🔴 A fragment stage where `shadow_depth` has none, and it is not an oversight: it is
             // the per-page scissor the hardware cannot give per instance. See `page_depth.wgsl`.
@@ -160,6 +165,7 @@ impl PageRasterizer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: PAGE_FRONT_FACE,
                 cull_mode: Some(wgpu::Face::Back),
+                unclipped_depth: unclipped,
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -180,6 +186,7 @@ impl PageRasterizer {
             &depth_source,
             [&depth_bgl, meshlet_bgl, &storage_bgl],
             clipped,
+            unclipped,
         );
 
         let clear_bgl = clear_layout(device);

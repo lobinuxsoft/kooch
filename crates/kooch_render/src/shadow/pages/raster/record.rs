@@ -220,7 +220,8 @@ impl PageRasterizer {
                     self.config.virtual_size as f32,
                     lod_target.max(0.01),
                 )
-                .with_culling_mask(sun_shadow_layers);
+                .with_culling_mask(sun_shadow_layers)
+                .without_near_plane();
                 self.culls[level as usize].set_gate(Some((
                     self.expand_args.clone(),
                     gate_base + level as u64 * 12,

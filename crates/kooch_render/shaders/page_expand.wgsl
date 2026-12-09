@@ -115,7 +115,9 @@ fn sun_pair(
     if abs(plane.x - rect.x) > half || abs(plane.y - rect.y) > half {
         return;
     }
-    if abs(along) > sun_span(raster.world.y, raster.world.x, level) + radius {
+    // Only past the far side: a caster nearer the sun than the span is pancaked onto the near plane,
+    // as Unreal and Timberdoodle do. Rejecting it lit fine pages under a far ridge (#2135).
+    if along > sun_span(raster.world.y, raster.world.x, level) + radius {
         return;
     }
     // 🔴 Olsson §4's receiver bound used to reject a caster here, and it is gone.
