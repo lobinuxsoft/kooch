@@ -108,8 +108,11 @@ pub struct GroundColliders {
     done: Arc<Mutex<Vec<Done>>>,
     pub(super) patches: HashMap<u32, Patch>,
     pub(super) merged: Arc<Mutex<Vec<Merged>>>,
-    /// Bumped when Play stops, so a worker finishing late adds nothing.
+    /// Bumped when Play stops or the scene changes, so a worker finishing late adds nothing.
     pub(super) epoch: u32,
+    /// The scene epoch the blocks were built for. Keys are planet indices, so a new scene's
+    /// planet 0 would inherit the old one's blocks (#2138).
+    scene: Option<u32>,
     gpu: Option<GroundGpu<Ticket>>,
     /// Set once acquiring a device failed, so it is not retried every frame.
     no_gpu: bool,
@@ -167,6 +170,17 @@ pub fn sync_ground(resources: &mut Resources) {
     let Some(mut ground) = resources.remove::<GroundColliders>() else {
         return;
     };
+    let scene = resources
+        .get::<kooch_ecs::SceneManager>()
+        .map_or(0, |m| m.epoch());
+    if ground
+        .scene
+        .replace(scene)
+        .is_some_and(|before| before != scene)
+    {
+        tracing::debug!(target: "kooch_terrain", held = ground.held.len(), scene, "scene changed, ground released");
+        release(resources, &mut ground);
+    }
     ground.frame = ground.frame.wrapping_add(1);
     let frame = ground.frame;
     let done = std::mem::take(&mut *ground.done.lock().unwrap_or_else(PoisonError::into_inner));
@@ -502,27 +516,32 @@ pub fn release_ground(resources: &mut Resources) {
     let Some(mut ground) = resources.remove::<GroundColliders>() else {
         return;
     };
-    if !ground.held.is_empty() || !ground.pending.is_empty() || !ground.patches.is_empty() {
-        if let Some(world) = resources.get_mut::<PhysicsWorld>() {
-            let backend = world.backend_mut();
-            for body in ground.patches.values().filter_map(|patch| patch.body) {
-                backend.remove_body(body);
-            }
-        }
-        ground.epoch = ground.epoch.wrapping_add(1);
-        ground.held.clear();
-        ground.pending.clear();
-        ground.patches.clear();
-        ground
-            .merged
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        ground
-            .done
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-    }
+    release(resources, &mut ground);
     resources.insert(ground);
+}
+
+fn release(resources: &mut Resources, ground: &mut GroundColliders) {
+    if ground.held.is_empty() && ground.pending.is_empty() && ground.patches.is_empty() {
+        return;
+    }
+    if let Some(world) = resources.get_mut::<PhysicsWorld>() {
+        let backend = world.backend_mut();
+        for body in ground.patches.values().filter_map(|patch| patch.body) {
+            backend.remove_body(body);
+        }
+    }
+    ground.epoch = ground.epoch.wrapping_add(1);
+    ground.held.clear();
+    ground.pending.clear();
+    ground.patches.clear();
+    ground
+        .merged
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    ground
+        .done
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
 }
