@@ -340,6 +340,7 @@ fn every_table_reader_agrees_on_the_layout() {
             concat!(
                 include_str!("../../shaders/page_mark.wgsl"),
                 include_str!("../../shaders/page_mark_views.wgsl"),
+                include_str!("../../shaders/page_mark_pool.wgsl"),
                 include_str!("../../shaders/page_mark_froxels.wgsl"),
             ),
         ),

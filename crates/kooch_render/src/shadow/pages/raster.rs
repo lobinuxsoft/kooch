@@ -89,7 +89,7 @@ pub const SUN_SPAN: f32 = 2000.0;
 
 /// Pages one level may list.
 fn bucket(pool: PoolConfig) -> u32 {
-    pool.slots()
+    pool.total()
 }
 
 /// What the raster did.
@@ -176,7 +176,7 @@ pub struct PageRasterizer {
     atlas_view: wgpu::TextureView,
     /// One 2D view per layer, for the render pass that fills it.
     layers: Vec<wgpu::TextureView>,
-    /// One slice per camera. See [`PageRasterizer::uniform_span`].
+    /// One slice per camera and layer. See [`PageRasterizer::uniform_span`].
     uniform: wgpu::Buffer,
     uniform_stride: u64,
     page_list: wgpu::Buffer,
@@ -338,16 +338,15 @@ struct BoundKeys {
 }
 
 impl PageRasterizer {
-    /// The depth atlas every resident page is rasterised into: the whole
-    /// array, one layer per camera.
+    /// The depth atlas every resident page is rasterised into: the whole array, shared by every
+    /// camera.
     pub fn atlas(&self) -> &wgpu::TextureView {
         &self.atlas_view
     }
 
-    /// Where a camera's slice of the uniform starts and how far it runs. Where this camera's slice
-    /// of the uniform starts.
+    /// Where a camera's slice of the uniform starts and how far it runs.
     pub fn uniform_span(&self, view: u32) -> (u64, u64) {
-        self.layer_span(self.layer_of(view, 0))
+        self.layer_span(self.uniform_of(view, 0))
     }
 
     pub fn atlas_texture(&self) -> &wgpu::Texture {
@@ -359,11 +358,8 @@ impl PageRasterizer {
         self.pool.atlas_bytes(self.config)
     }
 
-    /// What the rasterizer holds: the atlas and its own buffers. The page table belongs to
-    /// [`super::mark::PageMarker`], which answers for it.
-    ///
-    /// 🔴 The atlas alone is `DEFAULT_PAGES * page_bytes()` — 128 MiB at the defaults, which is
-    /// more than every other allocation the engine reported put together before #1586.
+    /// What the rasterizer holds: the atlas (128 MiB at the defaults, #1586) and its own buffers.
+    /// The page table is [`super::mark::PageMarker`]'s.
     pub fn device_bytes(&self) -> u64 {
         kooch_core::gpu::texture_bytes(&self.atlas)
             + kooch_core::gpu::buffer_bytes(&[
@@ -539,10 +535,14 @@ impl PageRasterizer {
     }
 }
 
-/// Layers the atlas really has, which is the view count the pool was
-/// built for.
+/// Layers the atlas really has, shared by every view (#2130).
 fn atlas_layers(pool: PoolConfig) -> u32 {
     pool.layers()
+}
+
+/// Uniform slots: one per (view, layer), since every view rasters into every layer.
+fn uniform_slots(pool: PoolConfig) -> u32 {
+    pool.view_count() * pool.layers()
 }
 
 /// Pairs the list starts with; an overflow grows it (#2080).

@@ -664,6 +664,10 @@ fn every_span_pass_folds() {
             include_str!("../../../shaders/page_mark_views.wgsl"),
         ),
         (
+            "page_mark_pool",
+            include_str!("../../../shaders/page_mark_pool.wgsl"),
+        ),
+        (
             "page_compact",
             include_str!("../../../shaders/page_compact.wgsl"),
         ),

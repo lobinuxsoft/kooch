@@ -147,8 +147,8 @@ fn a_request_is_answered_once() {
                 counts.resident
             );
             assert_eq!(
-                counts.pool.leaked, 0,
-                "age {max_age} frame {index} double-freed a slot"
+                counts.pool.orphaned, 0,
+                "age {max_age} frame {index} left an entry naming a slot it does not own"
             );
         }
     }

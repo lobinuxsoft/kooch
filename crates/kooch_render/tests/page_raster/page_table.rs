@@ -358,6 +358,7 @@ fn a_lamp_cannot_ask_for_the_suns_finest_levels() {
             concat!(
                 include_str!("../../shaders/page_mark.wgsl"),
                 include_str!("../../shaders/page_mark_views.wgsl"),
+                include_str!("../../shaders/page_mark_pool.wgsl"),
                 include_str!("../../shaders/page_mark_froxels.wgsl"),
             ),
         ),

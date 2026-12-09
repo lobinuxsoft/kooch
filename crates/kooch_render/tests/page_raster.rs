@@ -2,7 +2,6 @@
 
 mod common;
 
-use kooch_render::meshlet::GpuGlobalMeshPool;
 use kooch_render::shadow::pages::pool::{PAGE_READ, PAGE_WORK, PagePool, PoolConfig};
 use kooch_render::shadow::pages::raster::{PAGE_DEPTH_FORMAT, PAGE_FRONT_FACE, PageRasterizer};
 use kooch_render::shadow::pages::{ClipmapConfig, PageConfig};
@@ -23,14 +22,16 @@ fn small() -> PoolConfig {
     }
 }
 
-/// Cameras the pool is sliced between. Two, because one is the case that never showed the bug.
+/// Cameras sharing the pool. Two, because one is the case that never showed the bug.
 const VIEWS: u32 = 2;
 
 fn rasterizer(device: &wgpu::Device) -> PageRasterizer {
-    let bgl = GpuGlobalMeshPool::bind_group_layout(device);
+    // The cull pipelines' layout, as the frame builds it: the pool's own lost the terrain's four
+    // buffers in 3e67abee, and every pipeline the helper built failed validation.
+    let cull = kooch_render::meshlet::MeshletCullPipelines::new(device);
     PageRasterizer::new(
         device,
-        &bgl,
+        cull.meshlet_bind_group_layout(),
         PageConfig::default(),
         ClipmapConfig::default(),
         small(),

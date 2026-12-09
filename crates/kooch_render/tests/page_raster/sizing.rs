@@ -24,17 +24,17 @@ fn the_atlas_holds_the_pool() {
     assert_eq!(texture.format(), PAGE_DEPTH_FORMAT);
     let page = PageConfig::default().page;
     let across = texture.size().width / page;
-    // A LAYER per camera, and the budget is the layers together: the
-    // whole point of slicing is that two viewports cost what one did.
+    // One pool shared by every camera (#2130): the layers follow the budget, never the views, so a
+    // second viewport costs nothing until it draws.
     assert_eq!(
         texture.size().depth_or_array_layers,
-        VIEWS,
-        "one layer per camera"
+        small().layers(),
+        "layers follow the budget"
     );
     assert_eq!(across * across, small().slice(), "a layer is one slice");
     assert!(
-        across * across * VIEWS >= small().pages,
-        "{across} across on {VIEWS} layers cannot hold {}",
+        across * across * small().layers() >= small().pages,
+        "{across} across cannot hold {}",
         small().pages
     );
     assert_eq!(

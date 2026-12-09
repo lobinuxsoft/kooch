@@ -35,16 +35,16 @@ pub const DEFAULT_PAGES: u32 = 2048;
 /// What the pool may be sized to.
 pub const PAGES_RANGE: (u32, u32) = (4, 8192);
 
-/// Views a single pool may be sliced between.
+/// Views a single pool may hold page tables for.
 pub const VIEWS_RANGE: (u32, u32) = (1, 8);
 
 /// How the physical pool is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PoolConfig {
-    /// Physical pages the budget asks for, across every view. Epic's
+    /// Physical pages the budget asks for, shared by every view. Epic's
     /// default is 4096; see [`POOL_PAGES`](super::POOL_PAGES).
     pub pages: u32,
-    /// Cameras sharing it.
+    /// Cameras with a page table of their own; they all draw from the same pages.
     pub views: u32,
     /// Pages a layer may hold across, from the device's texture limit (#1016).
     pub row_cap: u32,
@@ -62,8 +62,6 @@ impl Default for PoolConfig {
 }
 
 impl PoolConfig {
-    /// Cameras the pool is really sliced between — `views`, clamped.
-
     /// The same pool, told how wide a layer the device can hold.
     pub fn fit_atlas(mut self, max_side: u32, page: u32) -> Self {
         let device = (max_side / page.max(1)).max(1);
@@ -73,7 +71,7 @@ impl PoolConfig {
         self
     }
 
-    /// The same pool, sliced between `views` cameras.
+    /// The same pool, with a page table for each of `views` cameras.
     pub fn with_views(self, views: u32) -> Self {
         Self {
             views: views.clamp(VIEWS_RANGE.0, VIEWS_RANGE.1),
@@ -88,10 +86,11 @@ impl PoolConfig {
         )
     }
 
-    /// Pages across one view's layer, in both axes.
+    /// Pages across one layer, in both axes. 🔴 Not divided by the views: every view draws from the
+    /// whole pool, so a camera that is not drawing holds nothing (#2130).
     pub fn per_row(&self) -> u32 {
-        let (pages, views) = self.clamped();
-        let square = ((pages.div_ceil(views)) as f64).sqrt().ceil().max(1.0) as u32;
+        let pages = self.clamped().0;
+        let square = (pages as f64).sqrt().ceil().max(1.0) as u32;
         square.min(self.row_cap.max(1))
     }
 
@@ -102,36 +101,19 @@ impl PoolConfig {
         self.per_row().pow(2)
     }
 
-    /// Layers one view needs to hold its share of the budget (#1016).
-    pub fn layers_per_view(&self) -> u32 {
-        let (pages, views) = self.clamped();
-        pages.div_ceil(views).div_ceil(self.slice().max(1)).max(1)
-    }
-
-    /// Pages one view owns, across all of its layers — the capacity
-    /// every per-view counter is read against.
-    pub fn slots(&self) -> u32 {
-        self.slice() * self.layers_per_view()
-    }
-
-    /// The atlas's array depth. NOT the view count — see [`Self::views`].
+    /// The atlas's array depth: as many layers as the budget needs (#1016).
     pub fn layers(&self) -> u32 {
-        self.clamped().1 * self.layers_per_view()
+        self.clamped().0.div_ceil(self.slice().max(1)).max(1)
     }
 
-    /// Cameras sharing the pool, clamped to what the layout allows.
+    /// Cameras with a page table of their own, clamped to what the layout allows.
     pub fn view_count(&self) -> u32 {
         self.clamped().1
     }
 
-    /// Pages the pool really holds, which is a view's slots times the views.
+    /// Pages the pool really holds, shared by every view.
     pub fn total(&self) -> u32 {
-        self.slots() * self.clamped().1
-    }
-
-    /// Where a view's slice starts, in global slot numbers.
-    pub fn base(&self, view: u32) -> u32 {
-        view.min(self.clamped().1 - 1) * self.slots()
+        self.slice() * self.layers()
     }
 
     /// What the atlas costs, at `Depth32Float`.
@@ -235,8 +217,8 @@ pub struct PagePool {
     /// limit is what capped the light count (#1579). Split, the widest is three.
     work: wgpu::Buffer,
 
-    /// `[high, free_count, free_slots...]` per view — see `alloc_base`
-    /// in the shader.
+    /// `[free count, cursor, free[total], owner[total]]`, shared by every view. The owner words are
+    /// the only record of who holds a slot; `page_mark_pool.wgsl` rebuilds the list from them (#2130).
     alloc: wgpu::Buffer,
     config: PoolConfig,
     /// Virtual pages the table holds entries for, across every view.
@@ -245,10 +227,8 @@ pub struct PagePool {
 
 impl PagePool {
     pub fn new(device: &wgpu::Device, config: PoolConfig) -> Self {
-        // 🔴 Said out loud because a BUILD has no Shadow pages panel, and the layer split only ever
-        // happens in a build: the pool is divided between views, so the editor's two cameras never
-        // cross a layer boundary. Once per process: every scene change rebuilds the pool, and a
-        // layout repeated on each one buried the console.
+        // 🔴 Said out loud because a BUILD has no Shadow pages panel. Once per process: every scene
+        // change rebuilds the pool, and a layout repeated on each one buried the console.
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         macro_rules! layout {
             ($level:expr) => {
@@ -259,9 +239,7 @@ impl PagePool {
                     views = config.view_count(),
                     per_row = config.per_row(),
                     per_layer = config.slice(),
-                    layers_per_view = config.layers_per_view(),
                     layers = config.layers(),
-                    slots_per_view = config.slots(),
                     total = config.total(),
                     "the shadow page atlas is laid out",
                 )
@@ -276,11 +254,7 @@ impl PagePool {
         Self {
             slots: table_buffer(device, "shadow_page_read", PAGE_READ),
             work: table_buffer(device, "shadow_page_work", PAGE_WORK),
-            alloc: table_buffer(
-                device,
-                "shadow_page_alloc",
-                config.view_count() * (config.slots() + 2),
-            ),
+            alloc: table_buffer(device, "shadow_page_alloc", alloc_words(config)),
             config,
             entries: 1,
         }
@@ -319,11 +293,7 @@ impl PagePool {
         }
         self.slots = table_buffer(device, "shadow_page_read", entries * PAGE_READ);
         self.work = table_buffer(device, "shadow_page_work", entries * PAGE_WORK);
-        self.alloc = table_buffer(
-            device,
-            "shadow_page_alloc",
-            self.config.view_count() * (self.config.slots() + 2),
-        );
+        self.alloc = table_buffer(device, "shadow_page_alloc", alloc_words(self.config));
         self.entries = entries;
         true
     }
@@ -346,6 +316,11 @@ impl PagePool {
         encoder.clear_buffer(&self.slots, 0, None);
         encoder.clear_buffer(&self.alloc, 0, None);
     }
+}
+
+/// The free count and cursor, then the free list and the owners, one word per slot each.
+fn alloc_words(config: PoolConfig) -> u32 {
+    2 + 2 * config.total()
 }
 
 fn table_buffer(device: &wgpu::Device, label: &str, entries: u32) -> wgpu::Buffer {
@@ -372,9 +347,9 @@ pub struct PoolCounts {
     pub alive: u32,
     /// Pages freed this frame for going unrequested past `max_age`.
     pub evicted: u32,
-    /// Slots the free list could not hold, which is a double free.
-    /// 🔴 Always zero, or the allocator is wrong.
-    pub leaked: u32,
+    /// Entries that named a slot another page owns, dropped before anything read them.
+    /// 🔴 Always zero, or something wrote a slot without going through its owner.
+    pub orphaned: u32,
     /// Claims past the end of the pool. Non-zero means pages went unshadowed this frame; Epic's own
     /// overflow shows up as checkerboard corruption, so the counter exists to name it before anyone
     /// has to recognise it by sight.
@@ -398,23 +373,18 @@ pub struct PoolCounts {
     /// have given up `LOCAL_BIAS_MAX` levels and the demand still does
     /// not fit — the shadow everyone sees degrades last.
     pub bias_sun: u32,
-    /// Slots the bump allocator has ever handed out, which never goes down: a freed slot returns to
-    /// the free list, not to the bump.
-    pub high: u32,
-    /// Slots on this view's free list after the frame was seated.
+    /// Slots some view owns after this frame was seated, across the whole shared pool.
+    pub held: u32,
+    /// Slots nobody owns after this frame was seated.
     pub free: u32,
     /// Pages the frame's screen asked for — the total `plan_view` budgeted against.
     pub demand: u32,
-    /// Slots taken off the free list this frame.
-    pub popped: u32,
-    /// Slots taken from the bump — never handed out before.
-    pub bumped: u32,
-    /// Slots given back to the free list this frame.
-    pub pushed: u32,
-    /// Pops that found the list empty.
-    pub empty: u32,
-    /// Physical pages THIS VIEW owns, so the two numbers above are readable without knowing how the
-    /// build was configured.
+    /// Slots taken off the frame's free list.
+    pub taken: u32,
+    /// Slots whose owner this view cleared.
+    pub released: u32,
+    /// Physical pages in the pool every view shares, so the numbers above are readable without
+    /// knowing how the build was configured.
     pub capacity: u32,
 }
 
@@ -447,12 +417,6 @@ impl PoolCounts {
             return 0.0;
         }
         self.reused as f32 / requests as f32 * 100.0
-    }
-
-    /// Whether the allocator's ledger closes: every slot is either held by a resident or sitting on
-    /// the free list.
-    pub fn balanced(&self) -> bool {
-        self.high < self.capacity || self.allocated() + self.free == self.capacity
     }
 
     /// How full the pool ran, as a percentage.

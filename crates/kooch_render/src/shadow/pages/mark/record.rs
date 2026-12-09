@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Frames a view may go unmarked before its pages go back to the pool. Mirrors `VIEW_IDLE_FRAMES`.
+const IDLE_FRAMES: u32 = 30;
+
 impl PageMarker {
     /// Records the dispatch, sizing the mark buffer if the scene grew.
     #[allow(clippy::too_many_arguments)]
@@ -19,9 +22,9 @@ impl PageMarker {
         eye: Vec3,
         sun: Option<Vec3>,
         viewport: (u32, u32),
-        // Which camera this dispatch is for. Decides the slice of the
-        // pool it allocates from, its region of the mark bitmap and the
-        // high part of every page id it writes.
+        // Which camera this dispatch is for. Decides its page table, its
+        // region of the mark bitmap and the high part of every page id it
+        // writes; the pool itself is shared (#2130).
         view: u32,
         rate: u32,
         // Shadow texels per screen pixel, as a percentage.
@@ -43,6 +46,7 @@ impl PageMarker {
         }
         let views = self.pool.config().view_count();
         let view = view.min(views - 1);
+        let reap = self.idle_view(view, views);
         if (slots, views) != self.capacity {
             self.marks = marks_buffer(device, self.config, self.clipmap, slots, views);
             self.rank = rank_buffer(device, views);
@@ -114,10 +118,7 @@ impl PageMarker {
                     self.pool.entries(),
                     self.pool.config().total(),
                     self.pool.config().per_row(),
-                    // 🔴 A VIEW's pages, not a layer's (#1016). Every reader of this word — the free
-                    // list's stride, the bump's ceiling, the seat budget — asks "how many pages
-                    // does this camera own".
-                    self.pool.config().slots(),
+                    reap.map_or(0, |idle| idle + 1),
                 ],
                 // `words()` leaves the fourth word at zero; the sun's half-span rides it (#949).
                 life: {
@@ -195,9 +196,11 @@ impl PageMarker {
             run + RANK_OCCUPANCY * 4,
             Some((OCCUPANCY_WORDS + DEPTH_WORDS) * 4),
         );
-        // Every counter here is a per-view quantity now, the pool's
-        // claims included: a view allocates out of its own slice.
+        // Every counter here is a per-view quantity, the pool's claims
+        // included: what this view took from the shared pool.
         encoder.clear_buffer(&self.counters, 0, None);
+        // The free count and the cursor: `gather_free` rebuilds the list for THIS view's seating.
+        encoder.clear_buffer(self.pool.alloc(), 0, Some(8));
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("shadow pages: mark"),
@@ -217,6 +220,10 @@ impl PageMarker {
             pass.set_pipeline(&self.clear);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.dispatch_workgroups(span_x, span_y, 1);
+            if reap.is_some() {
+                pass.set_pipeline(&self.reap);
+                pass.dispatch_workgroups(span_x, span_y, 1);
+            }
             pass.set_pipeline(&self.pipeline);
             let threads = (viewport.0.div_ceil(rate), viewport.1.div_ceil(rate));
             pass.dispatch_workgroups(threads.0.div_ceil(GROUP), threads.1.div_ceil(GROUP), 1);
@@ -233,6 +240,9 @@ impl PageMarker {
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&self.preempt);
             pass.dispatch_workgroups(span_x, span_y, 1);
+            // After every release of the frame, so what they freed is seated this frame.
+            pass.set_pipeline(&self.gather);
+            pass.dispatch_workgroups(self.pool.config().total().div_ceil(GROUP * GROUP), 1, 1);
             pass.set_pipeline(&self.adopt);
             pass.dispatch_workgroups(span_x, span_y, 1);
             pass.set_pipeline(&self.bias);
@@ -252,8 +262,25 @@ impl PageMarker {
             Label {
                 size: viewport,
                 view,
-                capacity: self.pool.config().slots(),
+                capacity: self.pool.config().total(),
             },
         );
+    }
+
+    /// Stamps `view` as marked this frame, and names one view that has not been for `IDLE_FRAMES`,
+    /// whose pages the shared pool takes back (#2130).
+    fn idle_view(&mut self, view: u32, views: u32) -> Option<u32> {
+        let frame = self.life.frame;
+        self.marked.resize(views as usize, 0);
+        if let Some(seen) = self.marked.get_mut(view as usize) {
+            *seen = frame.wrapping_add(1).max(1);
+        }
+        let idle = self.marked.iter().position(|&seen| {
+            seen != 0 && frame.wrapping_add(1).wrapping_sub(seen) > IDLE_FRAMES
+        })?;
+        if let Some(seen) = self.marked.get_mut(idle) {
+            *seen = 0;
+        }
+        u32::try_from(idle).ok()
     }
 }

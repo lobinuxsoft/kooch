@@ -42,7 +42,7 @@ impl PageRasterizer {
         let levels = self.clipmap.levels;
         let buckets = self.buckets();
         let light_count = lamps.len() as u32;
-        let view = view.min(atlas_layers(self.pool) - 1);
+        let view = view.min(self.pool.view_count() - 1);
         self.write_moved(device, queue, moved);
         self.ensure_pairs(device);
         self.write_uniform(queue, view, eye, sun, light_count);
@@ -318,17 +318,16 @@ impl PageRasterizer {
         close(track, expand_query, encoder);
 
         let depth_query = nested(track, "page depth", encoder);
-        // 🔴 One pass per LAYER of this view (#1016). A render pass attaches a single layer, so a
-        // view spread across several needs one each — and the draws inside test their page against
-        // the layer they are in, because a page's rect is the same texels of every layer.
-        for local in 0..self.pool.layers_per_view() {
-            let layer = self.layer_of(view, local);
-            let layer_offset = self.layer_span(layer).0 as u32;
+        // 🔴 One pass per LAYER of the atlas (#1016), which every view shares (#2130). A render pass
+        // attaches a single layer, and the draws inside test their page against the layer they are
+        // in, because a page's rect is the same texels of every layer.
+        for layer in 0..self.pool.layers() {
+            let layer_offset = self.layer_span(self.uniform_of(view, layer)).0 as u32;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow pages: depth"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    // 🔴 THIS camera's layer, LOADED — never cleared. The cache is the layer's
+                    // 🔴 The layer LOADED — never cleared. The cache is the layer's
                     // content: a resident page whose stamp still matches keeps last frame's depth,
                     // and only the dirty pages' rects are wiped, by the quad draw below.
                     view: &self.layers[layer as usize],
