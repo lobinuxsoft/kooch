@@ -1,5 +1,8 @@
 // page_depth.wgsl — rasterising a meshlet into the page it was paired with (#866).
 
+// Set where the device lacks `DEPTH_CLIP_CONTROL`; elsewhere the pipeline clamps (#2135).
+override PAGE_CLAMP_IN_SHADER: bool = false;
+
 struct MeshVertexStored {
     position: array<f32, 3>,
     normal: array<f32, 3>,
@@ -163,6 +166,11 @@ fn page_geometry(vertex_index: u32, instance_index: u32) -> PageGeom {
         // rather than as "everything is shadowed". The clear matches.
         let span = sun_span(raster.world.y, raster.world.x, id.level);
         depth = 1.0 - (along + span) / (2.0 * span);
+        // Without hardware depth clamp, pancake per vertex: exact for a caster wholly past the near
+        // plane, which is the far ridge #2135 lost.
+        if PAGE_CLAMP_IN_SHADER {
+            depth = min(depth, 1.0);
+        }
     } else {
         // A lamp's page: a perspective frustum from the light, narrowed to the one cell of the one
         // face the page names.

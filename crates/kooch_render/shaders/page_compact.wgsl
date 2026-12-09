@@ -224,7 +224,8 @@ fn cs_invalidate(
             let half = rect.z * 0.5 + sphere.w;
             hit = abs(plane.x - rect.x) <= half
                 && abs(plane.y - rect.y) <= half
-                && abs(along) <= sun_span(raster.world.y, raster.world.x, id.level) + sphere.w;
+                // The sun side is unbounded, as `cs_expand` pairs it (#2135).
+                && along <= sun_span(raster.world.y, raster.world.x, id.level) + sphere.w;
         } else if id.light < arrayLength(&inv_lights) {
             let light = inv_lights[id.light];
             hit = distance(sphere.xyz, light.position) <= sphere.w + light.range;

@@ -209,7 +209,7 @@ impl PageRasterizer {
         sun: Vec3,
         lights: u32,
     ) {
-        for local in 0..self.pool.layers_per_view() {
+        for local in 0..self.pool.layers() {
             self.write_layer_uniform(queue, view, local, eye, sun, lights);
         }
     }
@@ -230,11 +230,11 @@ impl PageRasterizer {
         let sun_slot = super::mark::padded_lights(lights);
         let stride = super::mark::stride(self.config, self.clipmap);
         let view_span = super::mark::span(self.config, self.clipmap, sun_slot + 1);
-        let layer = self.layer_of(view, local);
+        let layer = local.min(atlas_layers(self.pool) - 1);
         let (anchor, whole) = self.anchor(eye, sun).words();
         queue.write_buffer(
             &self.uniform,
-            self.layer_span(layer).0,
+            self.layer_span(self.uniform_of(view, local)).0,
             bytemuck::bytes_of(&RasterUniform {
                 space: [
                     stride,
@@ -243,7 +243,7 @@ impl PageRasterizer {
                     sun_slot,
                 ],
                 views: [
-                    view.min(atlas_layers(self.pool) - 1),
+                    view.min(self.pool.view_count() - 1),
                     u32::try_from(view_span).unwrap_or(u32::MAX),
                     self.pool.slice(),
                     // 🔴 Only the age debug view reads this. A page's age is a difference against
@@ -252,7 +252,7 @@ impl PageRasterizer {
                     self.frame,
                 ],
                 pool: [
-                    u32::try_from(view_span * atlas_layers(self.pool) as u64).unwrap_or(u32::MAX),
+                    u32::try_from(view_span * self.pool.view_count() as u64).unwrap_or(u32::MAX),
                     self.pool.total(),
                     self.pool.per_row(),
                     self.config.page,
@@ -289,17 +289,17 @@ impl PageRasterizer {
         );
     }
 
-    /// The atlas layer a view's `local`-th layer is, globally.
-    pub fn layer_of(&self, view: u32, local: u32) -> u32 {
-        let per_view = self.pool.layers_per_view();
-        (view.min(self.pool.view_count() - 1) * per_view + local.min(per_view - 1))
-            .min(atlas_layers(self.pool) - 1)
+    /// The uniform slot of a view's pass over atlas layer `local`: every view rasters into every
+    /// layer, so the slot is per (view, layer) (#2130).
+    pub fn uniform_of(&self, view: u32, local: u32) -> u32 {
+        let layers = atlas_layers(self.pool);
+        view.min(self.pool.view_count() - 1) * layers + local.min(layers - 1)
     }
 
-    /// The uniform slice a LAYER reads, for the pass attached to it.
-    pub fn layer_span(&self, layer: u32) -> (u64, u64) {
+    /// The uniform slice a pass reads, by its slot from [`Self::uniform_of`].
+    pub fn layer_span(&self, slot: u32) -> (u64, u64) {
         (
-            self.uniform_stride * layer.min(atlas_layers(self.pool) - 1) as u64,
+            self.uniform_stride * slot.min(uniform_slots(self.pool) - 1) as u64,
             std::mem::size_of::<RasterUniform>() as u64,
         )
     }
@@ -326,13 +326,7 @@ impl PageRasterizer {
             0,
             bytemuck::cast_slice(&[1u32; LAMP_CULLS as usize]),
         );
-        self.write_gens(
-            queue,
-            view.min(atlas_layers(self.pool) - 1),
-            eye,
-            sun,
-            lamps,
-        );
+        self.write_gens(queue, view.min(self.pool.view_count() - 1), eye, sun, lamps);
         encoder.clear_buffer(&self.counts, 0, None);
         encoder.clear_buffer(&self.expand_args, 0, None);
         encoder.clear_buffer(&self.draw_args, 0, None);

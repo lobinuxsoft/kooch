@@ -15,8 +15,8 @@ struct PageView {
     // x the sampling rate in pixels, y the sun's slot WITHIN a view,
     // z 1 when the debug view is painting, w which view this is.
     sampling: vec4<u32>,
-    // x entries in the page table, y physical pages the pool holds,
-    // z pages across the atlas, w the pool slots ONE VIEW owns.
+    // x entries in the page table, y physical pages the pool holds, shared by every view (#2130),
+    // z pages across the atlas, w the view to reap plus one, 0 for none (see `reap_view`).
     pool: vec4<u32>,
     // xy how many output pixels one depth pixel covers, zw the output size.
     paint: vec4<f32>,
@@ -65,8 +65,7 @@ struct PageCell {
 @group(0) @binding(10) var<storage, read_write> table_read: array<atomic<u32>>;
 // The other half of the same table: words no shading pass reads (#1579).
 @group(0) @binding(13) var<storage, read_write> table_work: array<atomic<u32>>;
-// The allocator's own state, laid out per view: `[high, free_count, free_slots...]` repeated every
-// `slice + 2` words.
+// The allocator's own state, ONE for every view: `[high, free_count, free_slots...]` (#2130).
 @group(0) @binding(11) var<storage, read_write> alloc: array<atomic<u32>>;
 // The seating plan, one run of `RANK_WORDS` per view: a demand histogram by rank, then the cutoff
 // the plan chose, the quota left within the cutoff rank, and the spare the unmarked cache may keep.
@@ -101,6 +100,14 @@ const PATIENCE_FRAMES: u32 = 16u;
 // pool is simply too small for the scene, and the panel says so through the denials that remain.
 const LOCAL_BIAS_MAX: u32 = 4u;
 const SUN_BIAS_MAX: u32 = 2u;
+// Shared pool (#2130), persistent but ROOM: what this view could hold were the others to keep their
+// demand; the demand it planned last; the frame + 1 it did.
+const RANK_ROOM: u32 = 37u;
+const RANK_DEMAND: u32 = 38u;
+const RANK_SEEN: u32 = 39u;
+// A view unplanned this long stops counting against the others, and its pages are reaped.
+// Mirrors `IDLE_FRAMES` in `pages/mark.rs`.
+const VIEW_IDLE_FRAMES: u32 = 30u;
 
 fn rank_base() -> u32 {
     return pages.sampling.w * RANK_WORDS;
@@ -156,52 +163,43 @@ fn view_base() -> u32 {
     return pages.sampling.w * view_span();
 }
 
-// Where this view's allocator state starts in `alloc`.
-fn alloc_base() -> u32 {
-    return pages.sampling.w * (pages.pool.w + 2u);
+// `alloc` is `[free count, cursor, free[total], owner[total]]`. The owner word (`entry + 1`, 0 =
+// free) is the only record of who holds a slot; the free list is rebuilt from it every frame, so a
+// slot cannot be handed out twice or lost. Timberdoodle's `meta_memory` (Apache-2.0, #2130).
+const ALLOC_FREE: u32 = 0u;
+const ALLOC_CURSOR: u32 = 1u;
+const ALLOC_LIST: u32 = 2u;
+
+fn owner_word(slot: u32) -> u32 {
+    return ALLOC_LIST + pages.pool.y + slot;
 }
 
-// A physical slot out of this view's slice, recycled first.
-fn page_alloc() -> u32 {
-    let base = alloc_base();
-    let slice = pages.pool.w;
+// Whether `entry` still holds the slot it names.
+fn page_owned(entry: u32, slot: u32) -> bool {
+    return slot < pages.pool.y && atomicLoad(&alloc[owner_word(slot)]) == entry + 1u;
+}
 
-    // Pop. `atomicSub` returning the OLD value is what makes the test and the take one operation: a
-    // thread that sees a count of zero or less pushed it below zero and puts it back.
-    let taken = atomicSub(&alloc[base + 1u], 1u);
-    if taken != 0u && taken <= slice {
-        atomicAdd(&counters[20], 1u);
-        return atomicLoad(&alloc[base + 2u + taken - 1u]);
-    }
-    // 🔴 A pop that found nothing. Counted apart from the miss below, because the two mean opposite
-    // things: this one says the list was empty (or that a concurrent popper drove the count
-    // negative and this thread saw the underflow), while the miss says the bump is spent too.
-    atomicAdd(&counters[23], 1u);
-    atomicAdd(&alloc[base + 1u], 1u);
-
-    let local = atomicAdd(&alloc[base], 1u);
-    if local >= slice {
-        atomicSub(&alloc[base], 1u);
+// A slot off this frame's free list for `entry`, or `PAGE_MISS` once the list is spent.
+fn page_alloc(entry: u32) -> u32 {
+    let at = atomicAdd(&alloc[ALLOC_CURSOR], 1u);
+    if at >= atomicLoad(&alloc[ALLOC_FREE]) {
         atomicAdd(&counters[5], 1u);
         return PAGE_MISS;
     }
-    atomicAdd(&counters[21], 1u);
-    return pages.sampling.w * slice + local;
+    let slot = atomicLoad(&alloc[ALLOC_LIST + at]);
+    atomicStore(&alloc[owner_word(slot)], entry + 1u);
+    atomicAdd(&counters[20], 1u);
+    return slot;
 }
 
-// Gives a slot back to this view's free list.
-fn page_release(slot: u32) {
-    let base = alloc_base();
-    let slice = pages.pool.w;
-    let at = atomicAdd(&alloc[base + 1u], 1u);
-    if at >= slice {
-        // The list cannot hold more than the slice does, so this cannot happen without the slice
-        // having been double-freed. Undo and leak the slot rather than write past the run.
-        atomicSub(&alloc[base + 1u], 1u);
+// Frees `entry`'s slot. The caller clears the entry in the same thread, so owner and entry never
+// disagree; a slot owned by someone else is left alone and counted.
+fn page_release(entry: u32, slot: u32) {
+    if !page_owned(entry, slot) {
         atomicAdd(&counters[10], 1u);
         return;
     }
-    atomicStore(&alloc[base + 2u + at], slot);
+    atomicStore(&alloc[owner_word(slot)], 0u);
     atomicAdd(&counters[22], 1u);
 }
 

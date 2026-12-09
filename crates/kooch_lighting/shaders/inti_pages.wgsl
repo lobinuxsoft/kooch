@@ -328,10 +328,15 @@ fn inti_page_shadow(
         }
     }
 
-    let sampled = world_position + normal * page_normal_offset(world_position);
+    let step = page_normal_offset(world_position);
+    let asked = inti_pages.bias.y * distance(world_position, inti_pages.eye.xyz);
     for (; level < inti_pages.chain.x; level = level + 1u) {
         let extent = base * exp2(f32(level));
         let texel_world = extent / f32(side * page_texels);
+        // 🔴 The step is sized for the texel the screen asked for. A level the pool pushed coarser
+        // reads a texel `2^bias` wider, and the short step let each caster triangle shadow it (#2128).
+        let widen = select(1.0, max(texel_world / asked, 1.0), asked > 0.0);
+        let sampled = world_position + normal * step * widen;
 
         // The plane is ABSOLUTE and the grid is snapped, so a texel's
         // footprint does not slide with the camera. See `sun_centre`.

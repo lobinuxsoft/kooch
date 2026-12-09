@@ -152,3 +152,15 @@ change made to it.
 layers: albedo, mask, normal) come from the Atlas Terrain Editor pack, owned by the project's
 author and shipped with the engine by the author's decision. The heightmaps were extracted from the
 pack's stamp assets to 16-bit PNG; the layers were converted from TIFF to PNG, losslessly.
+
+---
+
+## Timberdoodle — shadow page ownership (design)
+
+The shadow page allocator in `crates/kooch_render/shaders/page_mark.wgsl` and
+`page_mark_pool.wgsl` follows the design of Timberdoodle's virtual shadow maps
+(<https://github.com/Sunset-Flock/Timberdoodle>, `src/rendering/virtual_shadow_maps/`):
+each physical page records its owner, and the free list is rebuilt from those records
+every frame. No code was copied. The entry is here because the design is theirs.
+
+> Copyright 2023 Patrick Ahrens, Matěj Sakmary. Licensed under the Apache License, Version 2.0.

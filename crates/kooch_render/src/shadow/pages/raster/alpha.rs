@@ -5,6 +5,16 @@ use super::{PAGE_DEPTH_FORMAT, PAGE_FRONT_FACE};
 
 const FRAGMENT: &str = include_str!("../../../../shaders/page_depth_alpha.wgsl");
 
+/// The page vertex stage's options: the shader pancakes the sun's depth itself only where the
+/// pipeline cannot clamp it (#2135).
+pub(super) fn page_options(unclipped: bool) -> wgpu::PipelineCompilationOptions<'static> {
+    const CLAMP: &[(&str, f64)] = &[("PAGE_CLAMP_IN_SHADER", 1.0)];
+    wgpu::PipelineCompilationOptions {
+        constants: if unclipped { &[] } else { CLAMP },
+        ..Default::default()
+    }
+}
+
 /// Built beside the plain depth pipeline: `source` is that pipeline's WGSL, and the coverage's bind
 /// group sits after its three.
 pub(super) fn depth_alpha(
@@ -12,6 +22,7 @@ pub(super) fn depth_alpha(
     source: &str,
     layouts: [&wgpu::BindGroupLayout; 3],
     clipped: bool,
+    unclipped: bool,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("page_depth_alpha"),
@@ -45,7 +56,7 @@ pub(super) fn depth_alpha(
                 "vs_page"
             }),
             buffers: &[],
-            compilation_options: Default::default(),
+            compilation_options: page_options(unclipped),
         },
         fragment: Some(wgpu::FragmentState {
             module: &module,
@@ -61,6 +72,7 @@ pub(super) fn depth_alpha(
             topology: wgpu::PrimitiveTopology::TriangleList,
             front_face: PAGE_FRONT_FACE,
             cull_mode: Some(wgpu::Face::Back),
+            unclipped_depth: unclipped,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {

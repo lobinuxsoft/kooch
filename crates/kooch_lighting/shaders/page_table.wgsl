@@ -396,7 +396,8 @@ struct PageRaster {
     eye: vec4<f32>,
     // xyz the sun's direction, w 1 when there is one.
     sun: vec4<f32>,
-    // x the normal step in metres per metre of camera distance (Unreal's `NormalBias`), yzw unused.
+    // x the normal step in metres per metre of camera distance (Unreal's `NormalBias`), y the texel
+    // the screen asks for per metre (#2128), zw unused.
     bias: vec4<f32>,
     // x the attached layer, y its view. 🔴 A page whose slot is in another layer must not draw —
     // that is corruption, not a miss (#1016).

@@ -196,30 +196,6 @@ fn copied_fields(source: &str) -> std::collections::BTreeSet<&str> {
     out
 }
 
-/// A camera's slice is its own, and nothing else's.
-#[test]
-fn a_view_owns_its_slice() {
-    for views in 1..=4u32 {
-        let pool = PoolConfig {
-            pages: 2048,
-            views,
-            row_cap: u32::MAX,
-        };
-        let slice = pool.slice();
-        assert!(slice > 0);
-        assert_eq!(pool.total(), slice * views, "every view gets one");
-        let bases: Vec<u32> = (0..views).map(|v| pool.base(v)).collect();
-        for pair in bases.windows(2) {
-            assert_eq!(pair[1] - pair[0], slice, "the slices do not overlap");
-        }
-        assert_eq!(
-            pool.base(views - 1) + slice,
-            pool.total(),
-            "the last slice ends where the pool does"
-        );
-    }
-}
-
 /// The pool is a budget, not a per-camera one. Splitting it must not
 /// multiply what it costs.
 #[test]

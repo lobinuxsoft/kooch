@@ -63,6 +63,11 @@ impl PageRasterizer {
         } else {
             ""
         };
+        // Clamp depth rather than clip it, as Unreal and Timberdoodle do, so a caster nearer the sun
+        // than the level's span lands on the near plane instead of vanishing (#2135).
+        let unclipped = device
+            .features()
+            .contains(wgpu::Features::DEPTH_CLIP_CONTROL);
         let tail = if clipped { DEPTH_CLIPPED } else { "" };
         let depth_source = format!("{enable}{CLUSTER_COMMON}\n{TABLE}\n{DEPTH}\n{tail}");
         let depth_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -146,7 +151,7 @@ impl PageRasterizer {
                     "vs_page"
                 }),
                 buffers: &[],
-                compilation_options: Default::default(),
+                compilation_options: alpha::page_options(unclipped),
             },
             // 🔴 A fragment stage where `shadow_depth` has none, and it is not an oversight: it is
             // the per-page scissor the hardware cannot give per instance. See `page_depth.wgsl`.
@@ -160,6 +165,7 @@ impl PageRasterizer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: PAGE_FRONT_FACE,
                 cull_mode: Some(wgpu::Face::Back),
+                unclipped_depth: unclipped,
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -180,6 +186,7 @@ impl PageRasterizer {
             &depth_source,
             [&depth_bgl, meshlet_bgl, &storage_bgl],
             clipped,
+            unclipped,
         );
 
         let clear_bgl = clear_layout(device);
@@ -236,7 +243,7 @@ impl PageRasterizer {
             layers,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_uniform"),
-                size: uniform_stride * atlas_layers(pool) as u64,
+                size: uniform_stride * uniform_slots(pool) as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -306,15 +313,15 @@ impl PageRasterizer {
             gate_shape: None,
             gens: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_gens"),
-                size: atlas_layers(pool) as u64 * buckets as u64 * 4,
+                size: pool.view_count() as u64 * buckets as u64 * 4,
                 usage: storage,
                 mapped_at_creation: false,
             }),
             dirty: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_dirty"),
-                // A header word, then at most one slot per page a view
-                // owns — the most one compaction can list.
-                size: (1 + pool.slots() as u64) * 4,
+                // A header word, then at most one slot per page of the
+                // pool — the most one compaction can list.
+                size: (1 + pool.total() as u64) * 4,
                 usage: storage,
                 mapped_at_creation: false,
             }),

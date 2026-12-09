@@ -48,42 +48,12 @@ pub(super) fn shadow_page_readout(
              sight — so it is named here instead.",
         );
     }
-    if !pool.balanced() {
+    if pool.orphaned > 0 {
         alert(
             ui,
-            &format!(
-                "ledger does not close — {} resident + {} free of {}",
-                pool.allocated(),
-                pool.free,
-                pool.capacity
-            ),
-            "Every slot of the slice is either held by a resident or sitting on the free \
-             list. When the two do not add up, slots left the accounting without the \
-             double-free counter firing, and requests the plan funded fail to allocate. \
-             Only checked once the bump allocator has handed out the whole slice.",
-        );
-    }
-    if pool.empty > 0 && pool.free > 0 {
-        alert(
-            ui,
-            &format!(
-                "{} pops found nothing on a list that is not empty",
-                pool.empty
-            ),
-            "The contention case: the count and the array are two separate atomics, so a \
-             popper that drives the count below zero makes another popper read the \
-             underflow and give up on a list that still holds slots.",
-        );
-    }
-    if pool.leaked > 0 {
-        alert(
-            ui,
-            &format!(
-                "{} slots fell out of the free list — a double free",
-                pool.leaked
-            ),
-            "The free list cannot hold more slots than the slice has. Always zero, or the \
-             allocator is wrong.",
+            &format!("{} entries named a slot another page owns", pool.orphaned),
+            "Dropped before anything read them, so nothing was drawn wrong this frame. Always \
+             zero, or something wrote a slot without going through its owner (#2130).",
         );
     }
     // 🔴 RED only for the sun, amber for the lamps, and the split is the reading rather than a
@@ -194,16 +164,15 @@ pub(super) fn shadow_page_readout(
     grid(ui, "shadow_pages_pool", |ui| {
         metric_with_tooltip(
             ui,
-            "slice used",
+            "view holds",
             &format!(
                 "{} / {}  ({:.0}%)",
                 thousands(pool.allocated() as u64),
                 thousands(pool.capacity as u64),
                 pool.load()
             ),
-            "The pool is SLICED between the cameras — a layer of the atlas each — so this \
-             is what THIS view may spend, not the whole budget: a camera cannot take \
-             another camera's pages and cannot be robbed of its own. \
+            "Pages THIS view holds, out of the pool every camera shares. A camera that is \
+             not drawing gives its pages back, so one view can use the whole pool (#2130). \
              `shadow_pool_pages` moves it.",
         );
         metric_with_tooltip(
@@ -244,26 +213,21 @@ pub(super) fn shadow_page_readout(
         );
         metric_with_tooltip(
             ui,
-            "bump",
+            "held",
             &format!(
                 "{} of {}",
-                thousands(pool.high as u64),
+                thousands(pool.held as u64),
                 thousands(pool.capacity as u64)
             ),
-            "How far the bump allocator has ever reached. It never goes down — a freed slot \
-             returns to the free list — so once it reaches capacity every allocation must \
-             come off that list.",
+            "Slots some view owns after this frame was seated, across the whole shared pool. \
+             The rest are free: the owner words are the ledger, so the two always add up.",
         );
         metric_with_tooltip(
             ui,
             "slots",
-            &format!(
-                "{} popped · {} bumped · {} back",
-                pool.popped, pool.bumped, pool.pushed
-            ),
-            "Every take and every give-back of this frame, so a shortfall can be attributed \
-             to an operation rather than inferred. A slot is taken either off the free list \
-             or from the bump, and given back only to the free list.",
+            &format!("{} taken · {} released", pool.taken, pool.released),
+            "Slots this view took off the frame's free list, and slots whose owner it cleared. \
+             The free list is rebuilt from the owners every frame.",
         );
     });
 

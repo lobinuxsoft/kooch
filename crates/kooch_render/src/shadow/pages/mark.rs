@@ -13,12 +13,13 @@ use super::{ClipmapConfig, PageConfig};
 const SOURCE: &str = concat!(
     include_str!("../../../shaders/page_mark.wgsl"),
     include_str!("../../../shaders/page_mark_views.wgsl"),
+    include_str!("../../../shaders/page_mark_pool.wgsl"),
     include_str!("../../../shaders/page_mark_froxels.wgsl"),
 );
 const GROUP: u32 = 8;
-/// 0 resident, 1 samples, 2 pairs, 3 mark overflow, 4 unused, 5 pool overflow, 6 unused (was the
-/// hash's probe overflow), 7 reuses, 8 fresh claims, 9 unused (was holes walked), 10 free-list
-/// overflow, 11 pages kept alive, 12 pages evicted, 13 unused (was tombstones swept).
+/// 0 resident, 1 samples, 2 pairs, 3 mark overflow, 4 bias, 5 pool overflow, 6 culled, 7 reuses,
+/// 8 claims, 9 froxels, 10 orphaned, 11 alive, 12 evicted, 13 denied, 14 preempted, 15 cutoff,
+/// 16 peak lights, 17 held, 18 free, 19 demand, 20 taken, 22 released, 24 distant; 21, 23 unused.
 const COUNTERS: u64 = 25;
 /// Words per view in the rank-state buffer: a 32-bucket demand histogram, the plan's three words,
 /// then the persistent bias and patience (#943), padded to 40 — then the OCCUPANCY BITMAP, one bit
@@ -150,8 +151,13 @@ pub struct PageMarker {
     preempt: wgpu::ComputePipeline,
     adopt: wgpu::ComputePipeline,
     /// The resolution feedback (#943): one step per frame toward the
-    /// coarsest marking that fits the slice.
+    /// coarsest marking that fits the room the other views leave.
     bias: wgpu::ComputePipeline,
+    /// Frees an idle view's pages (#2130); `marked` holds each view's last frame + 1.
+    reap: wgpu::ComputePipeline,
+    /// Rebuilds the free list from the owner words (#2130).
+    gather: wgpu::ComputePipeline,
+    marked: Vec<u32>,
     /// Populates the occupancy bitmap into `counters[9]`.
     census: wgpu::ComputePipeline,
     /// Olsson §III's cluster/light marking, behind `KOOCH_CLUSTER_MARKING`.
@@ -227,6 +233,8 @@ impl PageMarker {
         let preempt = compute("preempt_view");
         let adopt = compute("adopt_view");
         let bias = compute("bias_view");
+        let reap = compute("reap_view");
+        let gather = compute("gather_free");
         let census = compute("count_froxels");
         let froxel_mark = compute("mark_froxels");
 
@@ -239,6 +247,9 @@ impl PageMarker {
             preempt,
             adopt,
             bias,
+            reap,
+            gather,
+            marked: Vec::new(),
             census,
             froxel_mark,
             cluster: cluster_marking(),
@@ -432,13 +443,9 @@ pub(super) fn padded_lights(count: u32) -> u32 {
     count.max(1).next_multiple_of(64)
 }
 
-/// Light slots whose address space fits the device, which is what caps the shadowed light count.
-///
-/// 🔴 The table is one cell per ADDRESSABLE page, so it grows with the light count while residency
-/// is bounded by the pool — at 3 008 lights it asked for 294.8 MiB to index 48 KiB. Past the
-/// device's binding limit `create_buffer` returns an INVALID buffer and every later submit fails
-/// naming a label and no cause: four validation errors a frame, for ever, with the shadows simply
-/// gone. Capped here instead, so the lights that fit keep theirs (#1579).
+/// Light slots whose address space fits the device, which caps the shadowed light count. 🔴 The
+/// table grows with ADDRESSABLE pages (294.8 MiB at 3 008 lights); past the binding limit the buffer
+/// is INVALID and every submit fails with no cause named (#1579).
 pub(super) fn slots_that_fit(
     device: &wgpu::Device,
     config: PageConfig,

@@ -194,6 +194,7 @@ impl MeshletRenderStage {
             encoder,
             settings,
             lens,
+            view.render_size.1,
             slice,
             sun,
             sun_shadow_layers,
@@ -225,6 +226,8 @@ impl MeshletRenderStage {
         settings: PageSettings,
         // `tan(fov/2)` of the camera, which scales the normal step (#2008).
         lens: f32,
+        // Render height in pixels: with `lens`, the texel the screen asks for (#2128).
+        height: u32,
         slice: u32,
         sun: Option<Vec3>,
         // What casts into that sun (#1220).
@@ -263,7 +266,7 @@ impl MeshletRenderStage {
         // The step is a share of the TEXEL, and density makes a texel `100 / density` pixels wide:
         // at Quarter the pixel-sized step left speckle on every rough slope (#2008).
         let texel_pixels = 100.0 / settings.density.clamp(1, 400) as f32;
-        raster.set_bias(settings.normal_offset, lens * texel_pixels);
+        raster.set_bias(settings.normal_offset, lens * texel_pixels, height);
         // Before anything reads a stamp this frame: a world that was
         // replaced must not be sampled through the previous one's
         // pages (#971).
