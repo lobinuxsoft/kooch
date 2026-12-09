@@ -277,6 +277,10 @@ impl Runtime {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(target),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: b.boxes.as_entire_binding(),
+                },
             ],
         })
     }

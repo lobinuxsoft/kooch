@@ -23,6 +23,7 @@ struct FarFill {
 @group(0) @binding(5) var atlas: texture_3d<f32>;
 @group(0) @binding(6) var atlas_sampler: sampler;
 @group(0) @binding(7) var cascade: texture_storage_3d<r16float, write>;
+@group(0) @binding(8) var<storage, read> boxes: array<Box>;
 
 // R16Float's largest finite value is 65504: a texel further than this is simply far.
 const FAR_CLAMP: f32 = 60000.0;
@@ -46,6 +47,18 @@ fn shell(planet: Planet, at: vec3<f32>) -> f32 {
     return select(altitude, aside, aside > 0.0);
 }
 
+// The distance from planet-space `at` to the nearest of planet `p`'s stamp boxes: stamps rise past
+// the shell, so the shell alone is no bound where one stands.
+fn stamp_gap(p: u32, at: vec3<f32>) -> f32 {
+    let planet = planets[p];
+    var gap = FAR_CLAMP;
+    for (var i = 0u; i < planet.box_count; i++) {
+        let b = boxes[planet.boxes + i];
+        gap = min(gap, length(max(max(b.lo - at, at - b.hi), vec3<f32>(0.0))));
+    }
+    return gap;
+}
+
 // Planet `p`'s ground from render-space `w`, in render metres.
 fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
     let planet = planets[p];
@@ -58,10 +71,14 @@ fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
     let rel = (transpose(turn) * w) / (scale * scale);
     let row0 = levels[p * LEVELS];
     let at = rel + row0.origin_frac + vec3<f32>(row0.origin_cell) * row0.side;
-    let outside = shell(planet, at);
-    // Well clear of the band, above or below, or no tree: the shell is the answer.
+    let gap = stamp_gap(p, at);
+    var outside = shell(planet, at);
+    if (outside > 0.0) {
+        outside = min(outside, gap);
+    }
+    // Well clear of the band and of every stamp, or no tree: the bound is the answer.
     let h = held[p];
-    if (abs(outside) > row0.side * 16.0 || h.roots == NONE) {
+    if (min(abs(outside), gap) > row0.side * 16.0 || h.roots == NONE) {
         return outside * scale;
     }
     let blocks = (rel + row0.origin_frac) / row0.side;
