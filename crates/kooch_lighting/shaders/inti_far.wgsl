@@ -1,6 +1,6 @@
-// The far field (#2026): camera-centred SDF cascades `inti_page_shadow` marches past the clipmap's
-// reach, addressed by absolute texel and wrapped by the Repeat sampler. Filled by the terrain.
-// Mirrors `FarUniform` in far_field.rs.
+// The far field (#2026): camera-centred SDF cascades for what lies past the clipmap's reach,
+// addressed by absolute texel and wrapped by the Repeat sampler. Filled by the terrain; read only
+// by its debug view until the field is measured clean. Mirrors `FarUniform` in far_field.rs.
 const FAR_CASCADES: u32 = 3u;
 const FAR_SIDE: f32 = 128.0;
 struct IntiFarCascade {
@@ -47,31 +47,30 @@ fn inti_far_distance(p: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(0.0);
 }
 
-/// Sphere-traces the far field toward the light, with a `k·d/t` penumbra (#2026).
-fn inti_far_shadow(world: vec3<f32>, normal: vec3<f32>, to_light: vec3<f32>) -> f32 {
+/// The far field's distance at a surface (#2026), in texels of the cascade read. A field that
+/// matches the geometry reads ~0 on every surface: white. Bands are its error, one per texel;
+/// warm below the surface, cascade-tinted above it. Grey outside every cascade, magenta unfed.
+fn inti_far_debug(world_position: vec3<f32>) -> vec3<f32> {
     if inti_far.count == 0u {
-        return 1.0;
+        return vec3<f32>(1.0, 0.0, 1.0);
     }
-    let first = inti_far_distance(world);
-    if !(first.y > 0.0) {
-        return 1.0;
+    let at = inti_far_distance(world_position);
+    if !(at.y > 0.0) {
+        return vec3<f32>(0.2);
     }
-    // Off the receiver's own surface, which a cascade resolves no finer than a texel or two.
-    let dir = normalize(to_light);
-    let origin = world + normal * first.y;
-    var t = 2.0 * first.y;
-    var lit = 1.0;
-    for (var s = 0u; s < inti_far.steps; s = s + 1u) {
-        let at = inti_far_distance(origin + dir * t);
-        // Out of the field: nothing farther casts.
-        if !(at.y > 0.0) {
-            break;
-        }
-        if at.x < 0.05 * at.y {
-            return 0.0;
-        }
-        lit = min(lit, inti_far.softness * at.x / t);
-        t = t + max(at.x, 0.5 * at.y);
+    let texels = at.x / at.y;
+    if abs(texels) < 0.25 {
+        return vec3<f32>(1.0);
     }
-    return clamp(lit, 0.0, 1.0);
+    var hue = vec3<f32>(0.3, 0.6, 1.0);
+    if at.y > inti_far.cascades[0].texel * 1.5 {
+        hue = vec3<f32>(0.3, 0.9, 0.4);
+    }
+    if at.y > inti_far.cascades[1].texel * 1.5 {
+        hue = vec3<f32>(0.75, 0.4, 1.0);
+    }
+    if texels < 0.0 {
+        hue = vec3<f32>(1.0, 0.45, 0.1);
+    }
+    return hue * (0.35 + 0.65 * fract(abs(texels)));
 }

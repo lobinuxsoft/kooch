@@ -1532,14 +1532,18 @@ and each try is one indexed load.
 
 That walk is also what absorbs the frame of latency below.
 
-### Past the clipmap, the far field answers (#2026)
+### Past the clipmap: the far field, measured before it shades (#2026)
 
 The clipmap reaches about ±42 km from the camera, as Unreal's does by
-default. A walk that finds no page there falls through to the **far
-field**: three camera-centred SDF cascades of 128³ texels, 128 km,
-512 km and 2 048 km across, with texels of 1, 4 and 16 km. The reader
-sphere-traces them toward the sun and gives a `k·d/t` penumbra. Where
-the field has no data either, the point reads lit.
+default. Past it, nothing has shadow yet. The **far field** is what will
+answer there: three camera-centred SDF cascades of 128³ texels, 128 km,
+512 km and 2 048 km across, with texels of 1, 4 and 16 km.
+
+For now **no shading reads it.** A first version marched it from
+`inti_page_shadow` and painted bands over fine ground. It stays out
+until the **Far shadow field** debug view shows a clean field: white
+where the field matches the surface, and bands, one per texel, where it
+does not.
 
 - **Who fills it.** `kooch_lighting::FarField` owns the textures and the
   uniform, and the terrain fills them. One compute thread per texel

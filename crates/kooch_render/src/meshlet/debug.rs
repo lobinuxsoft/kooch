@@ -92,6 +92,9 @@ pub enum MeshletDebugMode {
     /// The same edges, drawn over the shaded frame: what the mesh is, and where it sits on what it
     /// is drawing.
     WireframeOver = 32,
+    /// The far shadow field's distance at each surface (#2026): white where it agrees with the
+    /// surface, banded per texel where it does not, tinted per cascade.
+    FarField = 33,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -157,6 +160,7 @@ impl MeshletDebugMode {
             Self::VirtualPages,
             Self::VirtualPageTiles,
             Self::VirtualPageAge,
+            Self::FarField,
             Self::LocalPageFaces,
             Self::LocalPageDepth,
             Self::TextureMipLevel,
@@ -254,6 +258,7 @@ impl MeshletDebugMode {
             Self::VirtualPages => "Virtual shadow pages",
             Self::VirtualPageTiles => "Virtual shadow page tiles",
             Self::VirtualPageAge => "Virtual shadow page age",
+            Self::FarField => "Far shadow field",
             Self::TextureMipLevel => "Texture mip level",
             Self::Fsr3Input => "FSR 3.1 — 1 input colour",
             Self::Fsr3Motion => "FSR 3.1 — 2 dilated motion",
