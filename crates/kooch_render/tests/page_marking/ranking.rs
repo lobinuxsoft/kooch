@@ -156,7 +156,7 @@ fn the_bias_settles_the_denials() {
     };
     let resources = world();
     let small = PoolConfig {
-        pages: 4,
+        pages: 6,
         views: 1,
         row_cap: u32::MAX,
     };
@@ -172,7 +172,8 @@ fn the_bias_settles_the_denials() {
     let mut marker = PageMarker::new(&device, PageConfig::default(), ClipmapConfig::default());
     marker.set_pool(&device, small);
 
-    // A near surface at four times the screen's density wants more sun pages than four slots hold;
+    // A near surface at four times the screen's density wants more sun pages than six slots hold,
+    // fallbacks included (#2136);
     // the bias has up to six steps (four local, two sun) plus the readback lag to settle in.
     let mut series = Vec::new();
     for index in 0..12u32 {
