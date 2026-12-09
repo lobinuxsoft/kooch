@@ -100,6 +100,9 @@ const PATIENCE_FRAMES: u32 = 16u;
 // pool is simply too small for the scene, and the panel says so through the denials that remain.
 const LOCAL_BIAS_MAX: u32 = 4u;
 const SUN_BIAS_MAX: u32 = 2u;
+// How many levels above its own a sun pixel marks its fallback (#2136): coarse enough to stay
+// cheap, fine enough that a denied stripe still reads its shadow.
+const SUN_FALLBACK: u32 = 3u;
 // Shared pool (#2130), persistent but ROOM: what this view could hold were the others to keep their
 // demand; the demand it planned last; the frame + 1 it did.
 const RANK_ROOM: u32 = 37u;
@@ -312,28 +315,22 @@ fn mark_local(light: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
     return page;
 }
 
-// One page of the sun's clipmap.
-fn sun_page_for(slot: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
+// The finest sun level containing `world`, judged from the camera — see `sun_level` for the slack.
+// `chain.w` or more is past the clipmap, where the reader looks for no page.
+fn sun_contain(world: vec3<f32>) -> u32 {
     let basis = sun_frame(pages.sun.xyz, pages.anchor, pages.whole);
-    let eye = pages.eye_and_base.xyz;
-    let base = pages.eye_and_base.w;
-    let side = pages.strides.x;
-    let texels = f32(pages.chain.y);
-
-    // Containment is judged from the camera and the cell from the
-    // SNAPPED grid — see `sun_level` for the slack that costs.
-    let plane = sun_plane(world, basis) - sun_plane(eye, basis);
+    let plane = sun_plane(world, basis) - sun_plane(pages.eye_and_base.xyz, basis);
     let reach = max(abs(plane.x), abs(plane.y)) * 2.0;
-    let contain = f32(sun_level(reach, base, side));
-    // Containment is a ceiling on how far the sample is, density a floor
-    // on how fine the level may be. Mirrors `mark_sun_cell`.
-    let density = select(0.0, floor(log2(max(wanted * texels / base, 1.0))), wanted * texels > base);
-    let level = min(u32(max(contain, density)), pages.chain.w - 1u);
+    return sun_level(reach, pages.eye_and_base.w, pages.strides.x);
+}
 
+// The page of sun `level` holding `world`.
+fn sun_page_at(slot: u32, world: vec3<f32>, level: u32) -> vec2<u32> {
+    let basis = sun_frame(pages.sun.xyz, pages.anchor, pages.whole);
+    let side = pages.strides.x;
     // Keyed by ABSOLUTE world page, wrapped. See `sun_cell` for why the
     // camera-relative key cost every page on every step.
-    let cell = sun_cell(world, eye, basis, base, side, level);
-
+    let cell = sun_cell(world, pages.eye_and_base.xyz, basis, pages.eye_and_base.w, side, level);
     let index = view_base()
         + slot * pages.strides.z
         + level * side * side
@@ -342,34 +339,50 @@ fn sun_page_for(slot: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
     return vec2<u32>(index, level);
 }
 
-/// A dilated request: residency only, no receiver bound.
-fn mark_sun_halo(slot: u32, world: vec3<f32>, wanted: f32, centre: u32) {
-    let page = sun_page_for(slot, world, wanted);
-    if page.x == centre {
-        return;
-    }
+// One page of the sun's clipmap.
+fn sun_page_for(slot: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
+    let base = pages.eye_and_base.w;
+    let texels = f32(pages.chain.y);
+    // Containment is a ceiling on how far the sample is, density a floor
+    // on how fine the level may be. Mirrors `mark_sun_cell`.
+    let contain = f32(sun_contain(world));
+    let density = select(0.0, floor(log2(max(wanted * texels / base, 1.0))), wanted * texels > base);
+    let level = min(u32(max(contain, density)), pages.chain.w - 1u);
+    return sun_page_at(slot, world, level);
+}
+
+fn mark_sun_page(page: vec2<u32>) {
     if mark_bit(page.x, true) {
         atomicAdd(&rank_state[rank_base() + rank_sun(page.y)], 1u);
     }
 }
 
+/// A dilated request: residency only, no receiver bound.
+fn mark_sun_halo(slot: u32, world: vec3<f32>, wanted: f32, centre: u32) {
+    if sun_contain(world) >= pages.chain.w {
+        return;
+    }
+    let page = sun_page_for(slot, world, wanted);
+    if page.x == centre {
+        return;
+    }
+    mark_sun_page(page);
+}
+
 // One page of the sun's clipmap, marked.
 fn mark_sun(slot: u32, world: vec3<f32>, wanted: f32, dither: vec2<f32>) -> vec2<u32> {
-    let page = sun_page_for(slot, world, wanted);
-    // lamp's radius. `mark_local` records how FAR a receiver is; a lamp is a point, so distance
-    // alone bounds it and any direction may occlude.
-    if page.x < pages.pool.x {
-        let basis = sun_frame(pages.sun.xyz, pages.anchor, pages.whole);
-        let eye = pages.eye_and_base.xyz;
-        // The SAME origin the expansion measures a caster from: the level's snapped depth grid, not
-        // the raw camera. Measuring the two ends of one comparison from different origins is what
-        // #948 cost a day over.
-        let along = dot(world - eye, basis[2])
-            + sun_drift(eye, basis, pages.eye_and_base.w, pages.strides.x, page.y);
-        let span = sun_span(bitcast<f32>(pages.life.w), pages.eye_and_base.w, page.y);
+    // Past the clipmap the reader looks for nothing, and clamped to the last level these pages
+    // took rank 0 from the ones it does read (#2136).
+    if sun_contain(world) >= pages.chain.w {
+        return vec2<u32>(PAGE_MISS, pages.chain.w);
     }
-    if mark_bit(page.x, true) {
-        atomicAdd(&rank_state[rank_base() + rank_sun(page.y)], 1u);
+    let page = sun_page_for(slot, world, wanted);
+    mark_sun_page(page);
+    // A page the plan denies falls back to coarser levels the reader walks. One is marked so the
+    // walk finds it, at 4^-SUN_FALLBACK the pages and a rank funded first (#2136).
+    let coarse = min(page.y + SUN_FALLBACK, pages.chain.w - 1u);
+    if coarse > page.y {
+        mark_sun_page(sun_page_at(slot, world, coarse));
     }
     // The halo, in the sun's own plane.
     let halo = pages.halo.x;
