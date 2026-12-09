@@ -441,9 +441,10 @@ impl PageRasterizer {
         self.march = on;
     }
 
-    /// Unreal's `NormalBias`: `offset` thousandths of the distance times `tan(fov/2)`.
-    pub fn set_bias(&mut self, offset: f32, lens: f32) {
-        self.bias = [offset.max(0.0) * 0.001 * lens.max(0.0), 0.0, 0.0, 0.0];
+    /// Unreal's `NormalBias`, plus the texel the screen asks per metre to widen it when coarser (#2128).
+    pub fn set_bias(&mut self, offset: f32, lens: f32, height: u32) {
+        let (lens, asked) = (lens.max(0.0), 2.0 * lens.max(0.0) / height.max(1) as f32);
+        self.bias = [offset.max(0.0) * 0.001 * lens, asked, 0.0, 0.0];
     }
 
     pub fn triangles_per_meshlet(&self) -> u32 {
