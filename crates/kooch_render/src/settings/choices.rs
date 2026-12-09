@@ -158,6 +158,15 @@ pub(super) fn default_shadow_page_halo() -> f32 {
     0.0
 }
 
+/// Unreal's clipmap, levels 6 to 22: see `ClipmapConfig::default`.
+pub(super) fn default_shadow_clipmap_levels() -> u32 {
+    crate::shadow::ClipmapConfig::default().levels
+}
+
+pub(super) fn default_shadow_clipmap_base() -> f32 {
+    crate::shadow::ClipmapConfig::default().base
+}
+
 pub(super) fn default_meshlet_lod_error() -> f32 {
     0.5
 }
@@ -286,6 +295,20 @@ pub(super) const SHADOW_NORMAL_OFFSET_RANGE: kooch_ecs::reflect::FieldRange =
         min: 0.0,
         max: 4.0,
         step: 0.05,
+    };
+
+pub(super) const SHADOW_CLIPMAP_LEVELS_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 1.0,
+        max: 24.0,
+        step: 1.0,
+    };
+
+pub(super) const SHADOW_CLIPMAP_BASE_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.1,
+        max: 100.0,
+        step: 0.01,
     };
 
 pub(super) const MESHLET_LOD_ERROR_RANGE: kooch_ecs::reflect::FieldRange =

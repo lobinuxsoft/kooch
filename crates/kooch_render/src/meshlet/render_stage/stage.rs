@@ -129,6 +129,8 @@ pub struct MeshletRenderStage {
     pub(super) page_raster_logged: Vec<Option<crate::shadow::pages::raster::RasterCounts>>,
     /// The pool the atlas was built for. A change rebuilds it.
     pub(super) page_pool_config: Option<crate::shadow::pages::pool::PoolConfig>,
+    /// The sun clipmap the page machine was built for. A change rebuilds it.
+    pub(super) page_clipmap: Option<crate::shadow::ClipmapConfig>,
     /// Last frame's shadow casters, for the two questions the page machine asks about them: is
     /// there still ANY, and did one leave.
     pub(super) page_casters: Option<crate::shadow::pages::Casters>,

@@ -1607,6 +1607,12 @@ which is never in doubt.
 | `shadow_page_geometry` | expand from the geometry, one thread per surviving meshlet, instead of pages × survivors (on, #1022) |
 | `shadow_page_halo` | how far, in pages, a receiver dilates its request — Epic's `PageDilationOffset` (0 = off) |
 | `shadow_light_reach` | how far a local light casts pages from, in multiples of its own range (2); it still shades past it |
+| `shadow_clipmap_levels` | the sun clipmap's levels (17, 1–24): each one doubles the reach, for almost no memory (#2026) |
+| `shadow_clipmap_base` | level 0's width in metres (1.28): **stretches** every level, twice the base is twice the reach at half the texel density. Changing either one rebuilds the pages |
+
+How far the sun's shadow reaches: level L covers a radius of about
+`0.62 · 2^L · base / 1.28` metres around the camera. With the defaults that is about 40 km. On an
+Earth-sized planet, the horizon takes 14 levels from 2 m up, 19 from 1 km and 21 from 10 km.
 
 The page each pixel marked and how old the page it reads is are debug views, not settings:
 `VirtualPageTiles` and `VirtualPageAge`.
