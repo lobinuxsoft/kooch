@@ -500,8 +500,9 @@ fn set_system_enabled(resources: &mut Resources, name: &str, nth: u32, enabled: 
 }
 
 /// The authored world held during play — a [`WorldSnapshot`], not a [`SceneDocument`]: loading a
-/// scene respawns with new identities, and Stop must keep every handle valid.
-struct PlaySnapshot(WorldSnapshot);
+/// scene respawns with new identities, and Stop must keep every handle valid. The scenes it had
+/// open ride along: a game may change scene during play (#1920).
+struct PlaySnapshot(WorldSnapshot, Option<kooch_ecs::SceneManager>);
 
 /// Starts or stops gameplay in place: snapshot on start, restore on stop, preserving handles,
 /// generations, order and the allocator. Idempotent both ways.
@@ -511,7 +512,8 @@ fn set_playing(resources: &mut Resources, playing: bool) -> Result<(), RemoteErr
     }
 
     if playing {
-        resources.insert(PlaySnapshot(WorldSnapshot::capture(resources)));
+        let scenes = resources.get::<kooch_ecs::SceneManager>().cloned();
+        resources.insert(PlaySnapshot(WorldSnapshot::capture(resources), scenes));
         kooch_core::run_state::Playing::set(resources, true);
         crate::ui_frame::resend(resources);
         tracing::info!("remote: play");
@@ -523,6 +525,11 @@ fn set_playing(resources: &mut Resources, playing: bool) -> Result<(), RemoteErr
     kooch_core::run_state::Playing::set(resources, false);
     if let Some(snapshot) = resources.remove::<PlaySnapshot>() {
         snapshot.0.restore(resources);
+        if let (Some(saved), Some(live)) =
+            (snapshot.1, resources.get_mut::<kooch_ecs::SceneManager>())
+        {
+            live.restore_from(saved);
+        }
         forget_the_world(resources);
     }
     // What Play built is freed now; glibc keeps it until asked (#1898).

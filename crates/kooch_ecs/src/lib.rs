@@ -79,7 +79,7 @@ pub use reflect::{FieldKind, FieldMeta, InspectorVisibility, Reflect, ReflectErr
 pub use scene::{
     ComponentDescription, EntityDescription, SceneDocument, SceneError, sync_scene_to_ecs,
 };
-pub use scene_manager::SceneManager;
+pub use scene_manager::{SceneManager, add_scene, close_scene, load_scene, scene_open};
 pub use scene_member::SceneMember;
 pub use sensor_occupancy::{Occupant, SensorOccupancy};
 pub use sky_renderer::SkyRenderer;

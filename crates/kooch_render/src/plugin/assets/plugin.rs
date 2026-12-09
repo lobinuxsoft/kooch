@@ -158,6 +158,7 @@ impl Plugin for AssetPlugin {
         // this function, and a plugin reaching for a resource another plugin may not have inserted
         // yet is an ordering bug waiting to happen.
         kooch_ecs::scene::prefab::register_loader(&mut server);
+        kooch_ecs::scene::scene_file::register_loader(&mut server);
         // Every asset type linked into this binary, declared next to itself with `register_asset!`.
         // Nothing lists them, so nothing can leave one out — the failure that shipped `.inputmap`
         // with its loader in two places and its storage in neither.

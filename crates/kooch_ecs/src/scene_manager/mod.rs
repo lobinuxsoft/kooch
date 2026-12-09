@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 use kooch_core::Guid;
 use kooch_core::resource::Resources;
 
+mod requests;
+
+pub use requests::{
+    SceneRequests, add_scene, apply_scene_requests, close_scene, load_scene, scene_open,
+};
+
 use crate::scene::{
     SceneDocument, SceneError, despawn_scene, loading_from, spawn_scene_as, spawn_scene_into,
     sync_scene_to_ecs,
@@ -24,7 +30,7 @@ pub struct LoadedScene {
 }
 
 /// Registry of the scenes currently loaded.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SceneManager {
     scenes: Vec<LoadedScene>,
     active: Option<Guid>,
@@ -69,6 +75,14 @@ impl SceneManager {
     /// How many times the set of loaded scenes has changed.
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+
+    /// Takes `saved`'s open scenes after the world was restored to them. The epoch moves on from
+    /// this manager's, never back to `saved`'s: a value already seen would hide the change.
+    pub fn restore_from(&mut self, saved: SceneManager) {
+        self.scenes = saved.scenes;
+        self.active = saved.active;
+        self.world_replaced();
     }
 
     /// Records that the world was replaced by something that is not this manager.
