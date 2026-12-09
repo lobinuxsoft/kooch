@@ -23,10 +23,49 @@ is in [Getting Started](getting-started.md#loading-a-scene).
 
 ### Changing scene from the game
 
-Not yet. Today only the engine's own boot and the editor load a scene; a game has no call to go
-from the menu to a level. That is [#1920](https://github.com/lobinuxsoft/kooch/issues/1920).
+A system names the scene by its `Guid`, the same way a field names any asset, and asks:
 
-Until it lands, a level can be a prefab spawned into one scene — see below.
+- `load_scene(resources, scene)` replaces every open scene. What they held is released: the
+  terrain drops its atlas, and the freed memory goes back to the system.
+- `add_scene(resources, scene)` opens it beside the open ones: a level piece, a feature over a
+  base scene.
+- `close_scene(resources, scene)` closes every open copy of it, and only its entities go.
+- `scene_open(resources, scene)` says whether a copy is open, so one portal can add a scene and
+  close it again.
+
+The change happens at the end of the frame, so no system sees a world half swapped. The path is
+resolved through the asset database, so the same call works in the editor's Play, `cargo run` and
+a shipped build. Stop puts back the scenes Play started with.
+
+```rust
+# use kooch::prelude::*;
+/// Takes the player to another scene when something sets `entered`.
+#[derive(Default, Reflect)]
+pub struct ScenePortal {
+    #[reflect(asset = "kooch_ecs::scene::scene_file::SceneFile")]
+    pub scene: Option<Guid>,
+    /// Beside the open scenes, instead of in their place.
+    pub additive: bool,
+    pub entered: bool,
+}
+impl Component for ScenePortal {}
+
+#[system]
+pub fn take_portals(resources: &mut Resources) {
+    let mut wanted = Vec::new();
+    Query::<&mut ScenePortal>::new(resources).for_each(|portal| {
+        if std::mem::take(&mut portal.entered) {
+            wanted.extend(portal.scene.map(|scene| (scene, portal.additive)));
+        }
+    });
+    for (scene, additive) in wanted {
+        match additive {
+            true => add_scene(resources, scene),
+            false => load_scene(resources, scene),
+        }
+    }
+}
+```
 
 ## Prefabs
 

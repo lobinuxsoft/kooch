@@ -389,6 +389,13 @@ fn despawn_all(resources: &mut Resources) {
 
 /// Removes `entities` from every store that knows about them.
 pub(crate) fn despawn_entities(resources: &mut Resources, entities: &[crate::entity::Entity]) {
+    // 🔴 Ids are reused: an occupant kept past its entity fires the sensor that takes its id next,
+    // with nobody inside (#1920).
+    if let Some(occupancy) = resources.get_mut::<crate::sensor_occupancy::SensorOccupancy>() {
+        for &entity in entities {
+            occupancy.forget(entity);
+        }
+    }
     for &entity in entities {
         if let Some(alloc) = resources.get_mut::<EntityAllocator>() {
             alloc.despawn(entity);

@@ -132,6 +132,8 @@ impl Plugin for EcsPlugin {
         app.add_system(Stage::PrePhysics, transform_propagation_system);
         app.add_system(Stage::PostUpdate, hierarchy_sync_system);
         app.add_system(Stage::PostUpdate, transform_propagation_system);
+        // Last: a scene swapped mid-frame leaves the stage's other systems a half-built world.
+        app.add_system(Stage::Last, crate::scene_manager::apply_scene_requests);
 
         app.add_system(Stage::GpuSync, commands_apply_system);
         app.add_system(Stage::GpuSync, component_despawn_cleanup_system);

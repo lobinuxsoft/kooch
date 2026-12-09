@@ -134,6 +134,10 @@ impl WorldSnapshot {
 
 /// Strips every entity's components and archetype membership.
 fn clear_world(resources: &mut Resources) {
+    // The restored world reuses these ids; who was inside what belongs to the world being dropped.
+    if let Some(occupancy) = resources.get_mut::<crate::sensor_occupancy::SensorOccupancy>() {
+        occupancy.clear();
+    }
     let entities: Vec<Entity> = resources
         .get::<ArchetypeRegistry>()
         .map(|a| {

@@ -120,6 +120,9 @@ pub mod prelude {
         EntityAllocator, GlobalTransform, MeshRenderer, Name, OrthographicCamera, Parent,
         PerspectiveCamera, Reflect, SceneManager, Transform,
     };
+    // Changing scene from a system (#1920), applied at the end of the frame.
+    pub use kooch_ecs::scene::SceneFile;
+    pub use kooch_ecs::{add_scene, close_scene, load_scene, scene_open};
     // A project's own data files, read by a system and edited in the Inspector.
     pub use kooch_ecs::{DataAsset, data_asset};
     // Where a system binds into the frame, said at the system. Inert:
