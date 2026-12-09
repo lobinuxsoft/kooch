@@ -109,6 +109,23 @@ pub struct RenderSettings {
     #[serde(default = "default_shadow_page_halo")]
     #[reflect(group = "Shadows: virtual pages", shown_when = PAGES_ON)]
     pub shadow_page_halo: f32,
+    /// Sun clipmap levels: each one doubles the reach (#2026).
+    #[serde(default = "default_shadow_clipmap_levels")]
+    #[reflect(
+        group = "Shadows: virtual pages",
+        range = SHADOW_CLIPMAP_LEVELS_RANGE,
+        shown_when = PAGES_ON
+    )]
+    pub shadow_clipmap_levels: u32,
+    /// Width of the sun clipmap's level 0, in metres. Stretches every level: twice the base is twice
+    /// the reach, at half the texel density (#2026).
+    #[serde(default = "default_shadow_clipmap_base")]
+    #[reflect(
+        group = "Shadows: virtual pages",
+        range = SHADOW_CLIPMAP_BASE_RANGE,
+        shown_when = PAGES_ON
+    )]
+    pub shadow_clipmap_base: f32,
     /// How much simplification error a meshlet may show before the cull picks a finer level, in
     /// PIXELS.
     #[serde(default = "default_meshlet_lod_error")]
@@ -244,6 +261,8 @@ impl Default for RenderSettings {
             shadow_page_march: false,
             shadow_page_geometry: default_shadow_page_geometry(),
             shadow_page_halo: default_shadow_page_halo(),
+            shadow_clipmap_levels: default_shadow_clipmap_levels(),
+            shadow_clipmap_base: default_shadow_clipmap_base(),
             meshlet_lod_error: default_meshlet_lod_error(),
             meshlet_min_pixels: default_meshlet_min_pixels(),
             meshlet_two_level: default_meshlet_two_level(),
@@ -335,6 +354,18 @@ impl RenderSettings {
             page_softness: softness_from_environment().unwrap_or(self.shadow_softness),
             page_min_pixels: self.shadow_min_pixels,
             page_light_reach: self.shadow_light_reach,
+            // Clamped: a text file can hold a zero, and past 24 levels the depth step along the sun
+            // passes 100 m in f32 (#2026).
+            clipmap: crate::shadow::ClipmapConfig {
+                base: self.shadow_clipmap_base.clamp(
+                    SHADOW_CLIPMAP_BASE_RANGE.min as f32,
+                    SHADOW_CLIPMAP_BASE_RANGE.max as f32,
+                ),
+                levels: self.shadow_clipmap_levels.clamp(
+                    SHADOW_CLIPMAP_LEVELS_RANGE.min as u32,
+                    SHADOW_CLIPMAP_LEVELS_RANGE.max as u32,
+                ),
+            },
         }
     }
 

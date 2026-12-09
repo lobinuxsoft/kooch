@@ -62,6 +62,8 @@ pub struct ShadowSettings {
     /// How far a local light may cast pages from, in multiples of its OWN range. 0 = no distance
     /// limit, which is what shipped.
     pub page_light_reach: u32,
+    /// The sun clipmap's nesting. See `RenderSettings::shadow_clipmap_levels`.
+    pub clipmap: crate::shadow::ClipmapConfig,
 }
 
 impl ShadowSettings {
@@ -101,6 +103,7 @@ impl Default for ShadowSettings {
             // light out of reach stops casting, and a threshold picked from a whiteboard is how
             // `DEFAULT_PAGES` ended up at half of Epic's.
             page_light_reach: 0,
+            clipmap: crate::shadow::ClipmapConfig::default(),
         }
     }
 }
