@@ -77,6 +77,15 @@ pub(super) fn sensor_occupancy_system(resources: &mut Resources) {
         inside.leave(a, b);
         inside.leave(b, a);
     }
+    // A body despawned by gameplay leaves no departure; its id would revive the entry (#1920).
+    let gone: Vec<Entity> = inside
+        .iter()
+        .flat_map(|occupant| [occupant.sensor, occupant.body])
+        .filter(|&entity| registry.component::<SolverBody>(entity).is_none())
+        .collect();
+    for entity in gone {
+        inside.forget(entity);
+    }
 
     // Re-measured every frame, because a body inside a region moves and so does the region.
     let measured: Vec<(Entity, Entity, f32)> = inside
