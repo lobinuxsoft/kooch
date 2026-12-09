@@ -295,9 +295,7 @@ fn inti_page_age_debug(world_position: vec3<f32>) -> vec3<f32> {
     let basis = sun_frame(inti_pages.sun.xyz, inti_pages.anchor, inti_pages.whole);
     let base = inti_pages.world.x;
     let side = inti_pages.space.z;
-    let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
-    let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
-    var level = sun_level(reach, base, side);
+    var level = sun_level(sun_reach(world_position, inti_pages.eye.xyz), base, side);
 
     for (; level < inti_pages.chain.x; level = level + 1u) {
         // The same absolute-world key the marking wrote; a debug view on
@@ -363,9 +361,7 @@ fn inti_page_debug(world_position: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let page_texels = inti_pages.pool.w;
     let levels = inti_pages.chain.x;
 
-    let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
-    let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
-    var level = sun_level(reach, base, side);
+    var level = sun_level(sun_reach(world_position, inti_pages.eye.xyz), base, side);
     // Cyan: past the outermost level, where no page can exist. Red is then only a page the chain
     // covers and nobody seated.
     if (level >= levels) {

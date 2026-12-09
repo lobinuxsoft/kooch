@@ -1532,6 +1532,14 @@ and each try is one indexed load.
 
 That walk is also what absorbs the frame of latency below.
 
+"Could contain" is decided by the point's **3D distance to the camera**,
+the way Timberdoodle picks a clip (#2141). The marking, the reader and
+the debug view all call `sun_reach`. The earlier rule measured the
+offset in the sun's plane. With a high camera and a low sun, that rule
+covered a patch of ground shifted along the light, and the patch slid
+as the light turned. A distance covers a sphere around the camera,
+whatever the sun does. Past the last level, a point reads lit.
+
 ### ⚠️ The pages sampled this frame were filled the previous one
 
 The raster and the shading here are **one fused fragment shader**, so
