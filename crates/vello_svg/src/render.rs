@@ -96,11 +96,14 @@ pub(crate) fn render_group<S: RenderSink, F: FnMut(&mut S, &usvg::Node, Affine)>
                     }
                     _ => {
                         // Use bounding box as the clip path.
-                        let bounding_box = g.layer_bounding_box();
-                        let rect = Rect::from_origin_size(
-                            (bounding_box.x(), bounding_box.y()),
-                            (bounding_box.width() as f64, bounding_box.height() as f64),
-                        );
+                        // usvg 0.51: a group with no extent has no box; an empty clip draws nothing,
+                        // which is what such a group holds.
+                        let rect = g.layer_bounding_box().map_or(Rect::ZERO, |b| {
+                            Rect::from_origin_size(
+                                (b.x(), b.y()),
+                                (b.width() as f64, b.height() as f64),
+                            )
+                        });
                         scene.push_layer(blend_mode, alpha, transform, &rect);
                     }
                 };

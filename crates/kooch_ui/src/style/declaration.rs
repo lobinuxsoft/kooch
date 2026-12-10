@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use cssparser::{Parser, ParserInput, Token};
+use cssparser::{Parser, Token};
 use cssparser_color::Color;
 use taffy::{
     AlignContent, AlignItems, Dimension, Display, FlexDirection, FlexWrap, LengthPercentage,
@@ -310,8 +310,7 @@ fn border(text: &str) -> Result<Vec<Declaration>, String> {
 }
 
 pub(super) fn color(text: &str) -> Result<[f32; 4], String> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     match parser.parse_entirely(Color::parse) {
         Ok(Color::Rgba(rgba)) => Ok([
             f32::from(rgba.red) / 255.0,
@@ -356,23 +355,21 @@ fn aspect(text: &str) -> Result<Option<f32>, String> {
 
 /// A length in `px`: canvas units, not physical pixels.
 fn px(text: &str) -> Result<f32, String> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
-    let parsed: Result<f32, cssparser::ParseError<'_, ()>> = parser.parse_entirely(|parser| {
+    let mut parser = Parser::new(text);
+    let parsed: Result<f32, cssparser::ParseError<()>> = parser.parse_entirely(|parser| {
         let token = parser.next()?.clone();
         match token {
             Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("px") => Ok(value),
             Token::Number { value, .. } if value == 0.0 => Ok(0.0),
-            token => Err(parser.new_unexpected_token_error(token)),
+            _ => Err(cssparser::ParseError::unexpected_token()),
         }
     });
     parsed.map_err(|_| format!("`{text}` is not a length in px"))
 }
 
 fn quoted(text: &str) -> Result<Box<str>, String> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
-    let parsed: Result<Box<str>, cssparser::ParseError<'_, ()>> =
+    let mut parser = Parser::new(text);
+    let parsed: Result<Box<str>, cssparser::ParseError<()>> =
         parser.parse_entirely(|parser| Ok(parser.expect_string()?.as_ref().into()));
     parsed.map_err(|_| format!("`{text}` is not a quoted string"))
 }
@@ -397,16 +394,15 @@ fn image(text: &str) -> Result<Option<ImageRef>, String> {
     if text.trim() == "none" {
         return Ok(None);
     }
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
-    let parsed: Result<Box<str>, cssparser::ParseError<'_, ()>> = parser.parse_entirely(|parser| {
+    let mut parser = Parser::new(text);
+    let parsed: Result<Box<str>, cssparser::ParseError<()>> = parser.parse_entirely(|parser| {
         let token = parser.next()?.clone();
         match token {
             Token::UnquotedUrl(url) => Ok(url.as_ref().into()),
             Token::Function(name) if name.eq_ignore_ascii_case("url") => {
                 parser.parse_nested_block(|parser| Ok(parser.expect_string()?.as_ref().into()))
             }
-            token => Err(parser.new_unexpected_token_error(token)),
+            _ => Err(cssparser::ParseError::unexpected_token()),
         }
     });
     parsed

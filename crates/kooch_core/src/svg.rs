@@ -58,5 +58,10 @@ pub fn is_svg(path: &std::path::Path) -> bool {
 }
 
 fn parse(bytes: &[u8]) -> Result<usvg::Tree, String> {
-    usvg::Tree::from_data(bytes, &usvg::Options::default()).map_err(|e| format!("SVG: {e}"))
+    usvg::Tree::from_data(
+        bytes,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .map_err(|e| format!("SVG: {e}"))
 }

@@ -111,7 +111,8 @@ impl Text {
 
 /// Breaks `layout` to `width` and returns its size: what taffy asks of a text leaf.
 pub(crate) fn measure(layout: &mut Layout<()>, width: Option<f32>) -> glam::Vec2 {
+    // parley 0.14 aligns while it breaks, from the setting stored on the layout.
+    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
     layout.break_all_lines(width);
-    layout.align(Alignment::Start, AlignmentOptions::default());
     glam::Vec2::new(layout.width(), layout.height())
 }

@@ -342,7 +342,8 @@ mod drawn {
 
     fn usvg_tree(svg: &[u8]) -> Result<vello_svg::usvg::Tree, String> {
         let options = vello_svg::usvg::Options::default();
-        vello_svg::usvg::Tree::from_data(svg, &options).map_err(|e| format!("SVG: {e}"))
+        vello_svg::usvg::Tree::from_data(svg, &options, &vello_svg::usvg::Resolvers::default())
+            .map_err(|e| format!("SVG: {e}"))
     }
 
     /// Area AA only: the other modes' pipelines cost start-up time and the atlas does not use them.

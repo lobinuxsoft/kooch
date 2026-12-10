@@ -33,7 +33,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.98.269"
+version = "0.98.270"
 edition = "2024"
 license = "LicenseRef-Proprietary"
 repository = "https://github.com/lobinuxsoft/kooch"
@@ -72,7 +72,7 @@ wgpu = "30"
 # Raw Vulkan for what wgpu reads but keeps private: the memory budget (#2114). wgpu-hal 30's ash.
 ash = "0.38"
 # Vector UI (#1865). `vello_svg` is an in-tree fork until upstream reaches vello 0.11.
-vello = { version = "0.11", default-features = false, features = ["wgpu"] }
+vello = { version = "0.12", default-features = false, features = ["wgpu"] }
 vello_svg = { path = "crates/vello_svg" }
 # NVIDIA DLSS through wgpu's Vulkan HAL (#536). Optional everywhere and
 # off by default: its build script links `libnvsdk_ngx` statically and
@@ -95,32 +95,32 @@ tracing = "0.1"
 rustc-hash = "2"
 strfmt = "0.2.6"
 # SVG images (#1700): parsed and drawn to RGBA on the CPU. No text or embedded rasters in an SVG.
-resvg = { version = "0.49", default-features = false }
+resvg = { version = "0.51", default-features = false }
 # UI layout: flexbox and CSS Grid over a retained tree (#96).
 # UI text (#1686): the same stack as bevy_text 0.19. parley shapes and lays out, swash
 # rasterizes, etagere packs the atlas.
-parley = "0.12"
+parley = "0.14"
 swash = "0.2"
 # Loads fontconfig at runtime for the system fallback, so building needs no fontconfig-devel.
-fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 etagere = "0.3"
 # `.kcss` (#280): Servo's CSS tokenizer and colour parser, MPL-2.0 like `symphonia`. 0.37 is
 # the one taffy's `parse` feature links, so the tree carries a single cssparser.
-cssparser = "0.37"
-cssparser-color = "0.5"
+cssparser = "0.38"
+cssparser-color = "0.6"
 # `.kxml` markup (#280): read-only XML; the document is built from it, never written back.
 roxmltree = "0.21"
 xmlem = "0.5"
 # Without `calc`: a calc length is a raw pointer, the one thing keeping the tree off `Send`.
-taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "parse"] }
+taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "parse"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Window handle
 raw-window-handle = "0.6"
 # Audio
 kira = "0.12"
 # A build's whole process tree, not just cargo: process group on unix, Job Object on Windows (#1358).
-process-wrap = { version = "10", default-features = false, features = ["std", "process-group", "job-object"] }
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 # Input
 gilrs = { version = "0.11", features = ["serde-serialize"] }
 # Scripting — `sync` feature makes Engine + AST + Dynamic Send + Sync,
@@ -142,21 +142,21 @@ egui-winit = { version = "0.36", default-features = false, features = [
     "x11",
 ] }
 egui-wgpu = "0.36"
-# 0.21 is on egui 0.36 and there is no egui 0.37 release yet; egui waits for it.
+# 0.23 wants egui 0.38, which `bevy_lookup_curve` and `egui-scale` do not reach yet (#2133).
 egui_dock = { version = "0.21", features = ["serde"] }
 # Node graphs for egui (#1159). MIT/Apache-2.0.
 # In-tree fork: the published crate has no selection setter and no node sizes (#1211).
 egui-snarl = { path = "crates/egui_snarl", features = ["serde"] }
-# The curve editor and model; `ron` stays off, it wants 0.12 and the workspace is on 0.11.
+# The curve editor and model. Holds egui at 0.36: its main is still on it (#2133).
 bevy_lookup_curve = { version = "0.13", default-features = false, features = ["serialize", "editor_egui"] }
 # Arithmetic in numeric fields: `9/2` instead of 4.5. MIT/Apache, and its
 # two deps (regex, smallvec) were already in the tree.
 exmex = "0.21"
 # Serialization
 serde = { version = "1", features = ["derive"] }
-# 0.12.2 parses a 7.9 MB scene in 102 s, 0.11 in 0.74 s (#1621). Stay here until a
-# release fixes it; every RON file in both repos reads and writes the same as 0.8.
-ron = "0.11"
+# 0.12.2 took 102 s on dense.scene (#1621); 0.12.3 takes 52 ms, as 0.11 did (#2133). Re-written
+# files differ only in tiny floats, now in scientific notation: the same values.
+ron = "0.12"
 # glTF mesh loading
 gltf = { version = "1.4", default-features = false, features = ["import", "utils", "names"] }
 # Base64 — RFC 4648 standard / URL-safe alphabet decoder. Used to
@@ -180,7 +180,7 @@ meshopt = "0.7"
 # whatever glamx (rapier's math layer) uses.
 rapier3d = "0.36"
 # File dialogs
-rfd = "0.17"
+rfd = "0.18"
 # Directories
 dirs = "7"
 # Asset GUID — Unity-style 128-bit identity persisted in `<asset>.meta`
@@ -197,7 +197,7 @@ libloading = "0.9"
 # SystemInformationDiagnosticsPlugin internally. Default features
 # pull in everything; we trim to just `system` (no networks/disks/
 # components) — keeps the dep light and binary small.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # Remote editor protocol — blocking HTTP server on a dedicated thread.
 # `interprocess` gives one API over Unix domain sockets and Windows
 # named pipes. Synchronous, matching the engine's own loop, and it keeps
