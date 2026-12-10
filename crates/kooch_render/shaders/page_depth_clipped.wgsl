@@ -22,19 +22,21 @@ fn vs_page_clipped(
     out.clip = geom.clip;
     out.uv = geom.uv;
     out.material = geom.material;
-    // 🔴 The page's own clip volume: in-page is `|local| <= w`, so each edge's signed distance is `w
-    // ± local`.
-    out.planes = array<f32, 4>(
+    out.planes = page_planes(geom);
+    return out;
+}
+
+/// 🔴 The page's own clip volume: in-page is `|local| <= w`, so each edge's signed distance is `w ±
+/// local`. A dead vertex is already outside the standard volume, but a plane the clipper is given
+/// has to agree, or a triangle survives on the strength of the one test that was left unset.
+fn page_planes(geom: PageGeom) -> array<f32, 4> {
+    if geom.dead {
+        return array<f32, 4>(-1.0, -1.0, -1.0, -1.0);
+    }
+    return array<f32, 4>(
         geom.w + geom.local.x,
         geom.w - geom.local.x,
         geom.w + geom.local.y,
         geom.w - geom.local.y,
     );
-    // The tail of a short meshlet. The standard volume already rejects it — `page_geometry` sends
-    // it to `(2, 2, 2, 1)` — but a plane the clipper is given has to agree, or a triangle survives
-    // on the strength of the one test that was left unset.
-    if geom.dead {
-        out.planes = array<f32, 4>(-1.0, -1.0, -1.0, -1.0);
-    }
-    return out;
 }
