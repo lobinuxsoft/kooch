@@ -342,7 +342,7 @@ impl RenderSettings {
         ShadowSettings {
             page_normal_offset: self.shadow_normal_offset,
             page_march: self.shadow_page_march,
-            page_mesh: self.mesh_shaders,
+            mesh_shaders: self.mesh_shaders,
             page_geometry: self.shadow_page_geometry,
             page_halo: self.shadow_page_halo,
             max_distance: self.shadow_distance,

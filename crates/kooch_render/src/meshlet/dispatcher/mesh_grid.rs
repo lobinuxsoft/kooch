@@ -56,6 +56,39 @@ pub fn mesh_options(
     }
 }
 
+/// Group layout for a mesh shader's visible list: `visible_meshlets`, then the cull's grid.
+pub fn mesh_visible_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let storage = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::MESH,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("mesh_visible_bgl"),
+        entries: &[storage(0), storage(1)],
+    })
+}
+
+/// [`mesh_visible_layout`]'s entries over `cull`, or `None` when it has no grid.
+pub fn mesh_visible_entries(cull: &super::MeshletCull) -> Option<[wgpu::BindGroupEntry<'_>; 2]> {
+    let grid = cull.mesh_args()?;
+    Some([
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: cull.visible_meshlets_buffer().as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: grid.as_entire_binding(),
+        },
+    ])
+}
+
 impl MeshGrid {
     pub(super) fn new(device: &wgpu::Device, count: &wgpu::Buffer) -> Option<Self> {
         if !mesh_ready(device) {

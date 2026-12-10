@@ -49,7 +49,8 @@ pub use debug::{MeshletDebugMode, MeshletLodSettings};
 pub use deferred::{DEFERRED_COLOR_FORMAT, MeshletDeferredShader};
 pub use dispatcher::{
     DrawIndirectArgs, HiZTestParams, MESH_LANES, MESH_ROW, MESH_WALK, MeshletCull,
-    MeshletCullPipelines, chunks_for, mesh_module, mesh_options, mesh_ready,
+    MeshletCullPipelines, chunks_for, mesh_module, mesh_options, mesh_ready, mesh_visible_entries,
+    mesh_visible_layout,
 };
 pub use drawer::MeshletDrawer;
 pub use generated::GeneratedMeshes;

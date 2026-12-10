@@ -156,6 +156,7 @@ impl MeshletRenderStage {
                 self.shadows.insert(pass)
             }
         };
+        shadows.set_mesh(settings.mesh_shaders);
 
         // Binding is idempotent and lives here rather than at allocation: growing the light buffer
         // rebuilds the bind group, and this is the one call site that runs after every possible

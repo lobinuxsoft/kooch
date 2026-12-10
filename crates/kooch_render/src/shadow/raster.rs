@@ -46,24 +46,23 @@ pub struct ShadowRasterizer {
     pipeline_alpha: wgpu::RenderPipeline,
     /// This frame's coverage, when any transparent material casts by alpha.
     alpha: Option<wgpu::BindGroup>,
+    /// The same casters as a mesh shader (#2134), where the device has one.
+    mesh: Option<mesh::ShadowMesh>,
     /// Whether the pipeline clamps depth instead of clipping it. When it
     /// does, a cascade needs no near-plane margin at all.
     unclipped_depth: bool,
     cascade_bgl: wgpu::BindGroupLayout,
     visible_bgl: wgpu::BindGroupLayout,
     instances_bgl: wgpu::BindGroupLayout,
-    /// One matrix per cascade, in one buffer addressed by dynamic
-    /// offset. Four small buffers would be four bind groups; this is one
-    /// bind group and an offset per pass.
+    /// One matrix per cascade in one buffer, so one bind group and a dynamic offset per pass.
     cascade_buffer: wgpu::Buffer,
     cascade_stride: u64,
 }
 
 impl ShadowRasterizer {
     pub fn new(device: &wgpu::Device, meshlet_bgl: &wgpu::BindGroupLayout) -> Self {
-        // Clamp depth rather than clip it, so an occluder nearer the light than the cascade's near
-        // plane is still recorded at the near plane instead of vanishing. That is what lets the
-        // depth range hug the slice — see `build_cascades`.
+        // Clamp depth rather than clip it, so an occluder nearer the light than the near plane is
+        // recorded there instead of vanishing: the depth range hugs the slice (`build_cascades`).
         let unclipped_depth = device
             .features()
             .contains(wgpu::Features::DEPTH_CLIP_CONTROL);
@@ -76,7 +75,7 @@ impl ShadowRasterizer {
             label: Some("shadow_cascade_bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | crate::meshlet::mesh_stage(device),
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
@@ -87,7 +86,7 @@ impl ShadowRasterizer {
         });
         let storage_vertex = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX,
+            visibility: wgpu::ShaderStages::VERTEX | crate::meshlet::mesh_stage(device),
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
@@ -127,16 +126,29 @@ impl ShadowRasterizer {
             ],
             immediate_size: 0,
         });
+        let alpha_source = format!(
+            "{SHADER_SOURCE}\n{}\n{ALPHA_SOURCE}",
+            super::shadow_alpha_shader(4)
+        );
         let alpha_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow_depth_alpha_shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{SHADER_SOURCE}\n{}\n{ALPHA_SOURCE}",
-                    super::shadow_alpha_shader(4)
-                )
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(alpha_source.as_str().into()),
         });
+        let primitive = wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            // Back-face culling, the same as the main pass.
+            cull_mode: Some(wgpu::Face::Back),
+            unclipped_depth,
+            ..Default::default()
+        };
+        // Reversed-Z; the bias lives in the shading pass, in world space, as Bevy 0.19 does.
+        let depth_stencil = wgpu::DepthStencilState {
+            format: SHADOW_DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: DEPTH_BIAS,
+        };
         let build =
             |label, layout: &wgpu::PipelineLayout, module, vertex, fragment: Option<&str>| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -156,23 +168,8 @@ impl ShadowRasterizer {
                         targets: &[],
                         compilation_options: Default::default(),
                     }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        // Back-face culling, the same as the main pass.
-                        cull_mode: Some(wgpu::Face::Back),
-                        unclipped_depth,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: SHADOW_DEPTH_FORMAT,
-                        depth_write_enabled: Some(true),
-                        // Reversed-Z, like every other depth test in the engine.
-                        depth_compare: Some(wgpu::CompareFunction::Greater),
-                        stencil: wgpu::StencilState::default(),
-                        // None: the bias lives in the shading pass, in world
-                        // space, the way Bevy 0.19 does it. See `DEPTH_BIAS`.
-                        bias: DEPTH_BIAS,
-                    }),
+                    primitive,
+                    depth_stencil: Some(depth_stencil.clone()),
                     multisample: wgpu::MultisampleState::default(),
                     multiview_mask: None,
                     cache: None,
@@ -185,6 +182,13 @@ impl ShadowRasterizer {
             &alpha_shader,
             "vs_shadow_alpha",
             Some("fs_shadow_alpha"),
+        );
+        let mesh = mesh::shadow_mesh(
+            device,
+            &alpha_source,
+            [&cascade_bgl, meshlet_bgl, &instances_bgl, &alpha_bgl],
+            primitive,
+            depth_stencil,
         );
 
         let align = device.limits().min_uniform_buffer_offset_alignment as u64;
@@ -203,6 +207,7 @@ impl ShadowRasterizer {
             pipeline,
             pipeline_alpha,
             alpha: None,
+            mesh,
             unclipped_depth,
             cascade_bgl,
             visible_bgl,
@@ -349,7 +354,7 @@ impl ShadowRasterizer {
             pass.set_bind_group(1, meshlet_bg, &[]);
             pass.set_bind_group(2, &visible_bg, &[]);
             pass.set_bind_group(3, &instances_bg, &[]);
-            pass.draw_indirect(cull.indirect_args_buffer(), 0);
+            self.draw_casters(device, &mut pass, cull);
         }
     }
 
@@ -405,9 +410,7 @@ impl ShadowRasterizer {
             }],
         });
 
-        // Every cull, then every draw — the same reason the cascades do
-        // it: a draw reads the survivor list the next cull writes, so
-        // interleaving puts a barrier between each pair.
+        // Every cull, then every draw, as the cascades do: interleaving puts a barrier between each.
         for (slot, spot) in spots.iter().enumerate() {
             let cull = atlas.spot_cull(slot);
             // The light's own position, and here it is the real eye of a real perspective rather
@@ -468,7 +471,7 @@ impl ShadowRasterizer {
             pass.set_bind_group(1, meshlet_bg, &[]);
             pass.set_bind_group(2, &visible_bg, &[]);
             pass.set_bind_group(3, &instances_bg, &[]);
-            pass.draw_indirect(cull.indirect_args_buffer(), 0);
+            self.draw_casters(device, &mut pass, cull);
         }
     }
 
@@ -565,9 +568,7 @@ impl ShadowRasterizer {
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: cubes.face_view(*slot, face),
                         depth_ops: Some(wgpu::Operations {
-                            // Reversed-Z: 0 is far, so an empty face
-                            // reads as "nothing between here and the
-                            // light" rather than as a wall.
+                            // Reversed-Z: 0 is far, so an empty face reads as unoccluded.
                             load: wgpu::LoadOp::Clear(0.0),
                             store: wgpu::StoreOp::Store,
                         }),
@@ -582,7 +583,7 @@ impl ShadowRasterizer {
                 pass.set_bind_group(1, meshlet_bg, &[]);
                 pass.set_bind_group(2, &visible_bg, &[]);
                 pass.set_bind_group(3, &instances_bg, &[]);
-                pass.draw_indirect(cull.indirect_args_buffer(), 0);
+                self.draw_casters(device, &mut pass, cull);
             }
         }
     }
@@ -593,5 +594,6 @@ impl ShadowRasterizer {
     }
 }
 
+mod mesh;
 #[cfg(test)]
 mod tests;

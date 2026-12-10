@@ -24,20 +24,7 @@ pub(super) fn vbuf64_mesh(
         return None;
     }
     let module = crate::meshlet::mesh_module(device, "meshlet_vbuf64_mesh", source, MESH);
-    let storage = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::MESH,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let visible_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("meshlet_vbuf64_mesh_visible_bgl"),
-        entries: &[storage(0), storage(1)],
-    });
+    let visible_bgl = crate::meshlet::mesh_visible_layout(device);
     let [camera, meshlets, instances, target, density] = layouts;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("meshlet_vbuf64_mesh_layout"),
@@ -103,7 +90,9 @@ impl Vbuf64Mesh {
         pass: &mut wgpu::RenderPass<'_>,
         cull: &MeshletCull,
     ) -> bool {
-        let Some(grid) = cull.mesh_args() else {
+        let (Some(grid), Some(entries)) =
+            (cull.mesh_args(), crate::meshlet::mesh_visible_entries(cull))
+        else {
             return false;
         };
         let visible = kept.get(
@@ -111,16 +100,7 @@ impl Vbuf64Mesh {
             &wgpu::BindGroupDescriptor {
                 label: Some("meshlet_vbuf64_mesh_visible_bg"),
                 layout: &self.visible_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: cull.visible_meshlets_buffer().as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: grid.as_entire_binding(),
-                    },
-                ],
+                entries: &entries,
             },
         );
         pass.set_pipeline(&self.pipeline);

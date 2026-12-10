@@ -137,7 +137,7 @@ fn page_settings(resources: &Resources) -> PageSettings {
         softness: shadows.page_softness,
         normal_offset: shadows.page_normal_offset,
         march: shadows.page_march,
-        mesh: shadows.page_mesh,
+        mesh: shadows.mesh_shaders,
         geometry: shadows.page_geometry,
         halo: shadows.page_halo,
         min_pixels: shadows.page_min_pixels,
