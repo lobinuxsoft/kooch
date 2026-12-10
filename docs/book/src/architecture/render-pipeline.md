@@ -192,7 +192,7 @@ Every meshlet raster is an instanced draw: one instance per visible
 `(instance, meshlet)` pair and `3 × 124` vertex invocations, each corner
 re-running the whole vertex fetch and transform, and a short meshlet's
 tail spent on degenerate vertices. `mesh_shaders` in `.rendersettings`
-(Geometry, off) swaps them for hardware mesh shaders. One 128-lane
+(Geometry, on by default) swaps them for hardware mesh shaders. One 128-lane
 workgroup per pair places each vertex once and emits exactly the
 meshlet's triangles.
 
@@ -209,7 +209,11 @@ meshlet's triangles.
 - **Where it works:** Vulkan with `VK_EXT_mesh_shader` (wgpu's
   `EXPERIMENTAL_MESH_SHADER`). It is never requested on a CPU adapter:
   llvmpipe advertises the extension and fails on naga's output.
-  Elsewhere the switch does nothing.
+  Elsewhere the instanced draws run, whatever the switch says.
+- **Why both paths stay:** the instanced raster is the fallback until
+  mesh shaders leave wgpu's experimental set or reach 60% of the
+  hardware market (Vega/Iris Xe laptops, Pascal, RDNA1 and llvmpipe
+  lack them).
 - **The grid:** each cull turns its survivor count into a dispatch
   grid, in rows of 65535 workgroups, the per-dimension minimum Vulkan
   guarantees. The count itself rides along so the last row stops at it.

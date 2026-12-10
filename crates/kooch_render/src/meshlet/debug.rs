@@ -119,7 +119,7 @@ impl Default for MeshletLodSettings {
             // hides is a judgement and ships off.
             min_screen_pixels: 0.0,
             two_level: true,
-            mesh_shaders: false,
+            mesh_shaders: true,
         }
     }
 }

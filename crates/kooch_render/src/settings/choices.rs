@@ -185,6 +185,12 @@ pub(super) fn default_meshlet_two_level() -> bool {
     true
 }
 
+/// On: the feature gate already falls back to the instanced raster where the GPU lacks mesh
+/// shaders (#2134, measured on the OneXFly).
+pub(super) fn default_mesh_shaders() -> bool {
+    true
+}
+
 /// 🔴 Zero, because turning it on is a behaviour change and nothing has
 /// measured what it costs. A threshold chosen from a whiteboard is how
 /// `DEFAULT_PAGES` came to sit at half of Epic's for a year.

@@ -141,9 +141,9 @@ pub struct RenderSettings {
     #[serde(default = "default_meshlet_two_level")]
     #[reflect(group = "Geometry")]
     pub meshlet_two_level: bool,
-    /// Rasterise every meshlet pass (geometry, masked, transparent, shadows) with hardware mesh
-    /// shaders where the GPU has them (#2134). Experimental; without the feature it does nothing.
-    #[serde(default)]
+    /// Rasterise the meshlet passes (geometry, masked, shadows) with hardware mesh shaders where the
+    /// GPU has them (#2134); without the feature the instanced raster runs instead.
+    #[serde(default = "default_mesh_shaders")]
     #[reflect(group = "Geometry")]
     pub mesh_shaders: bool,
     /// How far a local light may cast shadow pages from, in multiples of its OWN range. The light
@@ -271,7 +271,7 @@ impl Default for RenderSettings {
             meshlet_lod_error: default_meshlet_lod_error(),
             meshlet_min_pixels: default_meshlet_min_pixels(),
             meshlet_two_level: default_meshlet_two_level(),
-            mesh_shaders: false,
+            mesh_shaders: default_mesh_shaders(),
             aperture_f_stops: default_aperture(),
             shutter_speed_s: default_shutter(),
             sensitivity_iso: default_iso(),

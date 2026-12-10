@@ -95,7 +95,7 @@ impl Default for ShadowSettings {
             // 🔴 OFF. It replaces the reader every shipped frame goes through and it costs rays
             // times steps of lookups against the box's taps.
             page_march: false,
-            mesh_shaders: false,
+            mesh_shaders: true,
             // Off: the shape is new and what it costs on a real scene
             // is a measurement nobody has taken. The pairs are the same
             // pairs either way, so nothing is lost by measuring first.
