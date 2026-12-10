@@ -133,8 +133,10 @@ pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
         && info.backend == wgpu::Backend::Vulkan
         && info.device_type != wgpu::DeviceType::Cpu
     {
+        tracing::info!("mesh shader feature available — the mesh_shaders setting can take effect");
         mesh
     } else {
+        tracing::info!(backend = ?info.backend, "mesh shader feature unavailable — mesh_shaders is ignored");
         wgpu::Features::empty()
     }
 }
