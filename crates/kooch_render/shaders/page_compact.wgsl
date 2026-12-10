@@ -330,7 +330,14 @@ fn cs_draw_args() {
     draw_args[5] = min(atomicLoad(&dirty[0]), arrayLength(&dirty) - 1u);
     draw_args[6] = 0u;
     draw_args[7] = 0u;
+    // The mesh path's grid (#2134): one workgroup per pair, in rows of `PAGE_MESH_ROW`.
+    draw_args[8] = min(pairs, PAGE_MESH_ROW);
+    draw_args[9] = (pairs + PAGE_MESH_ROW - 1u) / PAGE_MESH_ROW;
+    draw_args[10] = 1u;
 }
+
+// Mirrors `PAGE_MESH_ROW` in `page_mesh.wgsl`.
+const PAGE_MESH_ROW: u32 = 65535u;
 
 /// Fills `PAGE_LOD` for every page of the sun's clipmap: how many levels up the first READABLE page
 /// covering the same world position sits.

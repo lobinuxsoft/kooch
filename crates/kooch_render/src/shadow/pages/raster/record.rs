@@ -348,17 +348,31 @@ impl PageRasterizer {
             pass.set_pipeline(&self.page_clear);
             pass.set_bind_group(0, &bound.clear, &[layer_offset]);
             pass.draw_indirect(&self.draw_args, 16);
-            match alpha {
-                Some(alpha) => {
-                    pass.set_pipeline(&self.depth_alpha);
-                    pass.set_bind_group(3, alpha, &[]);
-                }
-                None => pass.set_pipeline(&self.depth),
-            }
             pass.set_bind_group(0, &bound.depth, &[layer_offset]);
             pass.set_bind_group(1, meshlet_bg, &[]);
             pass.set_bind_group(2, &bound.instances, &[]);
-            pass.draw_indirect(&self.draw_args, 0);
+            match (self.mesh.as_ref().filter(|m| m.on), alpha) {
+                (Some(mesh), alpha) => {
+                    match alpha {
+                        Some(alpha) => {
+                            pass.set_pipeline(&mesh.alpha);
+                            pass.set_bind_group(3, alpha, &[]);
+                        }
+                        None => pass.set_pipeline(&mesh.pipeline),
+                    }
+                    pass.set_bind_group(4, &mesh.args, &[]);
+                    pass.draw_mesh_tasks_indirect(&self.draw_args, mesh::MESH_ARGS);
+                }
+                (None, Some(alpha)) => {
+                    pass.set_pipeline(&self.depth_alpha);
+                    pass.set_bind_group(3, alpha, &[]);
+                    pass.draw_indirect(&self.draw_args, 0);
+                }
+                (None, None) => {
+                    pass.set_pipeline(&self.depth);
+                    pass.draw_indirect(&self.draw_args, 0);
+                }
+            }
         }
         close(track, depth_query, encoder);
 

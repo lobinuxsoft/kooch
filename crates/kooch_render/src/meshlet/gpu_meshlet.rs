@@ -93,16 +93,28 @@ pub mod binding {
     pub const TERRAIN_MESHLETS: u32 = 7;
 }
 
-/// Builds the bind group layout that future compute / mesh shaders
-/// consume. Visibility set to compute + vertex so both culling and
-/// rasterization stages can read the same layout.
+/// The mesh stage where the device has one (#2134). A layout naming `MESH` without the feature is
+/// rejected, and one without it cannot bind to the shadow pages' mesh pipeline.
+pub fn mesh_stage(device: &wgpu::Device) -> wgpu::ShaderStages {
+    if device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER)
+    {
+        wgpu::ShaderStages::MESH
+    } else {
+        wgpu::ShaderStages::empty()
+    }
+}
+
+/// The layout the cull, the raster stages and the shadow pages' mesh shader all read.
 pub fn meshlet_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entries: [wgpu::BindGroupLayoutEntry; 8] =
         std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
             binding: binding as u32,
             visibility: wgpu::ShaderStages::COMPUTE
                 | wgpu::ShaderStages::VERTEX
-                | wgpu::ShaderStages::FRAGMENT,
+                | wgpu::ShaderStages::FRAGMENT
+                | mesh_stage(device),
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,

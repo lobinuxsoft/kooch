@@ -54,8 +54,8 @@ pub use drawer::MeshletDrawer;
 pub use generated::GeneratedMeshes;
 pub use gpu_meshes::{GpuMeshes, GpuRegion, PoolBuffers, PoolUsage, RegionAsk};
 pub use gpu_meshlet::{
-    GpuMeshletMesh, PoolBinding, PoolKeys, binding, meshlet_bind_group, meshlet_bind_group_layout,
-    pool_meshlet_bind_group,
+    GpuMeshletMesh, PoolBinding, PoolKeys, binding, mesh_stage, meshlet_bind_group,
+    meshlet_bind_group_layout, pool_meshlet_bind_group,
 };
 pub use gpu_timers::MeshletGpuTimers;
 pub use loader::MeshletMeshLoader;

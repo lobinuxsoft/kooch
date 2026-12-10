@@ -270,6 +270,7 @@ impl MeshletRenderStage {
         raster.set_origin(settings.origin);
         raster.set_softness(settings.softness);
         raster.set_march(settings.march);
+        raster.set_mesh(settings.mesh);
         raster.set_geometry(settings.geometry);
         // The step is a share of the TEXEL, and density makes a texel `100 / density` pixels wide:
         // at Quarter the pixel-sized step left speckle on every rough slope (#2008).

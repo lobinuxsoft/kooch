@@ -29,6 +29,8 @@ struct PageSettings {
     /// The coverage gate (#944). See `ShadowSettings::page_min_pixels`.
     /// Whether the shading marches the atlas (#1017).
     march: bool,
+    /// Whether the depth pass runs as a mesh shader (#2134).
+    mesh: bool,
     /// Whether the expansion runs from the geometry (#1022).
     geometry: bool,
     /// How far, in pages, a receiver dilates its request (#1022).
@@ -135,6 +137,7 @@ fn page_settings(resources: &Resources) -> PageSettings {
         softness: shadows.page_softness,
         normal_offset: shadows.page_normal_offset,
         march: shadows.page_march,
+        mesh: shadows.page_mesh,
         geometry: shadows.page_geometry,
         halo: shadows.page_halo,
         min_pixels: shadows.page_min_pixels,

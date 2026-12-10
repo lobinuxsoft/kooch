@@ -114,7 +114,9 @@ impl PageRasterizer {
         let expand_bgl = expand_layout(device);
         let storage_bgl = storage_layout(
             device,
-            wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX,
+            wgpu::ShaderStages::COMPUTE
+                | wgpu::ShaderStages::VERTEX
+                | crate::meshlet::mesh_stage(device),
         );
         let meshlets_bgl = meshlets_layout(device);
         let expand_pipeline_layout =
@@ -188,6 +190,28 @@ impl PageRasterizer {
             clipped,
             unclipped,
         );
+
+        let draw_args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("page_raster_draw_args"),
+            // Two draws, the pairs and one quad per dirty page, then the mesh path's grid.
+            size: mesh::MESH_ARGS + 16,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mesh = (max_triangles_per_meshlet <= 128)
+            .then(|| {
+                mesh::page_mesh(
+                    device,
+                    &depth_source,
+                    [&depth_bgl, meshlet_bgl, &storage_bgl],
+                    &draw_args,
+                    unclipped,
+                )
+            })
+            .flatten();
 
         let clear_bgl = clear_layout(device);
         let clear_pipeline_layout =
@@ -276,13 +300,7 @@ impl PageRasterizer {
                 usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            draw_args: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("page_raster_draw_args"),
-                // Two draws: the pairs, then one quad per dirty page.
-                size: 32,
-                usage: storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
+            draw_args,
             pairs: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_pairs"),
                 size: PAIR_CAPACITY as u64 * PAIR_BYTES,
@@ -357,6 +375,7 @@ impl PageRasterizer {
             depth_bgl,
             depth,
             depth_alpha,
+            mesh,
             invalidate,
             invalidate_bgl,
             page_clear,

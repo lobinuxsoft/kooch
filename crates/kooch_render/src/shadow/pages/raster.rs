@@ -239,11 +239,11 @@ pub struct PageRasterizer {
     depth: wgpu::RenderPipeline,
     /// The same, dropping what a transparent caster's coverage does not reach (#1224).
     depth_alpha: wgpu::RenderPipeline,
+    /// The same depth as a mesh shader (#2134), where the device has one.
+    mesh: Option<mesh::PageMesh>,
     invalidate: wgpu::ComputePipeline,
     invalidate_bgl: wgpu::BindGroupLayout,
-    /// One quad per dirty page at far depth, depth test `Always` —
-    /// the per-page replacement for the whole-layer clear the cache
-    /// retired.
+    /// One quad per dirty page at far depth, depth test `Always`: the cache retired the layer clear.
     page_clear: wgpu::RenderPipeline,
     clear_bgl: wgpu::BindGroupLayout,
 
@@ -577,6 +577,7 @@ impl PageRasterizer {
 }
 
 mod alpha;
+mod mesh;
 
 use super::{lamp_cull, mark, pyramid};
 #[cfg(test)]
@@ -595,6 +596,5 @@ mod new;
 mod readback;
 mod record;
 mod state;
-
 #[cfg(test)]
 mod tests;

@@ -153,7 +153,7 @@ pub(super) fn expand_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 pub(super) fn depth_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let v = wgpu::ShaderStages::VERTEX;
+    let v = wgpu::ShaderStages::VERTEX | crate::meshlet::mesh_stage(device);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("page_depth_bgl"),
         entries: &[

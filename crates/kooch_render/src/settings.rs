@@ -98,6 +98,11 @@ pub struct RenderSettings {
     #[serde(default)]
     #[reflect(group = "Shadows: virtual pages", shown_when = PAGES_ON)]
     pub shadow_page_march: bool,
+    /// Rasterise the pages with hardware mesh shaders where the GPU has them (#2134). Experimental:
+    /// on for measuring against the instanced draw; without the feature it does nothing.
+    #[serde(default)]
+    #[reflect(group = "Shadows: virtual pages", shown_when = PAGES_ON)]
+    pub shadow_page_mesh: bool,
     /// Runs the expansion from the GEOMETRY: one thread per surviving meshlet, descending the page
     /// pyramid to the pages it lands in, instead of pairing every listed page against every
     /// survivor (#1022).
@@ -259,6 +264,7 @@ impl Default for RenderSettings {
         Self {
             shadow_normal_offset: default_shadow_normal_offset(),
             shadow_page_march: false,
+            shadow_page_mesh: false,
             shadow_page_geometry: default_shadow_page_geometry(),
             shadow_page_halo: default_shadow_page_halo(),
             shadow_clipmap_levels: default_shadow_clipmap_levels(),
@@ -335,6 +341,7 @@ impl RenderSettings {
         ShadowSettings {
             page_normal_offset: self.shadow_normal_offset,
             page_march: self.shadow_page_march,
+            page_mesh: self.shadow_page_mesh,
             page_geometry: self.shadow_page_geometry,
             page_halo: self.shadow_page_halo,
             max_distance: self.shadow_distance,

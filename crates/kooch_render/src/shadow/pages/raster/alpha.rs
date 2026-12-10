@@ -3,7 +3,7 @@
 
 use super::{PAGE_DEPTH_FORMAT, PAGE_FRONT_FACE};
 
-const FRAGMENT: &str = include_str!("../../../../shaders/page_depth_alpha.wgsl");
+pub(super) const FRAGMENT: &str = include_str!("../../../../shaders/page_depth_alpha.wgsl");
 
 /// The page vertex stage's options: the shader pancakes the sun's depth itself only where the
 /// pipeline cannot clamp it (#2135).
