@@ -7,6 +7,9 @@ use crate::component::Component;
 #[allow(unused_imports)]
 use crate::Reflect;
 
+/// A bulb's size, so a new lamp's shadow has a penumbra (#2124).
+pub const DEFAULT_RADIUS: f32 = 0.05;
+
 /// Omnidirectional point light source.
 #[derive(Debug, Clone, Copy, Reflect)]
 #[reflect(category = "Rendering")]
@@ -19,7 +22,8 @@ pub struct PointLight {
     pub intensity: f32,
     /// Distance at which the light reaches exactly zero, in world units.
     pub range: f32,
-    /// Radius of the emitting sphere, in world units. `0` is a mathematical point.
+    /// Radius of the emitting sphere, in world units: it widens the highlight and the shadow's
+    /// penumbra (#2124). `0` is a mathematical point, with a hard shadow.
     pub radius: f32,
     /// Whether this light casts shadows.
     pub cast_shadows: bool,
@@ -42,7 +46,7 @@ impl Default for PointLight {
             color: Vec3::ONE,
             intensity: crate::light_consts::lumens::ROOM_LIGHT_NO_GI,
             range: 10.0,
-            radius: 0.0,
+            radius: DEFAULT_RADIUS,
             cast_shadows: true,
             contact_shadows: false,
             layers: u32::MAX,
