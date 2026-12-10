@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use cssparser::{ParseError, Parser, ParserInput, Token};
+use cssparser::{ParseError, Parser, Token};
 
 /// Deep enough for a theme built on a theme; a cycle stops here instead of overflowing.
 const MAX_DEPTH: u32 = 8;
@@ -19,15 +19,14 @@ fn substitute_at(text: &str, vars: &HashMap<String, String>, depth: u32) -> Resu
     if depth > MAX_DEPTH {
         return Err("var() nests too deep, or refers to itself".to_owned());
     }
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     let mut out = String::with_capacity(text.len());
     write_tokens(&mut parser, vars, depth, &mut out)?;
     Ok(out)
 }
 
 fn write_tokens<'i>(
-    parser: &mut Parser<'i, '_>,
+    parser: &mut Parser<'i>,
     vars: &HashMap<String, String>,
     depth: u32,
     out: &mut String,
@@ -39,7 +38,7 @@ fn write_tokens<'i>(
         };
         match token {
             Token::Function(name) if name.eq_ignore_ascii_case("var") => {
-                let var: Result<String, ParseError<'i, ()>> =
+                let var: Result<String, ParseError<()>> =
                     parser.parse_nested_block(|inner| Ok(inner.expect_ident()?.to_string()));
                 let var = var.map_err(|_| "var() takes one --name".to_owned())?;
                 let value = vars
@@ -50,10 +49,9 @@ fn write_tokens<'i>(
             Token::Function(name) => {
                 out.push_str(&name);
                 out.push('(');
-                let inner: Result<(), ParseError<'i, String>> =
-                    parser.parse_nested_block(|inner| {
-                        write_tokens(inner, vars, depth, out).map_err(|m| inner.new_custom_error(m))
-                    });
+                let inner: Result<(), ParseError<String>> = parser.parse_nested_block(|inner| {
+                    write_tokens(inner, vars, depth, out).map_err(|m| ParseError::custom(m))
+                });
                 inner.map_err(message)?;
                 out.push(')');
             }
@@ -68,8 +66,7 @@ fn write_tokens<'i>(
 
 /// The space-separated parts of a value; a function call is one part.
 pub(super) fn components(text: &str) -> Vec<String> {
-    let mut input = ParserInput::new(text);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(text);
     let mut parts = Vec::new();
     loop {
         let start = parser.position();
@@ -89,23 +86,23 @@ pub(super) fn components(text: &str) -> Vec<String> {
     }
 }
 
-fn skip_block(parser: &mut Parser<'_, '_>) {
-    let _: Result<(), ParseError<'_, ()>> = parser.parse_nested_block(|inner| {
+fn skip_block(parser: &mut Parser<'_>) {
+    let _: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
         while inner.next().is_ok() {}
         Ok(())
     });
 }
 
-pub(super) fn message(error: ParseError<'_, String>) -> String {
-    use cssparser::{BasicParseErrorKind, ParseErrorKind, ToCss};
+pub(super) fn message(error: ParseError<String>) -> String {
+    use cssparser::{BasicParseErrorKind, ParseErrorKind};
     match error.kind {
         ParseErrorKind::Custom(message) => message,
-        ParseErrorKind::Basic(BasicParseErrorKind::UnexpectedToken(token)) => {
-            format!("unexpected `{}`", token.to_css_string())
+        ParseErrorKind::Basic(BasicParseErrorKind::UnexpectedToken) => {
+            "unexpected token".to_owned()
         }
         ParseErrorKind::Basic(BasicParseErrorKind::EndOfInput) => "unexpected end".to_owned(),
-        ParseErrorKind::Basic(BasicParseErrorKind::AtRuleInvalid(name)) => {
-            format!("`@{name}` is not supported")
+        ParseErrorKind::Basic(BasicParseErrorKind::AtRuleInvalid) => {
+            "@ rule not supported".to_owned()
         }
         ParseErrorKind::Basic(_) => "invalid rule".to_owned(),
     }

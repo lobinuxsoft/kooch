@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
+    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation, StyleSheetParser,
     Token,
 };
@@ -105,8 +105,7 @@ impl UiStyleSheet {
 
     pub fn parse_inline(text: &str) -> Vec<Declaration> {
         let vars = HashMap::new();
-        let mut input = ParserInput::new(text);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(text);
         let mut body = Body { vars: &vars };
         RuleBodyParser::new(&mut parser, &mut body)
             .filter_map(Result::ok)
@@ -118,8 +117,7 @@ impl UiStyleSheet {
         // Two passes: a `var()` may come before the `:root` that sets it.
         let vars = variables(source);
         let mut sheet = Self::default();
-        let mut input = ParserInput::new(source);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(source);
         let mut rules = Rules {
             vars: &vars,
             warnings: Vec::new(),
@@ -129,7 +127,7 @@ impl UiStyleSheet {
             match item {
                 Ok(rule) if !rule.declarations.is_empty() => sheet.rules.push(rule),
                 Ok(_) => {}
-                Err((error, _)) => skipped.push(warning(error)),
+                Err(failed) => skipped.push(warning(failed)),
             }
         }
         sheet.warnings = rules.warnings;
@@ -139,12 +137,19 @@ impl UiStyleSheet {
     }
 }
 
-fn warning(error: ParseError<'_, String>) -> StyleWarning {
-    let SourceLocation { line, column } = error.location;
+/// cssparser 0.38 stores neither the token nor the position in the error: both come from the rule
+/// the iterator hands back with it.
+fn warning((error, text, at): (ParseError<String>, &str, SourceLocation)) -> StyleWarning {
+    let basic = matches!(error.kind, cssparser::ParseErrorKind::Basic(_));
+    let mut message = message(error);
+    if let Some(near) = text.split_whitespace().next().filter(|_| basic) {
+        let near: String = near.chars().take(32).collect();
+        message = format!("{message} near `{near}`");
+    }
     StyleWarning {
-        line: line + 1,
-        column,
-        message: message(error),
+        line: at.line + 1,
+        column: at.column,
+        message,
     }
 }
 
@@ -158,25 +163,25 @@ impl<'i> QualifiedRuleParser<'i> for Rules<'_> {
     type QualifiedRule = StyleRule;
     type Error = String;
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Vec<Selector>, ParseError<'i, String>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Vec<Selector>, ParseError<String>> {
         input.parse_comma_separated(selector)
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         selectors: Vec<Selector>,
         start: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<StyleRule, ParseError<'i, String>> {
+        input: &mut Parser<'i>,
+    ) -> Result<StyleRule, ParseError<String>> {
         let mut body = Body { vars: self.vars };
         let mut declarations = Vec::new();
         for item in RuleBodyParser::new(input, &mut body) {
             match item {
                 Ok(parsed) => declarations.extend(parsed),
-                Err((error, _)) => self.warnings.push(warning(error)),
+                Err(failed) => self.warnings.push(warning(failed)),
             }
         }
         Ok(StyleRule {
@@ -193,7 +198,7 @@ impl<'i> AtRuleParser<'i> for Rules<'_> {
     type Error = String;
 }
 
-fn selector<'i>(input: &mut Parser<'i, '_>) -> Result<Selector, ParseError<'i, String>> {
+fn selector<'i>(input: &mut Parser<'i>) -> Result<Selector, ParseError<String>> {
     let mut compounds = vec![Compound::default()];
     let mut spaced = false;
     while let Ok(token) = input.next_including_whitespace().cloned() {
@@ -210,7 +215,7 @@ fn selector<'i>(input: &mut Parser<'i, '_>) -> Result<Selector, ParseError<'i, S
         match token {
             Token::Ident(element) if last.is_empty() => {
                 if !ELEMENTS.contains(&element.as_ref()) {
-                    return Err(input.new_custom_error(format!("`{element}` is not an element")));
+                    return Err(ParseError::custom(format!("`{element}` is not an element")));
                 }
                 last.element = Some(element.as_ref().into());
             }
@@ -219,14 +224,14 @@ fn selector<'i>(input: &mut Parser<'i, '_>) -> Result<Selector, ParseError<'i, S
             Token::Colon => {
                 let state = input.expect_ident()?.clone();
                 last.states |= state_bit(&state).ok_or_else(|| {
-                    input.new_custom_error(format!("`:{state}` is not a supported state"))
+                    ParseError::custom(format!("`:{state}` is not a supported state"))
                 })?;
             }
-            token => return Err(input.new_unexpected_token_error(token)),
+            _ => return Err(ParseError::unexpected_token()),
         }
     }
     if compounds.last().is_none_or(Compound::is_empty) {
-        return Err(input.new_custom_error("empty selector".to_owned()));
+        return Err(ParseError::custom("empty selector".to_owned()));
     }
     Ok(Selector(compounds))
 }
@@ -282,12 +287,12 @@ impl<'i> DeclarationParser<'i> for Body<'_> {
     type Declaration = Vec<Declaration>;
     type Error = String;
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _start: &ParserState,
-    ) -> Result<Vec<Declaration>, ParseError<'i, String>> {
+    ) -> Result<Vec<Declaration>, ParseError<String>> {
         let start = input.position();
         while input.next().is_ok() {}
         // Read by `variables` in the first pass.
@@ -295,8 +300,8 @@ impl<'i> DeclarationParser<'i> for Body<'_> {
             return Ok(Vec::new());
         }
         let text = input.slice_from(start).trim();
-        let text = substitute(text, self.vars).map_err(|m| input.new_custom_error(m))?;
-        declaration::parse(&name.to_ascii_lowercase(), &text).map_err(|m| input.new_custom_error(m))
+        let text = substitute(text, self.vars).map_err(|m| ParseError::custom(m))?;
+        declaration::parse(&name.to_ascii_lowercase(), &text).map_err(|m| ParseError::custom(m))
     }
 }
 
@@ -325,8 +330,7 @@ impl<'i> RuleBodyItemParser<'i, Vec<Declaration>, String> for Body<'_> {
 /// `--name: value` from every `:root` rule, the value as written.
 fn variables(source: &str) -> HashMap<String, String> {
     let mut vars = Variables::default();
-    let mut input = ParserInput::new(source);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(source);
     for _ in StyleSheetParser::new(&mut parser, &mut vars) {}
     vars.0
 }
@@ -339,12 +343,9 @@ impl<'i> QualifiedRuleParser<'i> for Variables {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
-        &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<bool, ParseError<'i, ()>> {
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<bool, ParseError<()>> {
         let root = input
-            .try_parse(|input| -> Result<(), ParseError<'i, ()>> {
+            .try_parse(|input| -> Result<(), ParseError<()>> {
                 input.expect_colon()?;
                 input.expect_ident_matching("root")?;
                 Ok(input.expect_exhausted()?)
@@ -354,12 +355,12 @@ impl<'i> QualifiedRuleParser<'i> for Variables {
         Ok(root)
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         root: bool,
         _start: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         if root {
             for _ in RuleBodyParser::new(input, &mut VariableBody(&mut self.0)) {}
         }
@@ -379,12 +380,12 @@ impl<'i> DeclarationParser<'i> for VariableBody<'_> {
     type Declaration = ();
     type Error = ();
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _start: &ParserState,
-    ) -> Result<(), ParseError<'i, ()>> {
+    ) -> Result<(), ParseError<()>> {
         let start = input.position();
         while input.next().is_ok() {}
         if name.starts_with("--") {
