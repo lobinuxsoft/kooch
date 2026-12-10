@@ -13,6 +13,7 @@ use bytemuck::{Pod, Zeroable, bytes_of};
 
 use super::super::ScreenUbo;
 use super::super::shader_cache::ShaderPipelines;
+use super::mesh;
 use super::{ForwardFrame, ForwardList, MESHLET_TRIANGLES, Uniforms};
 use pipelines::{ACCUM_FORMAT, LAYERS_BINDING, Layouts, OVERFLOW_BINDING, REVEAL_FORMAT};
 
@@ -26,6 +27,8 @@ struct DrawArgs {
     instance_count: u32,
     first_vertex: u32,
     first_instance: u32,
+    /// The run's mesh grid (#2134), emptied with the draw.
+    grid: [u32; 4],
 }
 
 #[repr(C)]
@@ -48,6 +51,12 @@ pub(super) struct LayeredPass {
     pub(crate) kept: kooch_core::gpu::KeptGroups,
     layouts: Layouts,
     insert: wgpu::RenderPipeline,
+    /// The mesh-shader variants (#2134); `None`/empty where the device has no mesh shaders.
+    insert_mesh: Option<wgpu::RenderPipeline>,
+    mesh_tails: ShaderPipelines<Option<wgpu::RenderPipeline>>,
+    mesh_clips: ShaderPipelines<Option<wgpu::RenderPipeline>>,
+    /// Whether this frame rasterises with the mesh variants.
+    mesh: bool,
     composite: wgpu::RenderPipeline,
     args_pipeline: wgpu::ComputePipeline,
     tails: ShaderPipelines<wgpu::RenderPipeline>,
@@ -78,6 +87,10 @@ impl LayeredPass {
         Some(Self {
             kept: Default::default(),
             insert: pipelines::insert(device, &layouts, depth_format),
+            insert_mesh: pipelines::insert_mesh(device, &layouts, depth_format, None),
+            mesh_tails: ShaderPipelines::new(BLENDED),
+            mesh_clips: ShaderPipelines::new(BLENDED),
+            mesh: false,
             composite: pipelines::composite(device, &layouts),
             args_pipeline: pipelines::args(device, &layouts),
             tails: ShaderPipelines::new(BLENDED),
@@ -94,7 +107,7 @@ impl LayeredPass {
             args: storage(
                 device,
                 "transparent_args",
-                64 * 16,
+                64 * std::mem::size_of::<DrawArgs>() as u64,
                 wgpu::BufferUsages::INDIRECT,
             ),
             composite_ubo: device.create_buffer(&wgpu::BufferDescriptor {
@@ -111,6 +124,10 @@ impl LayeredPass {
     /// and the sorted pass draws instead of failing validation.
     pub(super) fn fits(&self, device: &wgpu::Device, size: (u32, u32)) -> bool {
         layer_bytes(size) <= device.limits().max_storage_buffer_binding_size as u64
+    }
+
+    pub(super) fn set_mesh(&mut self, on: bool) {
+        self.mesh = on;
     }
 
     pub(super) fn draw(
@@ -142,6 +159,7 @@ impl LayeredPass {
                 instance_count: run.range.end - run.range.start,
                 first_vertex: 0,
                 first_instance: run.range.start,
+                grid: mesh::grid(run.range.end - run.range.start),
             })
             .collect();
         let args_bytes = (args.len() * std::mem::size_of::<DrawArgs>()) as u64;
@@ -251,29 +269,51 @@ impl LayeredPass {
             pass.set_bind_group(2, &materials_bg, &[]);
             pass.set_bind_group(3, &scene_bg, &[]);
             pass.set_bind_group(5, frame.lights_bg, &[]);
+            let mesh_on = self.mesh && self.insert_mesh.is_some();
             let clipped = |material: u32| {
                 let (guid, surface) = frame.materials.slot_surface(material)?;
                 if !surface.masked {
                     return None;
                 }
+                if mesh_on {
+                    return self.mesh_clips.get(guid, surface, false, |surface| {
+                        pipelines::insert_mesh(
+                            device,
+                            &self.layouts,
+                            self.depth_format,
+                            Some(surface),
+                        )
+                    })?;
+                }
                 self.clips.get(guid, surface, false, |surface| {
                     pipelines::clip_insert(device, &self.layouts, self.depth_format, surface)
                 })
             };
+            let shared = match (&self.insert_mesh, mesh_on) {
+                (Some(pipeline), true) => pipeline,
+                _ => &self.insert,
+            };
+            let draw = |pass: &mut wgpu::RenderPass<'_>, range: &std::ops::Range<u32>| {
+                if mesh_on {
+                    mesh::draw_run(pass, range);
+                } else {
+                    pass.draw(0..MESHLET_TRIANGLES * 3, range.clone());
+                }
+            };
             if list.runs.iter().all(|run| clipped(run.material).is_none()) {
-                pass.set_pipeline(&self.insert);
+                pass.set_pipeline(shared);
                 pass.set_bind_group(0, &frame_bg, &[offset(first)]);
                 pass.set_bind_group(4, &first_textures, &[]);
-                pass.draw(0..MESHLET_TRIANGLES * 3, 0..list.entries.len() as u32);
+                draw(&mut pass, &(0..list.entries.len() as u32));
             } else {
                 for run in &list.runs {
                     match clipped(run.material) {
                         Some(pipeline) => pass.set_pipeline(&pipeline),
-                        None => pass.set_pipeline(&self.insert),
+                        None => pass.set_pipeline(shared),
                     }
                     pass.set_bind_group(0, &frame_bg, &[offset(run.material)]);
                     pass.set_bind_group(4, &textures(run.material), &[]);
-                    pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
+                    draw(&mut pass, &run.range);
                 }
             }
         }
@@ -297,7 +337,7 @@ impl LayeredPass {
             });
             pass.set_pipeline(&self.args_pipeline);
             pass.set_bind_group(0, &args_bg, &[]);
-            let slots = (self.args.size() / 16) as u32;
+            let slots = (self.args.size() / std::mem::size_of::<DrawArgs>() as u64) as u32;
             pass.dispatch_workgroups(slots.div_ceil(64), 1, 1);
         }
 
@@ -305,6 +345,7 @@ impl LayeredPass {
         let indirect_offsets = device
             .features()
             .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        let mesh_on = self.mesh && self.layouts.mesh.is_some();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transparent_tail"),
@@ -325,21 +366,31 @@ impl LayeredPass {
                 let Some((guid, surface)) = frame.materials.slot_surface(run.material) else {
                     continue;
                 };
-                let Some(pipeline) = self.tails.get(guid, surface, false, |surface| {
-                    pipelines::tail(device, &self.layouts, self.depth_format, surface)
-                }) else {
+                let pipeline = if mesh_on {
+                    self.mesh_tails
+                        .get(guid, surface, false, |surface| {
+                            pipelines::tail_mesh(device, &self.layouts, self.depth_format, surface)
+                        })
+                        .flatten()
+                } else {
+                    self.tails.get(guid, surface, false, |surface| {
+                        pipelines::tail(device, &self.layouts, self.depth_format, surface)
+                    })
+                };
+                let Some(pipeline) = pipeline else {
                     continue;
                 };
                 pass.set_pipeline(&pipeline);
                 pass.set_bind_group(0, &frame_bg, &[offset(run.material)]);
                 pass.set_bind_group(4, &textures(run.material), &[]);
+                let args_at = (index * std::mem::size_of::<DrawArgs>()) as u64;
                 // A device that cannot start an indirect draw past instance 0 draws the run
                 // directly, overflow or not.
-                if indirect_offsets {
-                    pass.draw_indirect(
-                        &self.args,
-                        (index * std::mem::size_of::<DrawArgs>()) as u64,
-                    );
+                if mesh_on {
+                    mesh::set_run(&mut pass, &run.range);
+                    pass.draw_mesh_tasks_indirect(&self.args, args_at + 16);
+                } else if indirect_offsets {
+                    pass.draw_indirect(&self.args, args_at);
                 } else {
                     pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
                 }

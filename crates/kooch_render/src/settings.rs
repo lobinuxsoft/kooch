@@ -141,7 +141,7 @@ pub struct RenderSettings {
     #[serde(default = "default_meshlet_two_level")]
     #[reflect(group = "Geometry")]
     pub meshlet_two_level: bool,
-    /// Rasterise the meshlet passes (geometry, masked, shadows) with hardware mesh shaders where the
+    /// Rasterise the meshlet passes (geometry, masked, transparent, shadows) with hardware mesh shaders where the
     /// GPU has them (#2134); without the feature the instanced raster runs instead.
     #[serde(default = "default_mesh_shaders")]
     #[reflect(group = "Geometry")]

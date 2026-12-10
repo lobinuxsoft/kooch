@@ -7,6 +7,11 @@
 
 @fragment
 fn fs_insert(in: ForwardOut) {
+    insert_body(in);
+}
+
+// The body, so the mesh path's entry (`transparent_mesh.wgsl`) runs the same insertion.
+fn insert_body(in: ForwardOut) {
     if (opaque_covers(in.position) || !transparent_keeps(in)) {
         return;
     }

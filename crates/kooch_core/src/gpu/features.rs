@@ -134,7 +134,8 @@ pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
         && info.device_type != wgpu::DeviceType::Cpu
     {
         tracing::info!("mesh shader feature available — the mesh_shaders setting can take effect");
-        mesh
+        // The transparent mesh passes hand each run's first slot over in the immediates.
+        mesh | (adapter.features() & wgpu::Features::IMMEDIATES)
     } else {
         tracing::info!(backend = ?info.backend, "mesh shader feature unavailable — mesh_shaders is ignored");
         wgpu::Features::empty()

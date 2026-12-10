@@ -197,15 +197,18 @@ workgroup per pair places each vertex once and emits exactly the
 meshlet's triangles.
 
 - **What runs it:** the R64 visibility raster, the masked bins (R64),
-  the cascade, spot and point shadows, and the shadow pages. Each reads
-  the same lists as its instanced draw, so toggling compares the two
-  frame against frame on the same GPU scopes.
+  the cascade, spot and point shadows, the shadow pages and the
+  transparent passes (layered insert, clip and tail, and the sorted
+  fallback). Each reads the same lists as its instanced draw, so
+  toggling compares the two frame against frame on the same GPU scopes.
+- **Transparent runs:** a mesh dispatch has no first instance, so each
+  run's first slot and length ride in the immediates
+  (`Features::IMMEDIATES`, push constants on Vulkan). The tail's
+  overflow-gated draw carries a mesh grid beside its instanced args,
+  emptied by the same pass.
 - **What does not:**
   - The R32 path stays instanced: its devices lack the 64-bit atomics
     that every mesh-shader GPU has.
-  - Transparent surfaces stay instanced: their draws start at a run's
-    first instance, which a mesh dispatch cannot express, and they are
-    a handful of meshlets.
 - **Where it works:** Vulkan with `VK_EXT_mesh_shader` (wgpu's
   `EXPERIMENTAL_MESH_SHADER`). It is never requested on a CPU adapter:
   llvmpipe advertises the extension and fails on naga's output.

@@ -8,6 +8,7 @@
 
 mod layered;
 mod list;
+mod mesh;
 
 use crate::meshlet::vbuf64_stage::shader_cache::BLENDED;
 use bytemuck::bytes_of;
@@ -142,6 +143,14 @@ impl ForwardPass {
         }
     }
 
+    /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
+    pub(super) fn set_mesh(&mut self, on: bool) {
+        self.sorted.mesh = on;
+        if let Some(layered) = self.layered.as_mut() {
+            layered.set_mesh(on);
+        }
+    }
+
     /// Draws `list` over the frame. Costs nothing when it is empty: no buffer written, no pass.
     pub(super) fn draw(
         &mut self,
@@ -180,6 +189,10 @@ struct SortedPass {
     /// The two-pass frame's groups, except the scene: its vertex stage reads the list too.
     layout: wgpu::PipelineLayout,
     scene_bgl: wgpu::BindGroupLayout,
+    /// The mesh-shader variants (#2134); `None` where the device has no mesh shaders.
+    mesh_layout: Option<wgpu::PipelineLayout>,
+    mesh_pipelines: ShaderPipelines<Option<wgpu::RenderPipeline>>,
+    mesh: bool,
 }
 
 impl SortedPass {
@@ -191,7 +204,9 @@ impl SortedPass {
     ) -> Self {
         let storage = |binding| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX
+                | wgpu::ShaderStages::FRAGMENT
+                | crate::meshlet::mesh_stage(device),
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
@@ -205,24 +220,30 @@ impl SortedPass {
         });
         let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
         let lights = kooch_lighting::GpuLights::bind_group_layout(device);
+        let groups = [
+            Some(shared.frame),
+            Some(meshlet_bgl),
+            Some(shared.materials),
+            Some(&scene_bgl),
+            Some(&textures),
+            Some(&lights),
+        ];
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("forward_layout"),
-            bind_group_layouts: &[
-                Some(shared.frame),
-                Some(meshlet_bgl),
-                Some(shared.materials),
-                Some(&scene_bgl),
-                Some(&textures),
-                Some(&lights),
-            ],
+            bind_group_layouts: &groups,
             immediate_size: 0,
         });
+        let mesh_layout = mesh::forward_mesh_ready(device)
+            .then(|| mesh::mesh_layout(device, "forward_mesh_layout", &groups));
         Self {
             kept: Default::default(),
             pipelines: ShaderPipelines::new(BLENDED),
             depth_format,
             layout,
             scene_bgl,
+            mesh_layout,
+            mesh_pipelines: ShaderPipelines::new(BLENDED),
+            mesh: false,
         }
     }
 
@@ -333,13 +354,28 @@ impl SortedPass {
         pass.set_bind_group(3, &scene_bg, &[]);
         pass.set_bind_group(5, frame.lights_bg, &[]);
         let texture_pool = frame.materials.texture_pool();
+        let mesh_layout = self.mesh_layout.as_ref().filter(|_| self.mesh);
         for run in &list.runs {
             let Some((guid, surface)) = frame.materials.slot_surface(run.material) else {
                 continue;
             };
-            let Some(pipeline) = self.pipelines.get(guid, surface, false, |surface| {
-                build_pipeline(device, &self.layout, self.depth_format, surface)
-            }) else {
+            let pipeline = match mesh_layout {
+                Some(layout) => self
+                    .mesh_pipelines
+                    .get(guid, surface, false, |surface| {
+                        Some(build_mesh_pipeline(
+                            device,
+                            layout,
+                            self.depth_format,
+                            surface,
+                        ))
+                    })
+                    .flatten(),
+                None => self.pipelines.get(guid, surface, false, |surface| {
+                    build_pipeline(device, &self.layout, self.depth_format, surface)
+                }),
+            };
+            let Some(pipeline) = pipeline else {
                 continue;
             };
             let refs = frame.materials.slot_texture_refs(run.material);
@@ -348,7 +384,11 @@ impl SortedPass {
             let offset = (run.material as u64 * uniforms.screen_stride) as u32;
             pass.set_bind_group(0, &frame_bg, &[offset]);
             pass.set_bind_group(4, &textures, &[]);
-            pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
+            if mesh_layout.is_some() {
+                mesh::draw_run(&mut pass, &run.range);
+            } else {
+                pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
+            }
         }
     }
 }
@@ -362,21 +402,24 @@ fn list_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
+fn forward_source(surface: &crate::material::SurfaceSource) -> String {
+    compose_material_shader(
+        MATERIAL_FORWARD_FRAME,
+        &surface.params_wgsl,
+        &surface.source,
+        false,
+    )
+}
+
 fn build_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     depth_format: wgpu::TextureFormat,
     surface: &crate::material::SurfaceSource,
 ) -> wgpu::RenderPipeline {
-    let source = compose_material_shader(
-        MATERIAL_FORWARD_FRAME,
-        &surface.params_wgsl,
-        &surface.source,
-        false,
-    );
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("forward_transparent"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
+        source: wgpu::ShaderSource::Wgsl(forward_source(surface).into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("forward_transparent"),
@@ -390,33 +433,65 @@ fn build_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs_forward"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: HDR_COLOR_FORMAT,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                // Alpha is coverage, as on the layered path: glass over the sky has to say so.
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[forward_target()],
             compilation_options: Default::default(),
         }),
-        // Back faces culled, as the opaque raster does: a closed glass shape then blends its near
-        // side only, which needs no sorting inside the mesh.
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: depth_format,
-            depth_write_enabled: Some(false),
-            // Reversed-Z, as the raster that wrote it.
-            depth_compare: Some(wgpu::CompareFunction::Greater),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        primitive: back_culled(),
+        depth_stencil: Some(depth_read(depth_format)),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
     })
+}
+
+fn build_mesh_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    depth_format: wgpu::TextureFormat,
+    surface: &crate::material::SurfaceSource,
+) -> wgpu::RenderPipeline {
+    mesh::mesh_pipeline(
+        device,
+        layout,
+        mesh::MeshPipeline {
+            label: "forward_transparent_mesh",
+            source: &forward_source(surface),
+            fragment: mesh::Fragment::Forward,
+            targets: &[forward_target()],
+            primitive: back_culled(),
+            depth_stencil: depth_read(depth_format),
+        },
+    )
+}
+
+fn forward_target() -> Option<wgpu::ColorTargetState> {
+    Some(wgpu::ColorTargetState {
+        format: HDR_COLOR_FORMAT,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        // Alpha is coverage, as on the layered path: glass over the sky has to say so.
+        write_mask: wgpu::ColorWrites::ALL,
+    })
+}
+
+/// Back faces culled, as the opaque raster does: a closed glass shape then blends its near side
+/// only, which needs no sorting inside the mesh.
+fn back_culled() -> wgpu::PrimitiveState {
+    wgpu::PrimitiveState {
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        cull_mode: Some(wgpu::Face::Back),
+        ..Default::default()
+    }
+}
+
+fn depth_read(format: wgpu::TextureFormat) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format,
+        depth_write_enabled: Some(false),
+        // Reversed-Z, as the raster that wrote it.
+        depth_compare: Some(wgpu::CompareFunction::Greater),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
 }
 
 #[cfg(test)]

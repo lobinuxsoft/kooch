@@ -3,6 +3,14 @@
 use super::*;
 
 impl Vbuf64Stage {
+    /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
+    pub fn set_forward_mesh(&self, on: bool) {
+        self.forward
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_mesh(on);
+    }
+
     /// The SHADING half. See [`Self::render_geometry`] for why the
     /// two are apart.
     #[allow(clippy::too_many_arguments)]

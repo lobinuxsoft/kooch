@@ -213,6 +213,11 @@ impl MeshletRenderStage {
         // #1159 — the clock a moving surface reads, taken once for the whole frame so every
         // material's pass agrees on what time it is.
         let time = kooch_core::time::Time::of(resources).elapsed_secs();
+        vbuf64.set_forward_mesh(
+            resources
+                .get::<crate::meshlet::MeshletLodSettings>()
+                .is_some_and(|lod| lod.mesh_shaders),
+        );
         let frame_dlss_commands = {
             profiling::scope!("shade");
             let shade_query = scopes.map(|s| s.begin("shade", &mut encoder));

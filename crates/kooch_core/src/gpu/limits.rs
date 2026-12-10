@@ -152,6 +152,7 @@ pub fn with_mesh_limits(limits: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::L
         max_mesh_output_vertices: adapter.max_mesh_output_vertices,
         max_mesh_output_primitives: adapter.max_mesh_output_primitives,
         max_mesh_output_layers: adapter.max_mesh_output_layers,
+        max_immediate_size: adapter.max_immediate_size.min(128),
         ..limits
     }
 }
