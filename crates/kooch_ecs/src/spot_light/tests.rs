@@ -12,7 +12,7 @@ fn default_values() {
     assert_eq!(l.intensity, crate::light_consts::lumens::ROOM_LIGHT_NO_GI);
     assert_eq!(l.range, 10.0);
     // A point, the way every light in the engine was before #776.
-    assert_eq!(l.radius, 0.0);
+    assert_eq!(l.radius, crate::point_light::DEFAULT_RADIUS);
     assert_eq!(l.inner_angle, 30.0);
     assert_eq!(l.outer_angle, 45.0);
     assert!(l.cast_shadows);

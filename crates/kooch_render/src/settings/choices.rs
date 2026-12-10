@@ -136,6 +136,11 @@ pub(super) fn default_shadow_softness() -> u32 {
     3
 }
 
+/// Half a metre: a window frame's shadow a few metres down softens over a hand's width.
+pub(super) fn default_shadow_penumbra_reach() -> f32 {
+    0.5
+}
+
 pub(super) fn default_shadow_density() -> u32 {
     50
 }

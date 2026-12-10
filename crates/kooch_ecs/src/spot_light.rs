@@ -20,7 +20,9 @@ pub struct SpotLight {
     pub intensity: f32,
     /// Distance at which the light reaches exactly zero, in world units.
     pub range: f32,
-    /// Radius of the emitting sphere, in world units. `0` is a mathematical point.
+    /// Radius of the emitting sphere, in world units: it widens the highlight and the shadow's
+    /// penumbra (#2124). `0` is a mathematical point, with a hard shadow.
+    #[reflect(range = crate::point_light::RADIUS_RANGE)]
     pub radius: f32,
     /// HALF-angle of the fully-lit cone, in degrees, measured from the axis to the edge.
     pub inner_angle: f32,
@@ -47,7 +49,7 @@ impl Default for SpotLight {
             color: Vec3::ONE,
             intensity: crate::light_consts::lumens::ROOM_LIGHT_NO_GI,
             range: 10.0,
-            radius: 0.0,
+            radius: crate::point_light::DEFAULT_RADIUS,
             inner_angle: 30.0,
             outer_angle: 45.0,
             cast_shadows: true,

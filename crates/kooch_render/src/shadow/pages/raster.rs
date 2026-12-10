@@ -254,8 +254,8 @@ pub struct PageRasterizer {
     origin: glam::DVec3,
     /// The readers' PCF footprint width in texels, in `world.w`. 1 = bilinear (#941).
     softness: u32,
-    /// The readers' shadow bias, carried in `bias`: `x` the normal step in metres per metre of
-    /// camera distance, the rest unused (#2008).
+    /// The readers' `bias`: `x` the normal step per metre of camera distance (#2008), `y` the asked
+    /// texel (#2128), `zw` the penumbra (#2124).
     bias: [f32; 4],
     /// Whether the shading marches the atlas instead of sampling one
     /// texel through a PCF box (#1017). Carried to the shader in the
@@ -439,7 +439,7 @@ impl PageRasterizer {
     /// Unreal's `NormalBias`, plus the texel the screen asks per metre to widen it when coarser (#2128).
     pub fn set_bias(&mut self, offset: f32, lens: f32, height: u32) {
         let (lens, asked) = (lens.max(0.0), 2.0 * lens.max(0.0) / height.max(1) as f32);
-        self.bias = [offset.max(0.0) * 0.001 * lens, asked, 0.0, 0.0];
+        (self.bias[0], self.bias[1]) = (offset.max(0.0) * 0.001 * lens, asked);
     }
 
     pub fn triangles_per_meshlet(&self) -> u32 {

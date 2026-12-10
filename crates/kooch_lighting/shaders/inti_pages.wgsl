@@ -17,7 +17,7 @@ fn inti_page_lookup(page: u32) -> u32 {
 }
 
 /// Page PCF by hand, since hardware filters cross page edges: taps clamp to the page, weights cross
-/// it. `world.w` is the footprint width (#941), tent-weighted over `(W + 1)²` taps.
+/// it. `width` is the footprint in texels (#941, #2124), tent-weighted over `(⌈W⌉ + 1)²` taps.
 fn inti_page_filter(
     origin: vec2<f32>,
     layer: i32,
@@ -27,74 +27,40 @@ fn inti_page_filter(
     // depth, which is what a scalar bias assumes and what the lamps still pass.
     slope: vec2<f32>,
     page_texels: u32,
-    // The page's sun-clipmap cell, so a tap off its edge finds its neighbour; `PAGE_UNLISTED` level
-    // clamps instead (lamps).
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    // Where neighbouring pages are, for taps off this one's edge. See `PageGrid`.
+    grid: PageGrid,
+    width: f32,
 ) -> f32 {
-    let width = max(u32(inti_pages.world.w), 1u);
-    let half = f32(width) * 0.5;
+    let half = width * 0.5;
+    // A fractional width's last tap weighs what the tent leaves it; an integer one is as before.
+    let taps = u32(ceil(width));
     let last = f32(page_texels) - 1.0;
     let corner = floor(texel - vec2<f32>(half));
     let frac = texel - vec2<f32>(half) - corner;
     // Most footprints sit inside their page: no tap needs the table, so gather four at a time.
-    if all(corner >= vec2<f32>(0.0)) && all(corner + f32(width) <= vec2<f32>(last)) {
-        return inti_page_filter_inside(origin, layer, texel, receiver, slope, corner, frac, width);
+    if all(corner >= vec2<f32>(0.0)) && all(corner + f32(taps) <= vec2<f32>(last)) {
+        return inti_page_filter_inside(origin, layer, texel, receiver, slope, corner, frac, half);
     }
     var lit = 0.0;
-    for (var y = 0u; y <= width; y = y + 1u) {
-        let wy = inti_tap_weight(y, width, frac.y);
-        for (var x = 0u; x <= width; x = x + 1u) {
-            let wx = inti_tap_weight(x, width, frac.x);
-            // 🔴 A tap leaving the page resolves through the table, as Unreal's
-            // `VirtualToPhysicalTexel` per tap. Clamping read this page near seams and answered lit
-            // — a band along every seam. Absent neighbour: clamp.
-            let raw = corner + vec2<f32>(f32(x), f32(y));
-            let outside = raw.x < 0.0 || raw.y < 0.0 || raw.x > last || raw.y > last;
-            var tap = clamp(raw, vec2<f32>(0.0), vec2<f32>(last));
-            var at = vec2<i32>(origin + tap);
-            var tap_layer = layer;
-            // 🔴 Separate from `tap`, which restarts inside a neighbouring page; the gradient needs
-            // the sample's distance from the pixel, or seams draw a grey line.
-            var reach = tap;
-            if outside && level != PAGE_UNLISTED {
-                // Which page the tap fell into, in whole pages, and the wrapped cell it lands on —
-                // the same toroidal grid `sun_cell` keys by.
-                let step = vec2<i32>(floor(raw / f32(page_texels)));
-                let wide = i32(side);
-                let neighbour = vec2<u32>(
-                    (vec2<i32>(cell) + step + vec2<i32>(wide, wide)) % vec2<i32>(wide, wide),
-                );
-                let page = inti_pages.views.x * inti_pages.views.y
-                    + inti_pages.space.w * inti_pages.space.x
-                    + level * side * side
-                    + neighbour.y * side
-                    + neighbour.x;
-                let found = inti_page_lookup(page);
-                if found != PAGE_MISS {
-                    let place = page_place(
-                        found,
-                        inti_pages.views.z,
-                        inti_pages.pool.z,
-                        page_texels,
-                    );
-                    tap = raw - vec2<f32>(step) * f32(page_texels);
-                    at = vec2<i32>(vec2<f32>(place.xy) + tap);
-                    tap_layer = i32(place.z);
-                    // The sample really is `raw` texels from the corner
-                    // of the ORIGINAL page, whatever page holds it.
-                    reach = raw;
-                }
-            }
-            let stored = textureLoad(inti_page_atlas, at, tap_layer, 0);
+    for (var y = 0u; y <= taps; y = y + 1u) {
+        let wy = inti_tap_weight(y, half, frac.y);
+        for (var x = 0u; x <= taps; x = x + 1u) {
+            let wx = inti_tap_weight(x, half, frac.x);
+            let tap = inti_page_tap(
+                origin,
+                layer,
+                corner + vec2<f32>(f32(x), f32(y)),
+                page_texels,
+                grid,
+            );
+            let stored = textureLoad(inti_page_atlas, tap.at, tap.layer, 0);
             // 🔴 The tap's own receiver depth, `dot(slope, k)` along the plane — comparing against
             // the pixel's makes tilted surfaces self-shadow. From the tap's CENTRE: its index is a
             // corner, half a texel short, which self-shadowed every slope facing one way (#2008).
-            let here = receiver + dot(slope, reach + 0.5 - texel);
+            let here = receiver + dot(slope, tap.reach + 0.5 - texel);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
             // What reaches past the panes in front of the tap: the optical depth the page stored.
-            let glass = exp(-textureLoad(inti_page_glass, at, tap_layer, 0).r * PAGE_GLASS_DENSITY);
+            let glass = exp(-textureLoad(inti_page_glass, tap.at, tap.layer, 0).r * PAGE_GLASS_DENSITY);
             let hit = select(glass, 0.0, stored > here);
             lit = lit + hit * wx * wy;
         }
@@ -113,16 +79,17 @@ fn inti_page_filter_inside(
     slope: vec2<f32>,
     corner: vec2<f32>,
     frac: vec2<f32>,
-    width: u32,
+    half: f32,
 ) -> f32 {
     let size = vec2<f32>(textureDimensions(inti_page_atlas));
+    let taps = u32(ceil(half * 2.0));
     var lit = 0.0;
-    for (var y = 0u; y <= width; y = y + 2u) {
-        let wy = vec2<f32>(inti_tap_weight(y, width, frac.y), inti_tap_weight(y + 1u, width, frac.y));
-        for (var x = 0u; x <= width; x = x + 2u) {
+    for (var y = 0u; y <= taps; y = y + 2u) {
+        let wy = vec2<f32>(inti_tap_weight(y, half, frac.y), inti_tap_weight(y + 1u, half, frac.y));
+        for (var x = 0u; x <= taps; x = x + 2u) {
             let wx = vec2<f32>(
-                inti_tap_weight(x, width, frac.x),
-                inti_tap_weight(x + 1u, width, frac.x),
+                inti_tap_weight(x, half, frac.x),
+                inti_tap_weight(x + 1u, half, frac.x),
             );
             let base = corner + vec2<f32>(f32(x), f32(y));
             // The shared corner of the four texels, so the gather picks exactly them.
@@ -146,8 +113,7 @@ fn inti_page_filter_inside(
 
 /// A tap's weight along one axis: a tent over the box's span, integrated over the tap's texel
 /// (Castaño's PCF). Softer penumbrae than a box from the same taps; each axis sums to 1.
-fn inti_tap_weight(i: u32, width: u32, frac: f32) -> f32 {
-    let half = f32(width) * 0.5;
+fn inti_tap_weight(i: u32, half: f32, frac: f32) -> f32 {
     let low = f32(i) - half - frac;
     return inti_tent_cdf(low + 1.0, half) - inti_tent_cdf(low, half);
 }
@@ -368,9 +334,26 @@ fn inti_page_shadow(
         // 🔴 The receiver-plane gradient, in the texels of THIS level. Always on, as Unreal's
         // `ComputeVirtualShadowMapOptimalSlopeBias`.
         let slope = receiver_slope(normal, basis, texel_world, span, RECEIVER_SLOPE_LIMIT);
+        let grid = PageGrid(page - cell.y * side - cell.x, cell, side, true);
 
-        // Bilinear PCF, clamped inside the page — see
-        // `inti_page_filter` for both halves of that sentence.
+        // Contact hardening (#2124): reversed-Z along the sun, so depth × 2·span is metres, and
+        // the disc widens the shadow by `tan` of its radius per metre of gap.
+        if inti_pages.bias.w > 0.0 {
+            return inti_page_pcss(
+                origin,
+                layer,
+                texel,
+                receiver,
+                slope,
+                page_texels,
+                grid,
+                texel_world,
+                vec2<f32>(2.0 * span, inti_pages.bias.z),
+                0u,
+                inti_page_rotation(world_position),
+            );
+        }
+        // Bilinear PCF, clamped inside the page — see `inti_page_filter` for both halves.
         return inti_page_filter(
             origin,
             layer,
@@ -378,9 +361,8 @@ fn inti_page_shadow(
             receiver,
             slope,
             page_texels,
-            cell,
-            level,
-            side,
+            grid,
+            max(inti_pages.world.w, 1.0),
         );
     }
     // No page anywhere in the chain. Lit, not shadowed: a point nobody marked is a point the frame
@@ -435,12 +417,17 @@ fn inti_local_page_shadow(
         );
         // 🔴 The VIEW is the high part of the key, the same as the sun's: two viewports are two
         // page sets and a lookup without it finds whichever camera marked last.
-        let page = view_base
-            + light * stride
-            + face * face_pages
-            + local_level_base(level, side0, page_texels)
-            + cell.y * side
-            + cell.x;
+        // The face's grid at this level, which a penumbra's taps cross into (#2124).
+        let grid = PageGrid(
+            view_base
+                + light * stride
+                + face * face_pages
+                + local_level_base(level, side0, page_texels),
+            cell,
+            side,
+            false,
+        );
+        let page = grid.base + cell.y * side + cell.x;
         let slot = inti_page_lookup(page);
         if slot == PAGE_MISS {
             continue;
@@ -464,8 +451,25 @@ fn inti_local_page_shadow(
         // the old behaviour.
         let slope = vec2<f32>(0.0);
 
-        // Bilinear PCF clamped in the page (see `inti_page_filter`); lamps clamp because an edge
-        // crosses a face, not a grid step.
+        // The emitting sphere's penumbra (#2124); a zero radius stays on the narrow box.
+        let radius = inti_page_lights[light].radius;
+        if inti_pages.bias.w > 0.0 && radius > 0.0 {
+            return inti_page_pcss(
+                origin,
+                layer,
+                texel,
+                receiver,
+                slope,
+                page_texels,
+                grid,
+                texel_world,
+                vec2<f32>(0.0, radius),
+                1u,
+                inti_page_rotation(world_position),
+            );
+        }
+
+        // Bilinear PCF across the face's pages (see `inti_page_filter`); off the face it clamps.
         return inti_page_filter(
             origin,
             layer,
@@ -473,9 +477,8 @@ fn inti_local_page_shadow(
             receiver,
             slope,
             page_texels,
-            vec2<u32>(0u),
-            PAGE_UNLISTED,
-            0u,
+            grid,
+            max(inti_pages.world.w, 1.0),
         );
     }
     // No page anywhere in the chain: lit, for the same reason the sun's

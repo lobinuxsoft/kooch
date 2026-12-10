@@ -42,6 +42,8 @@ pub struct ShadowSettings {
     /// 1 = bilinear; wider = Castano-style box with bilinear edges,
     /// `(width + 1)²` loads per light per pixel (#941).
     pub page_softness: u32,
+    /// The widest penumbra in metres; 0 = fixed footprint (#2124).
+    pub page_penumbra: f32,
     /// The normal step, in Unreal's `NormalBias` units: thousandths of the camera distance times
     /// `tan(fov/2)` (#2008).
     pub page_normal_offset: f32,
@@ -91,6 +93,7 @@ impl Default for ShadowSettings {
             page_density: 100,
             pool_pages: crate::shadow::pages::pool::DEFAULT_PAGES,
             page_softness: 1,
+            page_penumbra: 0.0,
             page_normal_offset: 0.5,
             // 🔴 OFF. It replaces the reader every shipped frame goes through and it costs rays
             // times steps of lookups against the box's taps.

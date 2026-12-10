@@ -75,6 +75,11 @@ pub struct RenderSettings {
         shown_when = PAGES_ON
     )]
     pub shadow_softness: u32,
+    /// The widest page penumbra, in METRES (#2124): shadows are sharp at the contact and widen with
+    /// the gap to the occluder up to this. 0 keeps the fixed footprint above.
+    #[serde(default = "default_shadow_penumbra_reach")]
+    #[reflect(group = "Shadows: virtual pages", shown_when = PAGES_ON)]
+    pub shadow_penumbra_reach: f32,
     /// Projected radius, in screen pixels, under which a local light becomes DISTANT: it casts from
     /// ONE page per cube face instead of a six-face mip chain (#1009).
     #[serde(default = "default_shadow_min_pixels")]
@@ -168,7 +173,7 @@ pub struct RenderSettings {
     /// widens a shadow by three centimetres per metre of gap between the object and what its shadow
     /// lands on.
     #[serde(default = "default_sun_softness")]
-    #[reflect(group = "Shadows: sun cascades", shown_when = PAGES_OFF)]
+    #[reflect(group = "Shadows")]
     pub sun_softness: f32,
     /// Where the first shadow cascade ends, in METRES. The other three follow logarithmically out
     /// to `shadow_distance`.
@@ -282,6 +287,7 @@ impl Default for RenderSettings {
             shadow_distance: default_shadow_distance(),
             shadow_cascade_texels: default_cascade_texels(),
             shadow_softness: default_shadow_softness(),
+            shadow_penumbra_reach: default_shadow_penumbra_reach(),
             shadow_min_pixels: default_shadow_min_pixels(),
             shadow_light_reach: default_shadow_light_reach(),
             sun_softness: default_sun_softness(),
@@ -360,6 +366,7 @@ impl RenderSettings {
             page_density: self.shadow_density,
             pool_pages: self.shadow_pool_pages,
             page_softness: softness_from_environment().unwrap_or(self.shadow_softness),
+            page_penumbra: self.shadow_penumbra_reach.clamp(0.0, 10.0),
             page_min_pixels: self.shadow_min_pixels,
             page_light_reach: self.shadow_light_reach,
             // Clamped: a text file can hold a zero, and past 24 levels the depth step along the sun

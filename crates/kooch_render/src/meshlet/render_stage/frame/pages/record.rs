@@ -269,6 +269,7 @@ impl MeshletRenderStage {
         raster.set_frame(marker.life().frame);
         raster.set_origin(settings.origin);
         raster.set_softness(settings.softness);
+        raster.set_penumbra(settings.penumbra);
         raster.set_march(settings.march);
         raster.set_mesh(settings.mesh);
         raster.set_geometry(settings.geometry);

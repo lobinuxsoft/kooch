@@ -34,6 +34,7 @@ pub use light_frame::LightFrame;
 const INTI_PBR_TEMPLATE: &str = concat!(
     include_str!("../shaders/inti_pbr.wgsl"),
     include_str!("../shaders/inti_pages.wgsl"),
+    include_str!("../shaders/inti_soft.wgsl"),
     include_str!("../shaders/inti_bodies.wgsl"),
     include_str!("../shaders/inti_shade.wgsl"),
 );

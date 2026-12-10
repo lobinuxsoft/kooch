@@ -23,6 +23,8 @@ struct PageSettings {
     /// The readers' PCF footprint width, carried to the raster uniform
     /// the shading binds. See `ShadowSettings::page_softness`.
     softness: u32,
+    /// The sun's `tan(angular radius)` and the widest penumbra in metres (#2124).
+    penumbra: (f32, f32),
     /// The readers' normal step, in Unreal's `NormalBias` units. See
     /// `ShadowSettings::page_normal_offset`.
     normal_offset: f32,
@@ -135,6 +137,7 @@ fn page_settings(resources: &Resources) -> PageSettings {
         paint: false,
         density: shadows.page_density,
         softness: shadows.page_softness,
+        penumbra: (shadows.sun_softness, shadows.page_penumbra),
         normal_offset: shadows.page_normal_offset,
         march: shadows.page_march,
         mesh: shadows.mesh_shaders,
