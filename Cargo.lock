@@ -2811,7 +2811,7 @@ dependencies = [
  "kooch_window",
  "kooch_world",
  "log",
- "nix 0.31.4",
+ "nix 0.32.0",
  "pollster",
  "process-wrap",
  "profiling",
