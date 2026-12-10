@@ -5,7 +5,8 @@ use crate::material::MaterialPipeline;
 use crate::meshlet::dispatcher::MeshletCull;
 use crate::meshlet::scene::MeshletScene;
 
-const ARGS_BYTES: u64 = 16;
+/// A bin's `BinArgs`: the instanced draw, then the mesh grid and count (#2134).
+const ARGS_BYTES: u64 = 32;
 
 /// Per view, beside its cull: what [`MaskedRaster::bin`] writes and [`MaskedRaster::draw`] reads.
 pub struct MaskedBins {
@@ -161,6 +162,9 @@ impl MaskedRaster {
         if let Some(view) = vbuf64 {
             frame.push(entry(5, wgpu::BindingResource::TextureView(view)));
         }
+        if self.layouts.mesh {
+            frame.push(entry(6, bins.args.as_entire_binding()));
+        }
         let frame_bg = self.kept.get(
             device,
             &wgpu::BindGroupDescriptor {
@@ -195,14 +199,18 @@ impl MaskedRaster {
         pass.set_bind_group(2, &materials_bg, &[]);
         pass.set_bind_group(3, &scene_bg, &[]);
         let textures = materials.texture_pool();
-        for (bin, (slot, pipeline)) in self.bins.iter().enumerate() {
+        for (bin, (slot, pipeline, mesh)) in self.bins.iter().enumerate() {
             let offset = (bin as u64 * self.screen_stride) as u32;
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(mesh.as_ref().unwrap_or(pipeline));
             pass.set_bind_group(0, &frame_bg, &[offset]);
             let group =
                 textures.material_bind_group(device, *slot, &materials.slot_texture_refs(*slot));
             pass.set_bind_group(4, &group, &[]);
-            pass.draw_indirect(&bins.args, bin as u64 * ARGS_BYTES);
+            let args = bin as u64 * ARGS_BYTES;
+            match mesh {
+                Some(_) => pass.draw_mesh_tasks_indirect(&bins.args, args + 16),
+                None => pass.draw_indirect(&bins.args, args),
+            }
         }
     }
 }

@@ -182,6 +182,11 @@ impl MeshletRenderStage {
         // the ECS walk above, and the construction-time capacity was only ever a starting guess.
         // Before this, the 257th instance panicked — in the editor and in a shipped game alike.
         // Before the upload: the opaque draws skip what this flags as masked (#452).
+        self.masked.set_mesh(
+            resources
+                .get::<crate::meshlet::MeshletLodSettings>()
+                .is_some_and(|lod| lod.mesh_shaders),
+        );
         self.masked.assign(
             device,
             queue,

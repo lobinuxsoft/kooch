@@ -7,6 +7,7 @@ pub(super) const BINS_SHADER: &str = include_str!("../../../shaders/masked_bins.
 
 const RASTER_STAGES: wgpu::ShaderStages =
     wgpu::ShaderStages::VERTEX.union(wgpu::ShaderStages::FRAGMENT);
+const MESH_SOURCE: &str = include_str!("../../../shaders/masked_mesh.wgsl");
 const READ: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: true };
 const WRITE: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: false };
 const UNIFORM: wgpu::BufferBindingType = wgpu::BufferBindingType::Uniform;
@@ -36,6 +37,8 @@ pub(super) struct Layouts {
     /// The cull's visible list and the instances, as `surface_reconstruct` reads them.
     pub scene: wgpu::BindGroupLayout,
     pub raster: wgpu::PipelineLayout,
+    /// Whether `frame` carries the bins' args for the mesh path (#2134): R64 with mesh shaders.
+    pub mesh: bool,
     pub bins: wgpu::BindGroupLayout,
     pub dispatch: wgpu::BindGroupLayout,
     pub prepare: wgpu::ComputePipeline,
@@ -50,11 +53,14 @@ impl Layouts {
         target: MaskedTarget,
         meshlet_bgl: &wgpu::BindGroupLayout,
     ) -> Self {
-        let vertex = wgpu::ShaderStages::VERTEX;
+        let mesh_stage = crate::meshlet::mesh_stage(device);
+        let raster_stages = RASTER_STAGES | mesh_stage;
+        let vertex = wgpu::ShaderStages::VERTEX | mesh_stage;
         let fragment = wgpu::ShaderStages::FRAGMENT;
+        let mesh = target == MaskedTarget::R64 && crate::meshlet::mesh_ready(device);
         let mut frame_entries = vec![
-            buffer(0, RASTER_STAGES, UNIFORM, false),
-            buffer(1, RASTER_STAGES, UNIFORM, true),
+            buffer(0, raster_stages, UNIFORM, false),
+            buffer(1, raster_stages, UNIFORM, true),
             buffer(2, fragment, UNIFORM, false),
             buffer(3, vertex, READ, false),
             buffer(4, vertex, READ, false),
@@ -71,6 +77,9 @@ impl Layouts {
                 count: None,
             });
         }
+        if mesh {
+            frame_entries.push(buffer(6, wgpu::ShaderStages::MESH, READ, false));
+        }
         let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("masked_frame_bgl"),
             entries: &frame_entries,
@@ -85,8 +94,8 @@ impl Layouts {
         let scene = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("masked_scene_bgl"),
             entries: &[
-                buffer(0, RASTER_STAGES, READ, false),
-                buffer(1, RASTER_STAGES, READ, false),
+                buffer(0, raster_stages, READ, false),
+                buffer(1, raster_stages, READ, false),
             ],
         });
         let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
@@ -154,6 +163,7 @@ impl Layouts {
             materials,
             scene,
             raster,
+            mesh,
             bins,
         }
     }
@@ -211,6 +221,52 @@ pub(super) fn pipeline(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The same raster as a mesh shader (#2134); R64 only, where [`Layouts::mesh`] holds. `source` is
+/// the composed R64 shader.
+pub(super) fn mesh_pipeline(
+    device: &wgpu::Device,
+    layouts: &Layouts,
+    depth_format: wgpu::TextureFormat,
+    source: &str,
+) -> wgpu::RenderPipeline {
+    let module = crate::meshlet::mesh_module(device, "masked_mesh", source, MESH_SOURCE);
+    device.create_mesh_pipeline(&wgpu::MeshPipelineDescriptor {
+        label: Some("masked_mesh"),
+        layout: Some(&layouts.raster),
+        task: None,
+        mesh: wgpu::MeshState {
+            module: &module,
+            entry_point: Some("ms_masked"),
+            compilation_options: crate::meshlet::mesh_options(&[]),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_masked_mesh"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: DUMMY_COLOR_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::empty(),
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
         cache: None,
     })
 }
