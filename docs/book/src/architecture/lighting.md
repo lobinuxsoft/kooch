@@ -418,6 +418,13 @@ The page filter (`shadow_softness`) weighs its taps with a tent rather than a bo
 as Unity and Bevy do), for softer penumbrae from the same taps. It gathers four depths per fetch
 inside a page and falls back to one load per tap only where its footprint crosses into a neighbour.
 
+Sun pages add contact hardening on top (PCSS, #2124). Before the filter, a blocker search runs 3×3
+gathers over `shadow_penumbra` texels and averages the depth of what occludes the receiver. The gap
+in metres times `sun_softness` (the tangent of the sun's radius) is the penumbra, and the box widens
+to it, from `shadow_softness` up to `shadow_penumbra`, with fractional widths so the edge has no
+steps. When every search tap is blocked the point is in umbra and the filter is skipped. Lamps keep
+the fixed box.
+
 ### Seeing what the shadow system did
 
 Three debug views, because "no light reaches this" and "something shadows
@@ -1601,6 +1608,7 @@ which is never in doubt.
 | `shadow_density` | texels per screen pixel, as a percentage (50 by default); the page count falls with its square |
 | `shadow_pool_pages` | the memory budget: 1024, 2048 (default), 4096 or 6144 pages, 64 KiB each |
 | `shadow_softness` | the page filter's box width in texels (3 by default); see *The page filter is a configurable box* |
+| `shadow_penumbra` | the widest sun penumbra in texels (8 by default, 0 = off): a blocker search widens the box with the gap to the occluder (#2124) |
 | `shadow_min_pixels` | the distant tier's threshold, in screen pixels (8 by default) |
 | `shadow_normal_offset` | the lookup's step along the normal, as Unreal's `NormalBias`: thousandths of the camera distance × `tan(fov/2)` (0.5). No depth bias: the receiver-plane gradient is always on |
 | `shadow_page_march` | march the atlas instead of one PCF lookup (off) |

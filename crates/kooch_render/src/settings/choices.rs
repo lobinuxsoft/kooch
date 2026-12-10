@@ -136,6 +136,30 @@ pub(super) fn default_shadow_softness() -> u32 {
     3
 }
 
+/// Eight texels: a sun-high post's shadow softens over about a metre at the default sun size.
+pub(super) fn default_shadow_penumbra() -> u32 {
+    8
+}
+
+pub(super) const SHADOW_PENUMBRA_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Off — the fixed footprint above",
+        value: 0,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Short — up to 4 texels",
+        value: 4,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Long — up to 8 texels",
+        value: 8,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Longest — up to 16 texels, 81 taps at the widest: measure first",
+        value: 16,
+    },
+];
+
 pub(super) fn default_shadow_density() -> u32 {
     50
 }

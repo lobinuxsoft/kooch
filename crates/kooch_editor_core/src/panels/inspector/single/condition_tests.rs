@@ -150,7 +150,6 @@ fn the_shadow_knobs_follow_the_technique() {
     // 🔴 Inert with the pages on, and hidden for it.
     for field in [
         "shadow_distance",
-        "sun_softness",
         "shadow_first_cascade_distance",
         "shadow_cascade_texels",
         "point_shadows",
@@ -158,9 +157,9 @@ fn the_shadow_knobs_follow_the_technique() {
         assert!(has(&cascades, field), "{field} is missing with pages off");
         assert!(!has(&pages, field), "{field} shows with pages on");
     }
-    // The two that mean something under either technique: one is the
-    // master switch and the other picks between them.
-    for field in ["shadows_enabled", "virtual_shadows"] {
+    // Meaningful under either technique: the master switch, the picker, and the sun's size, which
+    // the page penumbra reads too (#2124).
+    for field in ["shadows_enabled", "virtual_shadows", "sun_softness"] {
         assert!(has(&pages, field), "{field} vanished with pages on");
         assert!(has(&cascades, field), "{field} vanished with pages off");
     }

@@ -444,10 +444,15 @@ impl IntiFrame {
     pub fn with_optional_shadows(self, shadows: Option<FrameShadows>) -> Self {
         match shadows {
             Some(s) => {
+                // The page march reads the sun's size too, with the cascades off (#2124).
+                let sized = Self {
+                    sun_softness: s.sun_softness.max(0.0),
+                    ..self
+                };
                 let frame = if s.cascades_enabled {
-                    self.with_shadows(s.camera_forward, s.cascades, s.blend, s.sun_softness)
+                    sized.with_shadows(s.camera_forward, s.cascades, s.blend, s.sun_softness)
                 } else {
-                    self
+                    sized
                 };
                 frame
                     .with_spot_shadows(s.spot_shadows, s.spot_shadow_count)
