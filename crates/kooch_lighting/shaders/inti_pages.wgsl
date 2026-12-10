@@ -147,30 +147,24 @@ fn inti_page_filter_inside(
     return lit;
 }
 
-/// PCSS's blocker search (#2124): the footprint the sun's disc opens at this receiver, in texels,
-/// from 3×3 gathers over the widest penumbra clamped to the page. 0 when every tap is blocked.
-fn inti_page_penumbra(
+/// PCSS's blocker search (#2124): 3×3 gathers over `search` texels clamped to the page. `x` the
+/// mean depth of what occludes the receiver, `y` how many of the 36 taps did.
+fn inti_page_blockers(
     origin: vec2<f32>,
     layer: i32,
     texel: vec2<f32>,
     receiver: f32,
     slope: vec2<f32>,
     page_texels: u32,
-    span: f32,
-    texel_world: f32,
-) -> f32 {
-    let narrow = max(inti_pages.world.w, 1.0);
-    let widest = inti_pages.bias.w;
-    if !(widest > narrow) {
-        return narrow;
-    }
+    search: f32,
+) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(inti_page_atlas));
     let last = f32(page_texels) - 2.0;
     var depth = 0.0;
     var blocked = 0.0;
     for (var y = 0u; y < 3u; y = y + 1u) {
         for (var x = 0u; x < 3u; x = x + 1u) {
-            let offset = (vec2<f32>(f32(x), f32(y)) - 1.0) * (widest / 3.0);
+            let offset = (vec2<f32>(f32(x), f32(y)) - 1.0) * (search / 3.0);
             let corner = clamp(floor(texel + offset - 0.5), vec2<f32>(0.0), vec2<f32>(last));
             let depths = textureGather(
                 inti_page_atlas,
@@ -186,16 +180,25 @@ fn inti_page_penumbra(
             depth = depth + dot(hit, depths);
         }
     }
-    if !(blocked > 0.0) {
+    return vec2<f32>(depth / max(blocked, 1.0), blocked);
+}
+
+/// The filter width for a blocker search's answer: the narrow box when nothing blocks, 0 in full
+/// umbra, else `penumbra` texels clamped between the two settings.
+fn inti_page_width(blockers: vec2<f32>, penumbra: f32) -> f32 {
+    let narrow = max(inti_pages.world.w, 1.0);
+    if !(blockers.y > 0.0) {
         return narrow;
     }
-    if blocked > 35.5 {
+    if blockers.y > 35.5 {
         return 0.0;
     }
-    // Reversed-Z along the sun: depth × 2·span is metres; the disc widens the shadow by `tan` of
-    // its radius per metre of gap, as the cascades' `inti_sample_cascade`.
-    let gap = max(depth / blocked - receiver, 0.0) * 2.0 * span;
-    return clamp(gap * inti_pages.bias.z / max(texel_world, 1e-6), narrow, widest);
+    return clamp(penumbra, narrow, max(inti_pages.bias.w, narrow));
+}
+
+/// Whether the penumbra is on: a widest width past the narrow box (#2124).
+fn inti_page_soft() -> bool {
+    return inti_pages.bias.w > max(inti_pages.world.w, 1.0);
 }
 
 /// A tap's weight along one axis: a tent over the box's span, integrated over the tap's texel
@@ -422,16 +425,22 @@ fn inti_page_shadow(
         // `ComputeVirtualShadowMapOptimalSlopeBias`.
         let slope = receiver_slope(normal, basis, texel_world, span, RECEIVER_SLOPE_LIMIT);
 
-        let width = inti_page_penumbra(
-            origin,
-            layer,
-            texel,
-            receiver,
-            slope,
-            page_texels,
-            span,
-            texel_world,
-        );
+        var width = max(inti_pages.world.w, 1.0);
+        if inti_page_soft() {
+            let blockers = inti_page_blockers(
+                origin,
+                layer,
+                texel,
+                receiver,
+                slope,
+                page_texels,
+                inti_pages.bias.w,
+            );
+            // Reversed-Z along the sun: depth × 2·span is metres, and the disc widens the shadow
+            // by `tan` of its radius per metre of gap, as the cascades do.
+            let gap = max(blockers.x - receiver, 0.0) * 2.0 * span;
+            width = inti_page_width(blockers, gap * inti_pages.bias.z / max(texel_world, 1e-6));
+        }
         if !(width > 0.0) {
             return 0.0;
         }
@@ -530,6 +539,28 @@ fn inti_local_page_shadow(
         // the old behaviour.
         let slope = vec2<f32>(0.0);
 
+        // The emitting sphere's penumbra (#2124): similar triangles, `radius · (receiver − blocker)
+        // / blocker` in metres at the receiver. A zero radius stays on the narrow box.
+        var width = max(inti_pages.world.w, 1.0);
+        let radius = inti_page_lights[light].radius;
+        if inti_page_soft() && radius > 0.0 {
+            let blockers = inti_page_blockers(
+                origin,
+                layer,
+                texel,
+                receiver,
+                slope,
+                page_texels,
+                inti_pages.bias.w,
+            );
+            let near = PAGE_NEAR / max(blockers.x, 1e-6);
+            let spread = radius * max(major - near, 0.0) / max(near, PAGE_NEAR);
+            width = inti_page_width(blockers, spread / texel_world);
+        }
+        if !(width > 0.0) {
+            return 0.0;
+        }
+
         // Bilinear PCF clamped in the page (see `inti_page_filter`); lamps clamp because an edge
         // crosses a face, not a grid step.
         return inti_page_filter(
@@ -542,7 +573,7 @@ fn inti_local_page_shadow(
             vec2<u32>(0u),
             PAGE_UNLISTED,
             0u,
-            max(inti_pages.world.w, 1.0),
+            width,
         );
     }
     // No page anywhere in the chain: lit, for the same reason the sun's
