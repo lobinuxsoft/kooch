@@ -117,9 +117,14 @@ fn vs_vbuf64_scene(
 
 @fragment
 fn fs_vbuf64_scene(input: VsOut) {
-    let pixel = vec2<u32>(u32(input.clip_position.x), u32(input.clip_position.y));
-    let depth_bits = bitcast<u32>(input.clip_position.z);
-    let visibility = (u64(depth_bits) << 32u) | u64(input.packed_id);
+    vbuf64_write(input.clip_position, input.packed_id);
+}
+
+// The fragment's body, shared with the mesh path's `fs_vbuf64_mesh` (#2134).
+fn vbuf64_write(clip_position: vec4<f32>, packed_id: u32) {
+    let pixel = vec2<u32>(u32(clip_position.x), u32(clip_position.y));
+    let depth_bits = bitcast<u32>(clip_position.z);
+    let visibility = (u64(depth_bits) << 32u) | u64(packed_id);
 
     // WGSL's `textureAtomicMax` is statement-only (no return value, unlike `atomicMax` on a storage
     // buffer), so for Overdraw we peek the current best with a non-atomic `textureLoad` before

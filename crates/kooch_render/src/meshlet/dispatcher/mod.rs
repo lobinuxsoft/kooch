@@ -68,7 +68,7 @@ pub(super) const DISPATCH_ARGS_BYTES: u64 = 12;
 pub const CULL_CHUNK_MESHLETS: u32 = 64;
 
 pub use dispatch::chunks_for;
-pub use mesh_grid::{MESH_LANES, MESH_ROW, MESH_WALK, mesh_ready};
+pub use mesh_grid::{MESH_LANES, MESH_ROW, MESH_WALK, mesh_module, mesh_options, mesh_ready};
 pub use pipelines::MeshletCullPipelines;
 pub use types::{DrawIndirectArgs, HiZTestParams};
 

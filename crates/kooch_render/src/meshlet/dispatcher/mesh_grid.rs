@@ -29,6 +29,33 @@ pub fn mesh_ready(device: &wgpu::Device) -> bool {
         && limits.max_mesh_workgroups_per_dimension >= MESH_ROW
 }
 
+/// A meshlet mesh shader's module: the extension, the caller's `head` (which may open with its own
+/// `enable`s), [`MESH_WALK`], then the mesh entry in `tail`.
+pub fn mesh_module(
+    device: &wgpu::Device,
+    label: &str,
+    head: &str,
+    tail: &str,
+) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(
+            format!("enable wgpu_mesh_shader;\n{head}\n{MESH_WALK}\n{tail}").into(),
+        ),
+    })
+}
+
+/// Every output slot is written before the rasteriser reads it, and naga's workgroup zeroing runs
+/// on one lane: wgpu's own advice for mesh shaders.
+pub fn mesh_options(
+    constants: &'static [(&'static str, f64)],
+) -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions {
+        constants,
+        zero_initialize_workgroup_memory: false,
+    }
+}
+
 impl MeshGrid {
     pub(super) fn new(device: &wgpu::Device, count: &wgpu::Buffer) -> Option<Self> {
         if !mesh_ready(device) {

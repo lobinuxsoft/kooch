@@ -178,6 +178,9 @@ impl MeshletRenderStage {
                     bins: &self.views[view_id].masked_bins,
                     materials,
                 }),
+                resources
+                    .get::<crate::meshlet::MeshletLodSettings>()
+                    .is_some_and(|lod| lod.mesh_shaders),
             );
         }
         if let (Some(scopes), Some(query)) = (scopes, raster_query) {

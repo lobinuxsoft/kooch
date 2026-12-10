@@ -19,6 +19,8 @@ pub(super) struct Vbuf64Rasterizer {
     /// Bind groups kept between frames (#1869).
     pub(crate) kept: kooch_core::gpu::KeptGroups,
     pipeline: wgpu::RenderPipeline,
+    /// The same raster as a mesh shader (#2134), where the device has one.
+    mesh: Option<super::mesh_raster::Vbuf64Mesh>,
     visible_bgl: wgpu::BindGroupLayout,
     instances_bgl: wgpu::BindGroupLayout,
     vbuf_bgl: wgpu::BindGroupLayout,
@@ -53,7 +55,7 @@ impl Vbuf64Rasterizer {
             label: Some("meshlet_vbuf64_camera_bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | crate::meshlet::mesh_stage(device),
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -68,7 +70,10 @@ impl Vbuf64Rasterizer {
         });
         let instances_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("meshlet_vbuf64_instances_bgl"),
-            entries: &[storage_entry_vertex(0)],
+            entries: &[wgpu::BindGroupLayoutEntry {
+                visibility: wgpu::ShaderStages::VERTEX | crate::meshlet::mesh_stage(device),
+                ..storage_entry_vertex(0)
+            }],
         });
         let vbuf_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("meshlet_vbuf64_target_bgl"),
@@ -167,6 +172,20 @@ impl Vbuf64Rasterizer {
             cache: pipeline_cache,
         });
 
+        let mesh = super::mesh_raster::vbuf64_mesh(
+            device,
+            SHADER_SOURCE,
+            [
+                &camera_bgl,
+                meshlet_bgl,
+                &instances_bgl,
+                &vbuf_bgl,
+                &density_bgl,
+            ],
+            depth_format,
+            pipeline_cache,
+        );
+
         let camera_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("meshlet_vbuf64_camera_bg"),
             layout: &camera_bgl,
@@ -184,6 +203,7 @@ impl Vbuf64Rasterizer {
         Self {
             kept: Default::default(),
             pipeline,
+            mesh,
             visible_bgl,
             instances_bgl,
             vbuf_bgl,
@@ -211,6 +231,7 @@ impl Vbuf64Rasterizer {
         view_proj: glam::Mat4,
         clear_depth: bool,
         masked: Option<crate::meshlet::MaskedDraw<'_>>,
+        mesh: bool,
     ) {
         queue.write_buffer(
             &self.camera_buffer,
@@ -315,7 +336,14 @@ impl Vbuf64Rasterizer {
         pass.set_bind_group(3, &instances_bg, &[]);
         pass.set_bind_group(4, &vbuf_bg, &[]);
         pass.set_bind_group(5, &density_bg, &[]);
-        pass.draw_indirect(cull.indirect_args_buffer(), 0);
+        let meshed = mesh
+            && self
+                .mesh
+                .as_ref()
+                .is_some_and(|m| m.draw(device, &self.kept, &mut pass, cull));
+        if !meshed {
+            pass.draw_indirect(cull.indirect_args_buffer(), 0);
+        }
         if let Some(masked) = masked {
             masked.draw(
                 device,

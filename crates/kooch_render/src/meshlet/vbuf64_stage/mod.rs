@@ -11,6 +11,7 @@ pub(crate) use forward::ForwardList;
 pub(crate) use shader_cache::ShaderPipelines;
 mod fsr3;
 mod jitter;
+mod mesh_raster;
 mod motion;
 mod pick;
 mod raster;
@@ -461,6 +462,7 @@ impl Vbuf64Stage {
         view_proj: glam::Mat4,
         clear_depth: bool,
         masked: Option<crate::meshlet::MaskedDraw<'_>>,
+        mesh: bool,
     ) {
         self.clear.dispatch(
             device,
@@ -489,6 +491,7 @@ impl Vbuf64Stage {
             view_proj,
             clear_depth,
             masked,
+            mesh,
         );
     }
 }
