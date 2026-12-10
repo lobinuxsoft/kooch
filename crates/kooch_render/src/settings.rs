@@ -141,6 +141,11 @@ pub struct RenderSettings {
     #[serde(default = "default_meshlet_two_level")]
     #[reflect(group = "Geometry")]
     pub meshlet_two_level: bool,
+    /// Rasterise the meshlet passes (geometry, masked, transparent, shadows) with hardware mesh shaders where the
+    /// GPU has them (#2134); without the feature the instanced raster runs instead.
+    #[serde(default = "default_mesh_shaders")]
+    #[reflect(group = "Geometry")]
+    pub mesh_shaders: bool,
     /// How far a local light may cast shadow pages from, in multiples of its OWN range. The light
     /// still SHADES past it; only its shadow stops being paid for.
     #[serde(default = "default_shadow_light_reach")]
@@ -266,6 +271,7 @@ impl Default for RenderSettings {
             meshlet_lod_error: default_meshlet_lod_error(),
             meshlet_min_pixels: default_meshlet_min_pixels(),
             meshlet_two_level: default_meshlet_two_level(),
+            mesh_shaders: default_mesh_shaders(),
             aperture_f_stops: default_aperture(),
             shutter_speed_s: default_shutter(),
             sensitivity_iso: default_iso(),
@@ -328,6 +334,7 @@ impl RenderSettings {
             // the meaningful "off", not a degenerate value.
             min_screen_pixels: self.meshlet_min_pixels.clamp(0.0, 256.0),
             two_level: self.meshlet_two_level,
+            mesh_shaders: self.mesh_shaders,
         }
     }
 
@@ -335,6 +342,7 @@ impl RenderSettings {
         ShadowSettings {
             page_normal_offset: self.shadow_normal_offset,
             page_march: self.shadow_page_march,
+            mesh_shaders: self.mesh_shaders,
             page_geometry: self.shadow_page_geometry,
             page_halo: self.shadow_page_halo,
             max_distance: self.shadow_distance,

@@ -13,19 +13,19 @@ use super::*;
 #[ignore = "measures; run with --ignored --nocapture"]
 fn what_a_refresh_costs() {
     let mut state = SysMetricsState::default();
+    let Some(system) = state.system.as_mut() else {
+        println!("\n  sysinfo unavailable on this platform\n");
+        return;
+    };
     // First refresh builds the baseline and is not what a steady
     // frame pays.
-    state
-        .system
-        .refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
+    system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
 
     const SAMPLES: usize = 20;
     let start = std::time::Instant::now();
     for _ in 0..SAMPLES {
-        state
-            .system
-            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
-        state.system.refresh_processes_specifics(
+        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[state.pid]),
             true,
             ProcessRefreshKind::nothing().with_cpu().with_memory(),

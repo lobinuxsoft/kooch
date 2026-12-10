@@ -45,6 +45,7 @@
 
 mod dispatch;
 mod init;
+mod mesh_grid;
 mod pipelines;
 mod types;
 
@@ -67,6 +68,10 @@ pub(super) const DISPATCH_ARGS_BYTES: u64 = 12;
 pub const CULL_CHUNK_MESHLETS: u32 = 64;
 
 pub use dispatch::chunks_for;
+pub use mesh_grid::{
+    MESH_LANES, MESH_ROW, MESH_WALK, mesh_module, mesh_options, mesh_ready, mesh_visible_entries,
+    mesh_visible_layout,
+};
 pub use pipelines::MeshletCullPipelines;
 pub use types::{DrawIndirectArgs, HiZTestParams};
 
@@ -85,6 +90,8 @@ pub struct MeshletCull {
     /// as the workgroup count and the loop bound.
     pub(super) culled_count: wgpu::Buffer,
     pub(super) indirect_args: wgpu::Buffer,
+    /// The same survivors as a mesh-shader grid, where the device has mesh shaders (#2134).
+    pub(super) mesh_grid: Option<mesh_grid::MeshGrid>,
     /// Per-group atomic<u32> buffer the 2-pass cull (#465) writes in pass 1 and reads in pass 2.
     /// Sized to `group_capacity`, resized geometrically by [`Self::ensure_group_capacity`] when a
     /// scene's pool grows past it. Cleared each frame before pass 1.
@@ -298,6 +305,12 @@ impl MeshletCull {
     /// write it from the cull shader.
     pub fn indirect_args_buffer(&self) -> &wgpu::Buffer {
         &self.indirect_args
+    }
+
+    /// `draw_mesh_tasks_indirect` args over the survivors, then their count (#2134). `None`
+    /// without mesh shaders.
+    pub fn mesh_args(&self) -> Option<&wgpu::Buffer> {
+        self.mesh_grid.as_ref().map(|grid| &grid.args)
     }
 
     /// `wgpu::Buffer` holding the `vec2<u32>(instance, meshlet)` pairs that

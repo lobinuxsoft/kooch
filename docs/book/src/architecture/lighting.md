@@ -1605,6 +1605,7 @@ which is never in doubt.
 | `shadow_normal_offset` | the lookup's step along the normal, as Unreal's `NormalBias`: thousandths of the camera distance × `tan(fov/2)` (0.5). No depth bias: the receiver-plane gradient is always on |
 | `shadow_page_march` | march the atlas instead of one PCF lookup (off) |
 | `shadow_page_geometry` | expand from the geometry, one thread per surviving meshlet, instead of pages × survivors (on, #1022) |
+| `mesh_shaders` (Geometry) | also rasterises the shadow pages, cascades, spots and points with mesh shaders (on, #2134). See *Mesh shaders* in the render pipeline chapter |
 | `shadow_page_halo` | how far, in pages, a receiver dilates its request — Epic's `PageDilationOffset` (0 = off) |
 | `shadow_light_reach` | how far a local light casts pages from, in multiples of its own range (2); it still shades past it |
 | `shadow_clipmap_levels` | the sun clipmap's levels (17, 1–24): each one doubles the reach, for almost no memory (#2026) |

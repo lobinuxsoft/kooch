@@ -87,13 +87,18 @@ pub struct MaskedRaster {
     depth_format: wgpu::TextureFormat,
     layouts: Layouts,
     pipelines: ShaderPipelines<wgpu::RenderPipeline>,
+    /// The same per material as mesh shaders (#2134), built only while `mesh` is on.
+    mesh_pipelines: ShaderPipelines<wgpu::RenderPipeline>,
+    /// What `.rendersettings` asked for this frame, where [`Layouts::mesh`] allows it.
+    mesh: bool,
     table: wgpu::Buffer,
     camera: wgpu::Buffer,
     inti: wgpu::Buffer,
     screen: wgpu::Buffer,
     screen_stride: u64,
-    /// This frame's bins, in order: the material slot each draws, and its pipeline.
-    bins: Vec<(u32, wgpu::RenderPipeline)>,
+    /// This frame's bins, in order: the material slot each draws, its pipeline, and its mesh
+    /// pipeline while the mesh path is on.
+    bins: Vec<(u32, wgpu::RenderPipeline, Option<wgpu::RenderPipeline>)>,
 }
 
 impl MaskedRaster {
@@ -119,6 +124,8 @@ impl MaskedRaster {
             depth_format,
             layouts: Layouts::new(device, target, meshlet_bgl),
             pipelines: ShaderPipelines::new(&[ShaderKind::Surface, ShaderKind::Unlit]),
+            mesh_pipelines: ShaderPipelines::new(&[ShaderKind::Surface, ShaderKind::Unlit]),
+            mesh: false,
             table: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("masked_bin_table"),
                 size: (MATERIAL_SLOTS * 4) as u64,
@@ -164,7 +171,8 @@ impl MaskedRaster {
                     refused[slot] = true;
                     continue;
                 };
-                self.bins.push((slot as u32, pipeline));
+                let mesh = materials.and_then(|m| self.mesh_pipeline(device, m, slot as u32));
+                self.bins.push((slot as u32, pipeline, mesh));
                 table[slot] = self.bins.len() as u32;
             }
             instance.flags |= INSTANCE_MASKED;
@@ -194,7 +202,7 @@ impl MaskedRaster {
             bytemuck::cast_slice(&[position.x, position.y, position.z, 0.0]),
         );
         let mut bytes = vec![0u8; (self.screen_stride * self.bins.len() as u64) as usize];
-        for (bin, (slot, _)) in self.bins.iter().enumerate() {
+        for (bin, (slot, _, _)) in self.bins.iter().enumerate() {
             let at = bin * self.screen_stride as usize;
             let screen = Screen {
                 size: [frame.size.0, frame.size.1],
@@ -207,6 +215,28 @@ impl MaskedRaster {
             bytes[at..at + std::mem::size_of::<Screen>()].copy_from_slice(bytes_of(&screen));
         }
         queue.write_buffer(&self.screen, 0, &bytes);
+    }
+
+    /// Whether the bins draw with mesh shaders (#2134). Takes effect at the next [`Self::assign`].
+    pub fn set_mesh(&mut self, on: bool) {
+        self.mesh = on && self.layouts.mesh;
+    }
+
+    /// `slot`'s mesh pipeline, while the mesh path is on.
+    fn mesh_pipeline(
+        &self,
+        device: &wgpu::Device,
+        materials: &MaterialPipeline,
+        slot: u32,
+    ) -> Option<wgpu::RenderPipeline> {
+        if !self.mesh {
+            return None;
+        }
+        let (guid, surface) = materials.slot_surface(slot)?;
+        self.mesh_pipelines.get(guid, surface, false, |surface| {
+            let source = compose_masked_shader(self.target, &surface.params_wgsl, &surface.source);
+            layouts::mesh_pipeline(device, &self.layouts, self.depth_format, &source)
+        })
     }
 
     /// The pipeline for `slot`'s shader, when it is masked and compiles.

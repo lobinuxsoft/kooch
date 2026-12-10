@@ -186,6 +186,42 @@ what was visible last frame, the pyramid is rebuilt from that depth, and
 pass B recovers whatever pass A wrongly occluded. Metal has no
 `atomic_uint64`, so this path is not legacy — it is the Apple path.
 
+### Mesh shaders (#2134)
+
+Every meshlet raster is an instanced draw: one instance per visible
+`(instance, meshlet)` pair and `3 × 124` vertex invocations, each corner
+re-running the whole vertex fetch and transform, and a short meshlet's
+tail spent on degenerate vertices. `mesh_shaders` in `.rendersettings`
+(Geometry, on by default) swaps them for hardware mesh shaders. One 128-lane
+workgroup per pair places each vertex once and emits exactly the
+meshlet's triangles.
+
+- **What runs it:** the R64 visibility raster, the masked bins (R64),
+  the cascade, spot and point shadows, the shadow pages and the
+  transparent passes (layered insert, clip and tail, and the sorted
+  fallback). Each reads the same lists as its instanced draw, so
+  toggling compares the two frame against frame on the same GPU scopes.
+- **Transparent runs:** a mesh dispatch has no first instance, so each
+  run's first slot and length ride in the immediates
+  (`Features::IMMEDIATES`, push constants on Vulkan). The tail's
+  overflow-gated draw carries a mesh grid beside its instanced args,
+  emptied by the same pass.
+- **What does not:**
+  - The R32 path stays instanced: its devices lack the 64-bit atomics
+    that every mesh-shader GPU has.
+- **Where it works:** Vulkan with `VK_EXT_mesh_shader` (wgpu's
+  `EXPERIMENTAL_MESH_SHADER`). It is never requested on a CPU adapter:
+  llvmpipe advertises the extension and fails on naga's output.
+  Elsewhere the instanced draws run, whatever the switch says.
+- **Why both paths stay:** the instanced raster is the fallback until
+  mesh shaders leave wgpu's experimental set or reach 60% of the
+  hardware market (Vega/Iris Xe laptops, Pascal, RDNA1 and llvmpipe
+  lack them).
+- **The grid:** each cull turns its survivor count into a dispatch
+  grid, in rows of 65535 workgroups, the per-dimension minimum Vulkan
+  guarantees. The count itself rides along so the last row stops at it.
+  The shared pieces live in `mesh_walk.wgsl`.
+
 ### Shading
 
 Both paths reconstruct the surface the same way, through
@@ -494,7 +530,15 @@ square into one layer of a 128×128 `R8Unorm` array (32 layers), with a table na
 slot's layer. The shadow rasters — cascades, spot and point faces, the virtual pages — switch to a
 variant whose fragment samples that coverage at the corner's uv and drops the fragment against a
 4×4 Bayer threshold, which the shadow filter averages into partial shadow. Only while a
-transparent material casts: otherwise the classic rasters keep their fragment-less pipeline. A
+transparent material casts: otherwise the classic rasters keep their fragment-less pipeline.
+
+The virtual pages do better than the dither (#2134): a pane writes no depth there. After the depth
+pass, a second pass per atlas layer adds each pane's optical depth, `-ln(1 - α)`, into an `R8Unorm`
+glass atlas the same size as the depth one (+32 MiB at the defaults), testing against the opaque
+depth without writing it. Additive, so panes need no sort; the dirty pages' glass is wiped every
+frame by the same quads that wipe their depth. The page PCF reads it per tap beside the depth, so a
+30% pane casts a smooth 30% shadow. Limits: glass behind a receiver still darkens it, and the
+march mode reads depth only. Masked materials keep their 0.5 cut in depth. A
 caster whose shader reads `input.time` hashes the frame into its instance hash, so its cached
 pages and cube faces redraw instead of freezing.
 

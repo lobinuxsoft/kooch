@@ -11,22 +11,13 @@ impl PageRasterizer {
         pool: PoolConfig,
         max_triangles_per_meshlet: u32,
     ) -> Self {
-        let atlas = atlas_texture(device, config, pool);
-        let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-        let layers = (0..atlas.depth_or_array_layers())
-            .map(|layer| {
-                atlas.create_view(&wgpu::TextureViewDescriptor {
-                    label: Some("shadow_page_atlas_layer"),
-                    dimension: Some(wgpu::TextureViewDimension::D2),
-                    base_array_layer: layer,
-                    array_layer_count: Some(1),
-                    ..Default::default()
-                })
-            })
-            .collect();
+        let atlas = atlas_texture(
+            device,
+            config,
+            pool,
+            ("shadow_page_atlas", PAGE_DEPTH_FORMAT),
+        );
+        let (atlas_view, layers) = layer_views(&atlas);
         let levels = clipmap.levels;
         // Sun buckets plus one bucket per lamp; every per-bucket buffer
         // is sized for both halves.
@@ -114,7 +105,9 @@ impl PageRasterizer {
         let expand_bgl = expand_layout(device);
         let storage_bgl = storage_layout(
             device,
-            wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX,
+            wgpu::ShaderStages::COMPUTE
+                | wgpu::ShaderStages::VERTEX
+                | crate::meshlet::mesh_stage(device),
         );
         let meshlets_bgl = meshlets_layout(device);
         let expand_pipeline_layout =
@@ -181,13 +174,32 @@ impl PageRasterizer {
             cache: None,
         });
 
-        let depth_alpha = alpha::depth_alpha(
-            device,
-            &depth_source,
-            [&depth_bgl, meshlet_bgl, &storage_bgl],
-            clipped,
-            unclipped,
-        );
+        let alpha_module = alpha::alpha_module(device, &depth_source);
+        let alpha_layout = alpha::alpha_layout(device, [&depth_bgl, meshlet_bgl, &storage_bgl]);
+        let clip = (clipped, unclipped);
+        let depth_alpha = alpha::depth_alpha(device, &alpha_module, &alpha_layout, clip, false);
+
+        let draw_args = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("page_raster_draw_args"),
+            // Two draws, the pairs and one quad per dirty page, then the mesh path's grid.
+            size: mesh::MESH_ARGS + 16,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mesh = (max_triangles_per_meshlet <= 128)
+            .then(|| {
+                mesh::page_mesh(
+                    device,
+                    &depth_source,
+                    [&depth_bgl, meshlet_bgl, &storage_bgl],
+                    &draw_args,
+                    unclipped,
+                )
+            })
+            .flatten();
 
         let clear_bgl = clear_layout(device);
         let clear_pipeline_layout =
@@ -196,6 +208,18 @@ impl PageRasterizer {
                 bind_group_layouts: &[Some(&clear_bgl)],
                 immediate_size: 0,
             });
+        let glass = glass::PageGlass::new(
+            device,
+            atlas_texture(
+                device,
+                config,
+                pool,
+                ("shadow_page_glass", glass::GLASS_FORMAT),
+            ),
+            &alpha_module,
+            (&alpha_layout, &clear_pipeline_layout),
+            clip,
+        );
         let page_clear = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("page_clear"),
             layout: Some(&clear_pipeline_layout),
@@ -276,13 +300,7 @@ impl PageRasterizer {
                 usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            draw_args: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("page_raster_draw_args"),
-                // Two draws: the pairs, then one quad per dirty page.
-                size: 32,
-                usage: storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
+            draw_args,
             pairs: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("page_raster_pairs"),
                 size: PAIR_CAPACITY as u64 * PAIR_BYTES,
@@ -357,6 +375,8 @@ impl PageRasterizer {
             depth_bgl,
             depth,
             depth_alpha,
+            mesh,
+            glass,
             invalidate,
             invalidate_bgl,
             page_clear,

@@ -210,6 +210,8 @@ struct IntiClusterCell {
 // 🔴 `textureLoad`, never a sampler: a filter cannot stop at a page border. An array with a layer
 // per view, so two viewports share the pool without clearing each other's pages.
 @group({{INTI_GROUP}}) @binding(11) var inti_page_atlas: texture_depth_2d_array;
+// The panes' optical depth in front of each atlas texel (#2134): a pane attenuates, not dithers.
+@group({{INTI_GROUP}}) @binding(14) var inti_page_glass: texture_2d_array<f32>;
 // Each light at the pose its pages were drawn from (#1861): a small moving lamp redraws every few
 // frames, so its shadow is sampled from where it was drawn, not where it lights from.
 @group({{INTI_GROUP}}) @binding(13) var<storage, read> inti_page_lights: array<IntiLight>;

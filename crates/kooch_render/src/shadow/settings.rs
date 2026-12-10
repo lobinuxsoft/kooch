@@ -48,6 +48,8 @@ pub struct ShadowSettings {
     /// Whether the shading MARCHES the atlas rather than sampling one texel through a PCF box
     /// (#1017).
     pub page_march: bool,
+    /// Whether the shadow rasters use mesh shaders. See `RenderSettings::mesh_shaders`.
+    pub mesh_shaders: bool,
     /// Whether the expansion runs from the geometry rather than pairing
     /// pages against survivors (#1022). See
     /// `RenderSettings::shadow_page_geometry`.
@@ -93,6 +95,7 @@ impl Default for ShadowSettings {
             // 🔴 OFF. It replaces the reader every shipped frame goes through and it costs rays
             // times steps of lookups against the box's taps.
             page_march: false,
+            mesh_shaders: true,
             // Off: the shape is new and what it costs on a real scene
             // is a measurement nobody has taken. The pairs are the same
             // pairs either way, so nothing is lost by measuring first.

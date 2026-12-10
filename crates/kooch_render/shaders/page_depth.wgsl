@@ -88,20 +88,53 @@ struct PageGeom {
     material: u32,
 }
 
-/// One body, two entry points. Splitting it was the point: the clipped path differs from the
-/// fragment path in what it DECLARES, never in where it puts a vertex, and a second copy of this
-/// arithmetic is how the two paths would quietly stop agreeing.
+/// A vertex the draw does not want, outside the clip volume.
+fn page_dead() -> PageGeom {
+    var out: PageGeom;
+    out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    out.rect = vec4<f32>(0.0);
+    out.local = vec2<f32>(0.0);
+    out.w = 1.0;
+    out.dead = true;
+    out.uv = vec2<f32>(0.0);
+    out.material = 0u;
+    return out;
+}
+
+/// One corner of the instanced draw. The vertex and mesh paths share [`page_vertex`], so they
+/// differ in how they walk a meshlet, never in where they put a vertex.
 fn page_geometry(vertex_index: u32, instance_index: u32) -> PageGeom {
+    let pair = pairs[instance_index];
+    let meshlet_id = pair.w;
+    let desc = meshlet_at(meshlet_id);
+
+    // 🔴 This pass owns ONE layer, and a page in another one would land
+    // on the same texels of the wrong layer — corruption, not a miss.
+    if page_layer(pair.y, raster.views.z) != raster.layer.x {
+        return page_dead();
+    }
+
+    let triangle_idx = vertex_index / 3u;
+    let corner_idx = vertex_index % 3u;
+    // The draw is indirect with a fixed vertex count per meshlet, so the tail of a meshlet with
+    // fewer triangles still runs. Sending those vertices outside the clip volume discards the
+    // triangle without a branch anywhere else.
+    if triangle_idx >= desc.triangle_count {
+        return page_dead();
+    }
+
+    let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
+    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
+    return page_vertex(pair, vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx));
+}
+
+/// Vertex `global` of the pair's meshlet, placed in the pair's page.
+fn page_vertex(pair: vec4<u32>, global: u32) -> PageGeom {
     var out: PageGeom;
     out.local = vec2<f32>(0.0);
     out.w = 1.0;
     out.dead = false;
-    out.uv = vec2<f32>(0.0);
-    out.material = 0u;
-    let pair = pairs[instance_index];
     let inst_id = pair.z;
-    let meshlet_id = pair.w;
-    let desc = meshlet_at(meshlet_id);
 
     let id = page_decode(
         pair.x,
@@ -113,31 +146,7 @@ fn page_geometry(vertex_index: u32, instance_index: u32) -> PageGeom {
         raster.pool.w,
     );
     out.rect = page_atlas_rect(pair.y, raster.views.z, raster.pool.z, raster.pool.w);
-
-    // 🔴 This pass owns ONE layer, and a page in another one would land
-    // on the same texels of the wrong layer — corruption, not a miss.
-    // Out of the clip volume, the same way the meshlet tail below is.
-    if page_layer(pair.y, raster.views.z) != raster.layer.x {
-        out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.dead = true;
-        return out;
-    }
-
-    let triangle_idx = vertex_index / 3u;
-    let corner_idx = vertex_index % 3u;
-    // The draw is indirect with a fixed vertex count per meshlet, so the tail of a meshlet with
-    // fewer triangles still runs. Sending those vertices outside the clip volume discards the
-    // triangle without a branch anywhere else.
-    if triangle_idx >= desc.triangle_count {
-        out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.dead = true;
-        return out;
-    }
-
-    let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
-    let local_vertex_idx = corner_at(meshlet_id, byte_offset);
-    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
-    let v = vertex_at(global_vertex_idx);
+    let v = vertex_at(global);
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world = (instances[inst_id].transform * vec4<f32>(pos, 1.0)).xyz;
     out.uv = vec2<f32>(v.uv[0], v.uv[1]);

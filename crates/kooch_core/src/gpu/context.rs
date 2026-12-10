@@ -7,8 +7,8 @@ use crate::pipeline_cache;
 
 use super::dlss::{DlssRuntime, DlssSupport, Sdk};
 use super::error::GpuError;
-use super::features::{optional_features, required_engine_features};
-use super::limits::elevated_compute_limits;
+use super::features::{experimental, optional_features, required_engine_features};
+use super::limits::{elevated_compute_limits, with_mesh_limits};
 
 /// Central GPU context holding all wgpu state.
 pub struct GpuContext {
@@ -57,8 +57,11 @@ impl GpuContext {
             "GPU adapter selected"
         );
 
-        let required_limits = elevated_compute_limits(&adapter);
         let required_features = required_engine_features(&adapter) | optional_features(&adapter);
+        let mut required_limits = elevated_compute_limits(&adapter);
+        if required_features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
+            required_limits = with_mesh_limits(required_limits, &adapter.limits());
+        }
 
         // Same reason as the instance: the DLSS device extensions are
         // registered while the device is being opened, or never.
@@ -70,7 +73,7 @@ impl GpuContext {
                 required_limits: required_limits.clone(),
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::default(),
+                experimental_features: experimental(required_features),
             },
             &required_limits,
             &mut dlss,

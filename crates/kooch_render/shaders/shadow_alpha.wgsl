@@ -10,18 +10,24 @@
 
 const SHADOW_ALPHA_MASKED: u32 = 0x80000000u;
 
-fn shadow_alpha_keeps(material: u32, uv: vec2<f32>, texel: vec2<f32>) -> bool {
+/// The material's coverage at `uv`: `x` its alpha, `y` 0 solid, 1 masked, 2 a pane.
+fn shadow_alpha_read(material: u32, uv: vec2<f32>) -> vec2<f32> {
     if material >= arrayLength(&shadow_alpha_layers) {
-        return true;
+        return vec2<f32>(1.0, 0.0);
     }
     let entry = shadow_alpha_layers[material];
     let layer = entry & ~SHADOW_ALPHA_MASKED;
     if layer == 0u {
-        return true;
+        return vec2<f32>(1.0, 0.0);
     }
     let alpha = textureSampleLevel(shadow_alpha_atlas, shadow_alpha_sampler, uv, layer - 1u, 0.0).r;
-    if (entry & SHADOW_ALPHA_MASKED) != 0u {
-        return alpha >= 0.5;
+    return vec2<f32>(alpha, select(2.0, 1.0, (entry & SHADOW_ALPHA_MASKED) != 0u));
+}
+
+fn shadow_alpha_keeps(material: u32, uv: vec2<f32>, texel: vec2<f32>) -> bool {
+    let read = shadow_alpha_read(material, uv);
+    if read.y < 2.0 {
+        return read.x >= 0.5;
     }
     // 4×4 Bayer: sixteen evenly spread thresholds, so a 30% pane blocks 30% of any 4×4 block.
     var bayer = array<f32, 16>(
@@ -31,5 +37,5 @@ fn shadow_alpha_keeps(material: u32, uv: vec2<f32>, texel: vec2<f32>) -> bool {
         15.0, 7.0, 13.0, 5.0,
     );
     let at = vec2<u32>(texel) & vec2<u32>(3u);
-    return alpha > (bayer[at.y * 4u + at.x] + 0.5) / 16.0;
+    return read.x > (bayer[at.y * 4u + at.x] + 0.5) / 16.0;
 }

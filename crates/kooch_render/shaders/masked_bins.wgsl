@@ -9,6 +9,15 @@ struct DrawArgs {
     first_instance: u32,
 }
 
+// A bin's instanced draw, then its mesh-shader grid and count (#2134).
+struct BinArgs {
+    draw: DrawArgs,
+    grid: vec4<u32>,
+}
+
+// Mirrors `MESH_ROW` in `mesh_walk.wgsl`.
+const MESH_ROW: u32 = 65535u;
+
 struct MeshInstance {
     transform: mat4x4<f32>,
     mesh_id: u32,
@@ -36,7 +45,7 @@ const MAX_GROUPS: u32 = 65535u;
 // Counts, then cursors once the offsets are taken.
 @group(0) @binding(4) var<storage, read_write> counts: array<atomic<u32>, BINS>;
 @group(0) @binding(5) var<storage, read_write> bases: array<u32, BINS>;
-@group(0) @binding(6) var<storage, read_write> args: array<DrawArgs, BINS>;
+@group(0) @binding(6) var<storage, read_write> args: array<BinArgs, BINS>;
 // Slots into `visible_meshlets`, bin after bin.
 @group(0) @binding(7) var<storage, read_write> slots: array<u32>;
 // A group of its own: bound while the dispatches that read it as indirect args run, it would be a
@@ -88,7 +97,10 @@ fn cs_offsets() {
     for (var bin = 0u; bin < BINS; bin++) {
         let count = atomicLoad(&counts[bin]);
         bases[bin] = base;
-        args[bin] = DrawArgs(cull_args[0], count, 0u, 0u);
+        args[bin] = BinArgs(
+            DrawArgs(cull_args[0], count, 0u, 0u),
+            vec4<u32>(min(count, MESH_ROW), (count + MESH_ROW - 1u) / MESH_ROW, 1u, count),
+        );
         atomicStore(&counts[bin], 0u);
         base += count;
     }

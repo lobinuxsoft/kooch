@@ -121,7 +121,37 @@ pub(super) fn optional_features(adapter: &Adapter) -> wgpu::Features {
             "TEXTURE_ATOMIC available standalone — advanced debug modes enabled (R32Uint atomic)"
         );
     }
-    features
+    features | mesh_features(adapter)
+}
+
+/// Hardware mesh shaders (#2134), only on Vulkan and never on a CPU rasteriser: llvmpipe advertises
+/// `VK_EXT_mesh_shader` and then fails on naga's output (gfx-rs/wgpu#8727).
+pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
+    let mesh = wgpu::Features::EXPERIMENTAL_MESH_SHADER;
+    let info = adapter.get_info();
+    if adapter.features().contains(mesh)
+        && info.backend == wgpu::Backend::Vulkan
+        && info.device_type != wgpu::DeviceType::Cpu
+    {
+        tracing::info!("mesh shader feature available — the mesh_shaders setting can take effect");
+        // The transparent mesh passes hand each run's first slot over in the immediates.
+        mesh | (adapter.features() & wgpu::Features::IMMEDIATES)
+    } else {
+        tracing::info!(backend = ?info.backend, "mesh shader feature unavailable — mesh_shaders is ignored");
+        wgpu::Features::empty()
+    }
+}
+
+/// The token wgpu asks for before it opens a device with an `EXPERIMENTAL_` feature.
+#[allow(unsafe_code)]
+pub(super) fn experimental(features: wgpu::Features) -> wgpu::ExperimentalFeatures {
+    if features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
+        // SAFETY: the only experimental feature requested is mesh shading, and its one consumer
+        // (the shadow pages' depth pass) is opt-in from `.rendersettings`.
+        unsafe { wgpu::ExperimentalFeatures::enabled() }
+    } else {
+        wgpu::ExperimentalFeatures::disabled()
+    }
 }
 
 /// Returns the feature bundle required for the Bevy-style atomic R64 visibility buffer (#493). All

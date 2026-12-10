@@ -90,11 +90,15 @@ fn shadow_corner(vertex_index: u32, instance_index: u32) -> ShadowCorner {
 
     let byte_offset = desc.triangle_offset + triangle_idx * 3u + corner_idx;
     let local_vertex_idx = corner_at(meshlet_id, byte_offset);
-    let global_vertex_idx = vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx);
-    let v = vertex_at(global_vertex_idx);
+    return shadow_place(inst_id, vertex_id(meshlet_id, desc.vertex_offset + local_vertex_idx));
+}
 
+/// Vertex `global` of instance `inst_id`, from the light. Shared with the mesh path (#2134).
+fn shadow_place(inst_id: u32, global: u32) -> ShadowCorner {
+    let v = vertex_at(global);
     let pos = vec3<f32>(v.position[0], v.position[1], v.position[2]);
     let world_pos = instances[inst_id].transform * vec4<f32>(pos, 1.0);
+    var out: ShadowCorner;
     out.clip = cascade.view_proj * world_pos;
     out.uv = vec2<f32>(v.uv[0], v.uv[1]);
     out.material = instances[inst_id].material_id;

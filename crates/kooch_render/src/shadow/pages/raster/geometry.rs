@@ -71,10 +71,11 @@ pub(super) fn atlas_texture(
     device: &wgpu::Device,
     config: PageConfig,
     pool: PoolConfig,
+    (label, format): (&str, wgpu::TextureFormat),
 ) -> wgpu::Texture {
     let side = pool.per_row() * config.page;
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("shadow_page_atlas"),
+        label: Some(label),
         size: wgpu::Extent3d {
             width: side,
             height: side,
@@ -83,7 +84,7 @@ pub(super) fn atlas_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: PAGE_DEPTH_FORMAT,
+        format,
         // COPY_SRC is for the end-to-end rig (`a_lamp_page_holds_what_its_light_sees`), which reads
         // pages back and checks them against the scene — the class of defect that until then was
         // only ever caught by a person staring at a broken frame.
@@ -92,6 +93,26 @@ pub(super) fn atlas_texture(
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
+}
+
+/// The whole array, for what samples it, and one 2D view per layer, for the pass that fills it.
+pub(super) fn layer_views(texture: &wgpu::Texture) -> (wgpu::TextureView, Vec<wgpu::TextureView>) {
+    let whole = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let layers = (0..texture.depth_or_array_layers())
+        .map(|layer| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("shadow_page_atlas_layer"),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        })
+        .collect();
+    (whole, layers)
 }
 
 /// The content stamp of every sun clipmap level, for the cache gate.

@@ -48,14 +48,16 @@ pub use cull::{
 pub use debug::{MeshletDebugMode, MeshletLodSettings};
 pub use deferred::{DEFERRED_COLOR_FORMAT, MeshletDeferredShader};
 pub use dispatcher::{
-    DrawIndirectArgs, HiZTestParams, MeshletCull, MeshletCullPipelines, chunks_for,
+    DrawIndirectArgs, HiZTestParams, MESH_LANES, MESH_ROW, MESH_WALK, MeshletCull,
+    MeshletCullPipelines, chunks_for, mesh_module, mesh_options, mesh_ready, mesh_visible_entries,
+    mesh_visible_layout,
 };
 pub use drawer::MeshletDrawer;
 pub use generated::GeneratedMeshes;
 pub use gpu_meshes::{GpuMeshes, GpuRegion, PoolBuffers, PoolUsage, RegionAsk};
 pub use gpu_meshlet::{
-    GpuMeshletMesh, PoolBinding, PoolKeys, binding, meshlet_bind_group, meshlet_bind_group_layout,
-    pool_meshlet_bind_group,
+    GpuMeshletMesh, PoolBinding, PoolKeys, binding, mesh_stage, meshlet_bind_group,
+    meshlet_bind_group_layout, pool_meshlet_bind_group,
 };
 pub use gpu_timers::MeshletGpuTimers;
 pub use loader::MeshletMeshLoader;

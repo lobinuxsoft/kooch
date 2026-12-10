@@ -159,6 +159,17 @@ impl GpuLights {
                     },
                     count: None,
                 },
+                // The glass atlas (#2134), gathered with the point sampler beside the depth.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         })
     }
@@ -206,7 +217,8 @@ impl GpuLights {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let dummy_page_atlas = create_dummy_page_atlas(device);
+        let dummy_page_atlas = create_dummy_page_atlas(device, wgpu::TextureFormat::Depth32Float);
+        let dummy_page_glass = create_dummy_page_atlas(device, wgpu::TextureFormat::R8Unorm);
         let clusters = GpuClusters::new(device);
         let bind_group = create_bind_group(
             device,
@@ -224,6 +236,7 @@ impl GpuLights {
                 slots: &dummy_page_buffer,
                 work: &dummy_page_buffer,
                 atlas: &dummy_page_atlas,
+                glass: &dummy_page_glass,
                 lamps: &light_buffer,
             },
         );
@@ -241,9 +254,11 @@ impl GpuLights {
             page_slots: None,
             page_work: None,
             page_atlas: None,
+            page_glass: None,
             page_lamps: None,
             dummy_page_buffer,
             dummy_page_atlas,
+            dummy_page_glass,
             shadow_atlas: None,
             shadow_cubes: None,
             clusters,

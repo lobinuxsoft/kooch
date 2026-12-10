@@ -128,6 +128,7 @@ impl MeshletCull {
             mapped_at_creation: false,
         });
 
+        let mesh_grid = super::super::mesh_grid::MeshGrid::new(device, &visible_count);
         Self {
             params_buffer,
             hi_z_params_buffer,
@@ -136,6 +137,7 @@ impl MeshletCull {
             visible_count,
             culled_meshlets,
             culled_count,
+            mesh_grid,
             indirect_args,
             group_max_err,
             group_capacity: initial_group_capacity,

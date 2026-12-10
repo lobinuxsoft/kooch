@@ -93,7 +93,9 @@ fn inti_page_filter(
             // corner, half a texel short, which self-shadowed every slope facing one way (#2008).
             let here = receiver + dot(slope, reach + 0.5 - texel);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
-            let hit = select(1.0, 0.0, stored > here);
+            // What reaches past the panes in front of the tap: the optical depth the page stored.
+            let glass = exp(-textureLoad(inti_page_glass, at, tap_layer, 0).r * PAGE_GLASS_DENSITY);
+            let hit = select(glass, 0.0, stored > here);
             lit = lit + hit * wx * wy;
         }
     }
@@ -124,18 +126,18 @@ fn inti_page_filter_inside(
             );
             let base = corner + vec2<f32>(f32(x), f32(y));
             // The shared corner of the four texels, so the gather picks exactly them.
-            let depths = textureGather(
-                inti_page_atlas,
-                inti_shadow_point_sampler,
-                (origin + base + 1.0) / size,
-                layer,
+            let uv = (origin + base + 1.0) / size;
+            let depths = textureGather(inti_page_atlas, inti_shadow_point_sampler, uv, layer);
+            let glass = exp(
+                -textureGather(0, inti_page_glass, inti_shadow_point_sampler, uv, layer)
+                    * PAGE_GLASS_DENSITY,
             );
             // Gather order: x = (0, 1), y = (1, 1), z = (1, 0), w = (0, 0).
             // From the taps' centres, as `inti_page_filter`.
             let r = receiver + dot(slope, base + 0.5 - texel);
             let here = vec4<f32>(r + slope.y, r + slope.x + slope.y, r + slope.x, r);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
-            let hit = select(vec4<f32>(1.0), vec4<f32>(0.0), depths > here);
+            let hit = select(glass, vec4<f32>(0.0), depths > here);
             lit = lit + dot(hit, vec4<f32>(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x));
         }
     }

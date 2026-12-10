@@ -192,6 +192,11 @@ impl ShadowPass {
         self.rasterizer.set_alpha(alpha);
     }
 
+    /// Whether the casters draw with mesh shaders, where the device has them (#2134).
+    pub fn set_mesh(&mut self, on: bool) {
+        self.rasterizer.set_mesh(on);
+    }
+
     /// Records the cull and depth passes for every cascade.
     #[allow(clippy::too_many_arguments)]
     pub fn record(

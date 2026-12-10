@@ -10,6 +10,7 @@ use crate::meshlet::{
 };
 
 use super::super::super::{ScreenUbo, VBUF64_FORMAT};
+use super::super::mesh::{Fragment, MeshPipeline, forward_mesh_ready, mesh_layout, mesh_pipeline};
 
 /// The tail's accumulated colour and weight.
 pub(super) const ACCUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -52,10 +53,13 @@ pub(super) struct Layouts {
     pub args: wgpu::BindGroupLayout,
     /// Frame, pool, materials, scene, textures, lights: insert, tail and shade.
     pub material: wgpu::PipelineLayout,
+    /// `material` with the run in the immediates, where the mesh passes can run (#2134).
+    pub mesh: Option<wgpu::PipelineLayout>,
 }
 
 impl Layouts {
     pub(super) fn new(device: &wgpu::Device, meshlet_bgl: &wgpu::BindGroupLayout) -> Self {
+        let every = EVERY | crate::meshlet::mesh_stage(device);
         let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("transparent_frame_bgl"),
             entries: &[
@@ -69,10 +73,10 @@ impl Layouts {
                     },
                     count: None,
                 },
-                buffer(1, EVERY, wgpu::BufferBindingType::Uniform),
+                buffer(1, every, wgpu::BufferBindingType::Uniform),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: EVERY,
+                    visibility: every,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
@@ -107,7 +111,7 @@ impl Layouts {
         });
         let scene = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("transparent_scene_bgl"),
-            entries: &[buffer(0, EVERY, READ), buffer(1, EVERY, READ)],
+            entries: &[buffer(0, every, READ), buffer(1, every, READ)],
         });
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -141,18 +145,21 @@ impl Layouts {
         });
         let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
         let lights = kooch_lighting::GpuLights::bind_group_layout(device);
+        let groups = [
+            Some(&frame),
+            Some(meshlet_bgl),
+            Some(&materials),
+            Some(&scene),
+            Some(&textures),
+            Some(&lights),
+        ];
         let material = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("transparent_material_layout"),
-            bind_group_layouts: &[
-                Some(&frame),
-                Some(meshlet_bgl),
-                Some(&materials),
-                Some(&scene),
-                Some(&textures),
-                Some(&lights),
-            ],
+            bind_group_layouts: &groups,
             immediate_size: 0,
         });
+        let mesh = forward_mesh_ready(device)
+            .then(|| mesh_layout(device, "transparent_mesh_layout", &groups));
         Self {
             frame,
             materials,
@@ -160,6 +167,7 @@ impl Layouts {
             composite,
             args,
             material,
+            mesh,
         }
     }
 }
@@ -200,6 +208,72 @@ pub(super) fn insert(
     insert_from(device, layouts, depth_format, compose_transparent_insert())
 }
 
+/// The insert as a mesh pipeline, or `None` where the device cannot run one.
+pub(super) fn insert_mesh(
+    device: &wgpu::Device,
+    layouts: &Layouts,
+    depth_format: wgpu::TextureFormat,
+    surface: Option<&SurfaceSource>,
+) -> Option<wgpu::RenderPipeline> {
+    let layout = layouts.mesh.as_ref()?;
+    let source = match surface {
+        Some(surface) => clip_source(surface),
+        None => compose_transparent_insert(),
+    };
+    Some(mesh_pipeline(
+        device,
+        layout,
+        MeshPipeline {
+            label: "transparent_insert_mesh",
+            source: &source,
+            fragment: Fragment::Insert,
+            targets: &[],
+            primitive: both_faces(),
+            depth_stencil: depth_read(depth_format),
+        },
+    ))
+}
+
+/// The tail as a mesh pipeline, or `None` where the device cannot run one.
+pub(super) fn tail_mesh(
+    device: &wgpu::Device,
+    layouts: &Layouts,
+    depth_format: wgpu::TextureFormat,
+    surface: &SurfaceSource,
+) -> Option<wgpu::RenderPipeline> {
+    let layout = layouts.mesh.as_ref()?;
+    Some(mesh_pipeline(
+        device,
+        layout,
+        MeshPipeline {
+            label: "transparent_tail_mesh",
+            source: &tail_source(surface),
+            fragment: Fragment::Tail,
+            targets: &tail_targets(),
+            primitive: both_faces(),
+            depth_stencil: depth_read(depth_format),
+        },
+    ))
+}
+
+fn clip_source(surface: &SurfaceSource) -> String {
+    compose_material_shader(
+        TRANSPARENT_CLIP_INSERT_FRAME,
+        &surface.params_wgsl,
+        &surface.source,
+        false,
+    )
+}
+
+fn tail_source(surface: &SurfaceSource) -> String {
+    compose_material_shader(
+        TRANSPARENT_TAIL_FRAME,
+        &surface.params_wgsl,
+        &surface.source,
+        false,
+    )
+}
+
 /// A clipped material's own insert, which runs its surface to drop what falls below the clip.
 pub(super) fn clip_insert(
     device: &wgpu::Device,
@@ -207,13 +281,7 @@ pub(super) fn clip_insert(
     depth_format: wgpu::TextureFormat,
     surface: &SurfaceSource,
 ) -> wgpu::RenderPipeline {
-    let source = compose_material_shader(
-        TRANSPARENT_CLIP_INSERT_FRAME,
-        &surface.params_wgsl,
-        &surface.source,
-        false,
-    );
-    insert_from(device, layouts, depth_format, source)
+    insert_from(device, layouts, depth_format, clip_source(surface))
 }
 
 fn insert_from(
@@ -252,24 +320,7 @@ pub(super) fn tail(
     depth_format: wgpu::TextureFormat,
     surface: &SurfaceSource,
 ) -> wgpu::RenderPipeline {
-    let source = compose_material_shader(
-        TRANSPARENT_TAIL_FRAME,
-        &surface.params_wgsl,
-        &surface.source,
-        false,
-    );
-    let module = module(device, "transparent_tail", source);
-    let add = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
-    };
-    // What gets through multiplies: dst × (1 − α).
-    let through = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::Zero,
-        dst_factor: wgpu::BlendFactor::OneMinusSrc,
-        operation: wgpu::BlendOperation::Add,
-    };
+    let module = module(device, "transparent_tail", tail_source(surface));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("transparent_tail"),
         layout: Some(&layouts.material),
@@ -282,24 +333,7 @@ pub(super) fn tail(
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs_tail"),
-            targets: &[
-                Some(wgpu::ColorTargetState {
-                    format: ACCUM_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: add,
-                        alpha: add,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                }),
-                Some(wgpu::ColorTargetState {
-                    format: REVEAL_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: through,
-                        alpha: through,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                }),
-            ],
+            targets: &tail_targets(),
             compilation_options: Default::default(),
         }),
         primitive: both_faces(),
@@ -308,6 +342,38 @@ pub(super) fn tail(
         multiview_mask: None,
         cache: None,
     })
+}
+
+fn tail_targets() -> [Option<wgpu::ColorTargetState>; 2] {
+    let add = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    // What gets through multiplies: dst × (1 − α).
+    let through = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrc,
+        operation: wgpu::BlendOperation::Add,
+    };
+    [
+        Some(wgpu::ColorTargetState {
+            format: ACCUM_FORMAT,
+            blend: Some(wgpu::BlendState {
+                color: add,
+                alpha: add,
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(wgpu::ColorTargetState {
+            format: REVEAL_FORMAT,
+            blend: Some(wgpu::BlendState {
+                color: through,
+                alpha: through,
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+    ]
 }
 
 pub(super) fn shade(

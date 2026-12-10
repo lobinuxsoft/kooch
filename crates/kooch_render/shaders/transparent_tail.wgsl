@@ -10,6 +10,10 @@ struct TailOut {
 
 @fragment
 fn fs_tail(in: ForwardOut) -> TailOut {
+    return tail_body(in);
+}
+
+fn tail_body(in: ForwardOut) -> TailOut {
     if (opaque_covers(in.position)) {
         discard;
     }

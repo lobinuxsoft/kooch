@@ -45,11 +45,13 @@ pub struct GpuLights {
     page_slots: Option<wgpu::Buffer>,
     page_work: Option<wgpu::Buffer>,
     page_atlas: Option<wgpu::TextureView>,
+    page_glass: Option<wgpu::TextureView>,
     page_lamps: Option<wgpu::Buffer>,
     /// Bound when nothing pages: zeroed, so `sun.w` reads "no paging" rather than looking up an
     /// empty table.
     dummy_page_buffer: wgpu::Buffer,
     dummy_page_atlas: wgpu::TextureView,
+    dummy_page_glass: wgpu::TextureView,
     /// The cube array currently bound, or `None` while the dummy is.
     shadow_cubes: Option<wgpu::TextureView>,
     /// The froxel grid (#780), owned here: its buffers are bindings in this group and its input is
@@ -85,6 +87,7 @@ impl GpuLights {
     /// frame.
     pub fn bind_shadow_pages(&mut self, device: &wgpu::Device, pages: PageBinding<'_>) {
         let unchanged = self.page_atlas.as_ref().is_some_and(|v| v == pages.atlas)
+            && self.page_glass.as_ref().is_some_and(|v| v == pages.glass)
             && self
                 .page_uniform
                 .as_ref()
@@ -103,6 +106,7 @@ impl GpuLights {
         self.page_slots = Some(pages.slots.clone());
         self.page_work = Some(pages.work.clone());
         self.page_atlas = Some(pages.atlas.clone());
+        self.page_glass = Some(pages.glass.clone());
         self.page_lamps = Some(pages.lamps.clone());
         self.rebuild_bind_group(device);
     }
@@ -118,6 +122,7 @@ impl GpuLights {
         self.page_slots = None;
         self.page_work = None;
         self.page_atlas = None;
+        self.page_glass = None;
         self.page_lamps = None;
         self.rebuild_bind_group(device);
     }
@@ -147,6 +152,7 @@ impl GpuLights {
                 slots: self.page_slots.as_ref().unwrap_or(&self.dummy_page_buffer),
                 work: self.page_work.as_ref().unwrap_or(&self.dummy_page_buffer),
                 atlas: self.page_atlas.as_ref().unwrap_or(&self.dummy_page_atlas),
+                glass: self.page_glass.as_ref().unwrap_or(&self.dummy_page_glass),
                 lamps: self.page_lamps.as_ref().unwrap_or(&self.light_buffer),
             },
         );
@@ -400,6 +406,8 @@ pub struct PageBinding<'a> {
     /// The table's other half: only the pages debug view reads it (#1579).
     pub work: &'a wgpu::Buffer,
     pub atlas: &'a wgpu::TextureView,
+    /// The panes' optical depth per atlas texel (#2134), layered like `atlas`.
+    pub glass: &'a wgpu::TextureView,
     /// The lights at the pose each lamp's pages were drawn from (#1861), indexed like the lights.
     pub lamps: &'a wgpu::Buffer,
 }
@@ -477,13 +485,20 @@ fn create_bind_group(
                 binding: 13,
                 resource: pages.lamps.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: wgpu::BindingResource::TextureView(pages.glass),
+            },
         ],
     })
 }
 
 /// A 1x1 depth texture bound when no page is being sampled, for the same
 /// reason `create_dummy_shadow` exists.
-fn create_dummy_page_atlas(device: &wgpu::Device) -> wgpu::TextureView {
+fn create_dummy_page_atlas(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("inti_dummy_page_atlas"),
         size: wgpu::Extent3d {
@@ -494,7 +509,7 @@ fn create_dummy_page_atlas(device: &wgpu::Device) -> wgpu::TextureView {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });

@@ -136,5 +136,26 @@ pub fn elevated_compute_limits(adapter: &Adapter) -> wgpu::Limits {
     }
 }
 
+/// `limits` with the adapter's own mesh-shader limits: wgpu's defaults are zero, and a mesh pipeline
+/// is validated against them.
+pub fn with_mesh_limits(limits: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_task_workgroup_total_count: adapter.max_task_workgroup_total_count,
+        max_task_workgroups_per_dimension: adapter.max_task_workgroups_per_dimension,
+        max_mesh_workgroup_total_count: adapter.max_mesh_workgroup_total_count,
+        max_mesh_workgroups_per_dimension: adapter.max_mesh_workgroups_per_dimension,
+        max_task_invocations_per_workgroup: adapter.max_task_invocations_per_workgroup,
+        max_task_invocations_per_dimension: adapter.max_task_invocations_per_dimension,
+        max_mesh_invocations_per_workgroup: adapter.max_mesh_invocations_per_workgroup,
+        max_mesh_invocations_per_dimension: adapter.max_mesh_invocations_per_dimension,
+        max_task_payload_size: adapter.max_task_payload_size,
+        max_mesh_output_vertices: adapter.max_mesh_output_vertices,
+        max_mesh_output_primitives: adapter.max_mesh_output_primitives,
+        max_mesh_output_layers: adapter.max_mesh_output_layers,
+        max_immediate_size: adapter.max_immediate_size.min(128),
+        ..limits
+    }
+}
+
 #[cfg(test)]
 mod tests;

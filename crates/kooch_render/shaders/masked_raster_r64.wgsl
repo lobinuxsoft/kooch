@@ -4,6 +4,11 @@
 
 @fragment
 fn fs_masked(frag: MaskedOut) {
+    masked_write(frag);
+}
+
+// The fragment's body, shared with the mesh path's `fs_masked_mesh` (#2134).
+fn masked_write(frag: MaskedOut) {
     if (!masked_keeps(frag)) {
         discard;
     }
