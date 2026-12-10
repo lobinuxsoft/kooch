@@ -10,10 +10,13 @@ const PAGE_DENSE_WIDTH: f32 = 4.0;
 
 /// Where a tap `raw` texels from its page's corner reads. 🔴 A tap leaving the page resolves through
 /// the table, as Unreal's `VirtualToPhysicalTexel`; clamping drew a band along every seam. Absent
-/// neighbour, or a lamp (`PAGE_UNLISTED`): clamp.
+/// neighbour, or a lamp (`PAGE_UNLISTED`): clamp, and `held` is false.
 struct PageTap {
     at: vec2<i32>,
     layer: i32,
+    // Whether the texel read is the one asked for. The disc drops the others: clamped, a wide disc
+    // smeared the page's edge texels into page-shaped blocks under lamps.
+    held: bool,
     // `raw` when a neighbour holds it, else the clamped tap: the receiver plane needs the sample's
     // true distance from the pixel, or seams draw a grey line.
     reach: vec2<f32>,
@@ -30,8 +33,8 @@ fn inti_page_tap(
 ) -> PageTap {
     let last = f32(page_texels) - 1.0;
     let tap = clamp(raw, vec2<f32>(0.0), vec2<f32>(last));
-    var out = PageTap(vec2<i32>(origin + tap), layer, tap);
-    if all(raw == tap) || level == PAGE_UNLISTED {
+    var out = PageTap(vec2<i32>(origin + tap), layer, all(raw == tap), tap);
+    if out.held || level == PAGE_UNLISTED {
         return out;
     }
     // Which page the tap fell into, in whole pages, on the toroidal grid `sun_cell` keys by.
@@ -48,6 +51,7 @@ fn inti_page_tap(
         let place = page_place(found, inti_pages.views.z, inti_pages.pool.z, page_texels);
         out.at = vec2<i32>(vec2<f32>(place.xy) + raw - vec2<f32>(hop) * f32(page_texels));
         out.layer = i32(place.z);
+        out.held = true;
         out.reach = raw;
     }
     return out;
@@ -85,9 +89,14 @@ fn inti_page_blockers(
 ) -> vec2<f32> {
     var depth = 0.0;
     var blocked = 0.0;
+    var held = 0.0;
     for (var i = 0u; i < PAGE_SOFT_TAPS; i = i + 1u) {
         let raw = floor(texel + inti_page_disk(i, rotation) * radius);
         let tap = inti_page_tap(origin, layer, raw, page_texels, cell, level, side);
+        if !tap.held {
+            continue;
+        }
+        held = held + 1.0;
         let stored = textureLoad(inti_page_atlas, tap.at, tap.layer, 0);
         // Reversed-Z, with the tap's own receiver depth as `inti_page_filter`.
         if stored > receiver + dot(slope, tap.reach + 0.5 - texel) {
@@ -95,7 +104,7 @@ fn inti_page_blockers(
             blocked = blocked + 1.0;
         }
     }
-    return vec2<f32>(depth / max(blocked, 1.0), blocked / f32(PAGE_SOFT_TAPS));
+    return vec2<f32>(depth / max(blocked, 1.0), blocked / max(held, 1.0));
 }
 
 /// The wide filter: the same disc at `width / 2` texels, each tap a compare times its glass.
@@ -113,15 +122,35 @@ fn inti_page_disc(
     rotation: f32,
 ) -> f32 {
     var lit = 0.0;
+    var held = 0.0;
     for (var i = 0u; i < PAGE_SOFT_TAPS; i = i + 1u) {
         let raw = floor(texel + inti_page_disk(i, rotation) * (width * 0.5));
         let tap = inti_page_tap(origin, layer, raw, page_texels, cell, level, side);
+        if !tap.held {
+            continue;
+        }
+        held = held + 1.0;
         let stored = textureLoad(inti_page_atlas, tap.at, tap.layer, 0);
         let here = receiver + dot(slope, tap.reach + 0.5 - texel);
         let glass = exp(-textureLoad(inti_page_glass, tap.at, tap.layer, 0).r * PAGE_GLASS_DENSITY);
         lit = lit + select(glass, 0.0, stored > here);
     }
-    return lit / f32(PAGE_SOFT_TAPS);
+    // No tap held: the narrow answer is the pixel's own texel, which always is.
+    if !(held > 0.0) {
+        return inti_page_filter(
+            origin,
+            layer,
+            texel,
+            receiver,
+            slope,
+            page_texels,
+            cell,
+            level,
+            side,
+            1.0,
+        );
+    }
+    return lit / held;
 }
 
 /// PCSS for one page sample. `spread` turns the blockers' mean depth into the penumbra in metres:
@@ -142,7 +171,8 @@ fn inti_page_pcss(
     kind: u32,
     rotation: f32,
 ) -> f32 {
-    let reach = inti_pages.bias.w / max(texel_world, 1e-6);
+    // Half a page at most: past that a disc mostly reads neighbours, which lamps cannot.
+    let reach = min(inti_pages.bias.w / max(texel_world, 1e-6), f32(page_texels) * 0.5);
     let blockers = inti_page_blockers(
         origin,
         layer,
