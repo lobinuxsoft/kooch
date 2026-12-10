@@ -241,6 +241,7 @@ pub struct PageRasterizer {
     depth_alpha: wgpu::RenderPipeline,
     /// The same depth as a mesh shader (#2134), where the device has one.
     mesh: Option<mesh::PageMesh>,
+    glass: glass::PageGlass,
     invalidate: wgpu::ComputePipeline,
     invalidate_bgl: wgpu::BindGroupLayout,
     /// One quad per dirty page at far depth, depth test `Always`: the cache retired the layer clear.
@@ -251,8 +252,7 @@ pub struct PageRasterizer {
     frame: u32,
     /// The floating origin in metres, which the sun anchor is worked from (#2009).
     origin: glam::DVec3,
-    /// The readers' PCF footprint width in texels, carried in
-    /// `world.w`. 1 = bilinear. See `inti_page_filter` (#941).
+    /// The readers' PCF footprint width in texels, in `world.w`. 1 = bilinear (#941).
     softness: u32,
     /// The readers' shadow bias, carried in `bias`: `x` the normal step in metres per metre of
     /// camera distance, the rest unused (#2008).
@@ -269,8 +269,7 @@ pub struct PageRasterizer {
     /// whether or not anything reads it: the binding is part of the layout either way, and a
     /// texture the pass may sample has to hold this frame's answer.
     pyramid: PagePyramid,
-    /// Triangles a meshlet may hold — the builder's cap, and the fixed
-    /// vertex count the indirect draw issues.
+    /// Triangles a meshlet may hold: the builder's cap, and the indirect draw's vertex count.
     triangles: u32,
     culls: Vec<MeshletCull>,
     /// Whether the level culls enter per instance or per rectangle cell.
@@ -338,8 +337,7 @@ struct BoundKeys {
 }
 
 impl PageRasterizer {
-    /// The depth atlas every resident page is rasterised into: the whole array, shared by every
-    /// camera.
+    /// The depth atlas every resident page is rasterised into, shared by every camera.
     pub fn atlas(&self) -> &wgpu::TextureView {
         &self.atlas_view
     }
@@ -362,6 +360,7 @@ impl PageRasterizer {
     /// The page table is [`super::mark::PageMarker`]'s.
     pub fn device_bytes(&self) -> u64 {
         kooch_core::gpu::texture_bytes(&self.atlas)
+            + self.glass_bytes()
             + kooch_core::gpu::buffer_bytes(&[
                 &self.uniform,
                 &self.page_list,
@@ -582,7 +581,7 @@ mod mesh;
 use super::{lamp_cull, mark, pyramid};
 #[cfg(test)]
 use geometry::sun_frame;
-use geometry::{atlas_texture, level_clip, sun_gens, sun_span};
+use geometry::{atlas_texture, layer_views, level_clip, sun_gens, sun_span};
 pub(super) use layouts::{buffer_entry, entry, uniform_entry};
 use layouts::{
     clear_layout, compact_layout, depth_layout, expand_layout, invalidate_layout, meshlets_layout,
@@ -591,6 +590,7 @@ use layouts::{
 pub use readback::{RasterReadback, SlotState};
 
 mod geometry;
+mod glass;
 mod layouts;
 mod new;
 mod readback;

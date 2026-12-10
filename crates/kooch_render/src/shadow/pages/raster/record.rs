@@ -374,6 +374,7 @@ impl PageRasterizer {
                 }
             }
         }
+        self.record_glass(encoder, bound, view, meshlet_bg, alpha);
         close(track, depth_query, encoder);
 
         // The survivor counts, brought home alongside the page counts so

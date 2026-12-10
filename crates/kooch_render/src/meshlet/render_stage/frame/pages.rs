@@ -231,6 +231,7 @@ impl MeshletRenderStage {
                 slots: pool.slots(),
                 work: pool.work(),
                 atlas: raster.atlas(),
+                glass: raster.glass(),
                 lamps: &lamps,
             },
         );

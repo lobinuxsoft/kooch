@@ -1,6 +1,7 @@
 //! The depth pass as a mesh shader (#2134), built beside the instanced draw it is measured against.
 
-use super::{PAGE_DEPTH_FORMAT, PAGE_FRONT_FACE};
+use super::PAGE_FRONT_FACE;
+use super::glass::{GLASS_TARGET, depth_state};
 
 const MESH: &str = include_str!("../../../../shaders/page_mesh.wgsl");
 
@@ -13,6 +14,8 @@ pub(super) struct PageMesh {
     pub(super) pipeline: wgpu::RenderPipeline,
     /// The same, dropping what a transparent caster's coverage does not reach (#1224).
     pub(super) alpha: wgpu::RenderPipeline,
+    /// The panes into the glass atlas, over the depth the other two wrote.
+    pub(super) glass: wgpu::RenderPipeline,
     /// `draw_args` at group 4, read for the pair count the grid's last row overshoots.
     pub(super) args: wgpu::BindGroup,
 }
@@ -66,16 +69,19 @@ pub(super) fn page_mesh(
     };
     let opaque = layout("page_mesh_layout", None);
     let alpha = layout("page_mesh_alpha_layout", Some(&coverage));
-    let fragment = wgpu::FragmentState {
+    let fragment = |entry, targets| wgpu::FragmentState {
         module: &module,
-        entry_point: Some("fs_page_alpha_clipped"),
-        targets: &[],
+        entry_point: Some(entry),
+        targets,
         compilation_options: Default::default(),
     };
+    let cut = fragment("fs_page_alpha_clipped", &[]);
+    let pane = fragment("fs_page_glass_clipped", &GLASS_TARGET);
     Some(PageMesh {
         on: false,
         pipeline: pipeline(device, &module, &opaque, None, unclipped),
-        alpha: pipeline(device, &module, &alpha, Some(fragment), unclipped),
+        alpha: pipeline(device, &module, &alpha, Some(cut), unclipped),
+        glass: pipeline(device, &module, &alpha, Some(pane), unclipped),
         args,
     })
 }
@@ -108,13 +114,10 @@ fn pipeline(
             unclipped_depth: unclipped,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: PAGE_DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Greater),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        // A fragment with a target is the glass, which tests the depth without writing it.
+        depth_stencil: Some(depth_state(
+            fragment.as_ref().is_none_or(|f| f.targets.is_empty()),
+        )),
         multisample: wgpu::MultisampleState::default(),
         fragment,
         multiview: None,

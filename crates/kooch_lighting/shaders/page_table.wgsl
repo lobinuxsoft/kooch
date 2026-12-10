@@ -12,6 +12,11 @@ const PAGE_ABSENT: u32 = 0u;
 // residency. Split, the widest binding is three, so twice the lights fit; and the shading reads a
 // stride of three instead of six, which is one cache line for five pages instead of two.
 
+/// The glass atlas's unorm scale (#2134): a texel of 1 is optical depth 8, transmittance 0.03%.
+const PAGE_GLASS_DENSITY: f32 = 8.0;
+/// The densest pane's transmittance, so a fully opaque pane does not take `ln(0)`.
+const PAGE_GLASS_CLEAR: f32 = 0.0004;
+
 /// Words per page in the table the SHADING reads. Mirrors `PAGE_READ` in `pool.rs`.
 const PAGE_READ: u32 = 3u;
 

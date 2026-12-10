@@ -530,7 +530,15 @@ square into one layer of a 128×128 `R8Unorm` array (32 layers), with a table na
 slot's layer. The shadow rasters — cascades, spot and point faces, the virtual pages — switch to a
 variant whose fragment samples that coverage at the corner's uv and drops the fragment against a
 4×4 Bayer threshold, which the shadow filter averages into partial shadow. Only while a
-transparent material casts: otherwise the classic rasters keep their fragment-less pipeline. A
+transparent material casts: otherwise the classic rasters keep their fragment-less pipeline.
+
+The virtual pages do better than the dither (#2134): a pane writes no depth there. After the depth
+pass, a second pass per atlas layer adds each pane's optical depth, `-ln(1 - α)`, into an `R8Unorm`
+glass atlas the same size as the depth one (+32 MiB at the defaults), testing against the opaque
+depth without writing it. Additive, so panes need no sort; the dirty pages' glass is wiped every
+frame by the same quads that wipe their depth. The page PCF reads it per tap beside the depth, so a
+30% pane casts a smooth 30% shadow. Limits: glass behind a receiver still darkens it, and the
+march mode reads depth only. Masked materials keep their 0.5 cut in depth. A
 caster whose shader reads `input.time` hashes the frame into its instance hash, so its cached
 pages and cube faces redraw instead of freezing.
 
