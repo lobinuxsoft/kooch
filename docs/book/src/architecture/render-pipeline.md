@@ -186,6 +186,35 @@ what was visible last frame, the pyramid is rebuilt from that depth, and
 pass B recovers whatever pass A wrongly occluded. Metal has no
 `atomic_uint64`, so this path is not legacy — it is the Apple path.
 
+### Mesh shaders (#2134)
+
+Every meshlet raster is an instanced draw: one instance per visible
+`(instance, meshlet)` pair and `3 × 124` vertex invocations, each corner
+re-running the whole vertex fetch and transform, and a short meshlet's
+tail spent on degenerate vertices. `mesh_shaders` in `.rendersettings`
+(Geometry, off) swaps them for hardware mesh shaders. One 128-lane
+workgroup per pair places each vertex once and emits exactly the
+meshlet's triangles.
+
+- **What runs it:** the R64 visibility raster, the masked bins (R64),
+  the cascade, spot and point shadows, and the shadow pages. Each reads
+  the same lists as its instanced draw, so toggling compares the two
+  frame against frame on the same GPU scopes.
+- **What does not:**
+  - The R32 path stays instanced: its devices lack the 64-bit atomics
+    that every mesh-shader GPU has.
+  - Transparent surfaces stay instanced: their draws start at a run's
+    first instance, which a mesh dispatch cannot express, and they are
+    a handful of meshlets.
+- **Where it works:** Vulkan with `VK_EXT_mesh_shader` (wgpu's
+  `EXPERIMENTAL_MESH_SHADER`). It is never requested on a CPU adapter:
+  llvmpipe advertises the extension and fails on naga's output.
+  Elsewhere the switch does nothing.
+- **The grid:** each cull turns its survivor count into a dispatch
+  grid, in rows of 65535 workgroups, the per-dimension minimum Vulkan
+  guarantees. The count itself rides along so the last row stops at it.
+  The shared pieces live in `mesh_walk.wgsl`.
+
 ### Shading
 
 Both paths reconstruct the surface the same way, through
