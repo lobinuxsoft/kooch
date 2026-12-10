@@ -16,7 +16,8 @@ const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 /// plugin build time so the cached `System` handle survives across
 /// frames (CPU % needs the previous snapshot to compute a delta).
 pub(crate) struct SysMetricsState {
-    system: System,
+    /// `None` when sysinfo cannot read the host: the HUD then shows no CPU or RAM.
+    system: Option<System>,
     pid: Pid,
     last_refresh: Option<Instant>,
     /// How many refresh cycles have run since boot. sysinfo's `cpu_usage()` returns 0.0 on the very
@@ -34,9 +35,9 @@ impl Default for SysMetricsState {
         // Build the System with the minimum refresh kinds we'll actually query. Skipping disks /
         // networks / components keeps each refresh under a millisecond on Linux.
         let refresh_kind = RefreshKind::nothing()
-            .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+            .with_cpu(CpuRefreshKind::nothing().with_usage())
             .with_processes(ProcessRefreshKind::nothing().with_cpu().with_memory());
-        let system = System::new_with_specifics(refresh_kind);
+        let system = System::new_with_specifics(refresh_kind).ok();
         let pid = Pid::from_u32(std::process::id());
         Self {
             system,
@@ -82,14 +83,12 @@ pub(crate) fn sys_metrics_system(resources: &mut Resources) {
             Some(prev) => prev.elapsed() >= REFRESH_INTERVAL,
         };
 
-    if should_refresh {
+    if should_refresh && let Some(system) = state.system.as_mut() {
         // Refresh global CPU usage FIRST so the per-process delta computed below has a fresh global
         // baseline to compare against. Without this, `process.cpu_usage()` returns 0.0 even after
         // multiple refreshes — empirically observed on Linux during #463 manual validation.
-        state
-            .system
-            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
-        state.system.refresh_processes_specifics(
+        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[state.pid]),
             true,
             ProcessRefreshKind::nothing().with_cpu().with_memory(),
@@ -97,7 +96,7 @@ pub(crate) fn sys_metrics_system(resources: &mut Resources) {
         state.last_refresh = Some(Instant::now());
         state.samples_taken = state.samples_taken.saturating_add(1);
 
-        if let Some(proc) = state.system.process(state.pid) {
+        if let Some(proc) = system.process(state.pid) {
             // RAM is a snapshot — usable from the very first sample.
             let ram_bytes = proc.memory();
             let ram_rss_mb = (ram_bytes / (1024 * 1024)) as u32;

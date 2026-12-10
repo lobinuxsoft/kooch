@@ -119,7 +119,7 @@ raw-window-handle = "0.6"
 # Audio
 kira = "0.12"
 # A build's whole process tree, not just cargo: process group on unix, Job Object on Windows (#1358).
-process-wrap = { version = "10", default-features = false, features = ["std", "process-group", "job-object"] }
+process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "job-object"] }
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 # Input
 gilrs = { version = "0.11", features = ["serde-serialize"] }
@@ -180,7 +180,7 @@ meshopt = "0.7"
 # whatever glamx (rapier's math layer) uses.
 rapier3d = "0.36"
 # File dialogs
-rfd = "0.17"
+rfd = "0.18"
 # Directories
 dirs = "7"
 # Asset GUID — Unity-style 128-bit identity persisted in `<asset>.meta`
@@ -197,7 +197,7 @@ libloading = "0.9"
 # SystemInformationDiagnosticsPlugin internally. Default features
 # pull in everything; we trim to just `system` (no networks/disks/
 # components) — keeps the dep light and binary small.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # Remote editor protocol — blocking HTTP server on a dedicated thread.
 # `interprocess` gives one API over Unix domain sockets and Windows
 # named pipes. Synchronous, matching the engine's own loop, and it keeps
