@@ -8,9 +8,19 @@ const PAGE_SOFT_TAPS: u32 = 16u;
 /// Widths up to this many texels go through the dense tent, which has no noise.
 const PAGE_DENSE_WIDTH: f32 = 4.0;
 
+/// The page grid a sample's page sits in, so a tap off its edge finds the neighbour: `base` is the
+/// page id of cell (0, 0). The sun's clipmap wraps; a lamp's face does not, and a tap off the face
+/// is not held. `PAGE_UNLISTED` base: no lookup.
+struct PageGrid {
+    base: u32,
+    cell: vec2<u32>,
+    side: u32,
+    wrap: bool,
+}
+
 /// Where a tap `raw` texels from its page's corner reads. 🔴 A tap leaving the page resolves through
-/// the table, as Unreal's `VirtualToPhysicalTexel`; clamping drew a band along every seam. Absent
-/// neighbour, or a lamp (`PAGE_UNLISTED`): clamp, and `held` is false.
+/// the table, as Unreal's `VirtualToPhysicalTexel`; clamping drew a band along every seam, and
+/// page-shaped blocks under wide lamp penumbrae. Absent neighbour: clamp, and `held` is false.
 struct PageTap {
     at: vec2<i32>,
     layer: i32,
@@ -27,25 +37,24 @@ fn inti_page_tap(
     layer: i32,
     raw: vec2<f32>,
     page_texels: u32,
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    grid: PageGrid,
 ) -> PageTap {
     let last = f32(page_texels) - 1.0;
     let tap = clamp(raw, vec2<f32>(0.0), vec2<f32>(last));
     var out = PageTap(vec2<i32>(origin + tap), layer, all(raw == tap), tap);
-    if out.held || level == PAGE_UNLISTED {
+    if out.held || grid.base == PAGE_UNLISTED {
         return out;
     }
-    // Which page the tap fell into, in whole pages, on the toroidal grid `sun_cell` keys by.
+    // Which page the tap fell into, in whole pages; the sun's grid is the torus `sun_cell` keys by.
     let hop = vec2<i32>(floor(raw / f32(page_texels)));
-    let wide = vec2<i32>(i32(side));
-    let neighbour = vec2<u32>((vec2<i32>(cell) + hop + wide) % wide);
-    let page = inti_pages.views.x * inti_pages.views.y
-        + inti_pages.space.w * inti_pages.space.x
-        + level * side * side
-        + neighbour.y * side
-        + neighbour.x;
+    let wide = vec2<i32>(i32(grid.side));
+    var next = vec2<i32>(grid.cell) + hop;
+    if grid.wrap {
+        next = (next + wide) % wide;
+    } else if any(next < vec2<i32>(0)) || any(next >= wide) {
+        return out;
+    }
+    let page = grid.base + u32(next.y) * grid.side + u32(next.x);
     let found = inti_page_lookup(page);
     if found != PAGE_MISS {
         let place = page_place(found, inti_pages.views.z, inti_pages.pool.z, page_texels);
@@ -81,9 +90,7 @@ fn inti_page_blockers(
     receiver: f32,
     slope: vec2<f32>,
     page_texels: u32,
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    grid: PageGrid,
     radius: f32,
     rotation: f32,
 ) -> vec2<f32> {
@@ -92,7 +99,7 @@ fn inti_page_blockers(
     var held = 0.0;
     for (var i = 0u; i < PAGE_SOFT_TAPS; i = i + 1u) {
         let raw = floor(texel + inti_page_disk(i, rotation) * radius);
-        let tap = inti_page_tap(origin, layer, raw, page_texels, cell, level, side);
+        let tap = inti_page_tap(origin, layer, raw, page_texels, grid);
         if !tap.held {
             continue;
         }
@@ -115,9 +122,7 @@ fn inti_page_disc(
     receiver: f32,
     slope: vec2<f32>,
     page_texels: u32,
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    grid: PageGrid,
     width: f32,
     rotation: f32,
 ) -> f32 {
@@ -125,7 +130,7 @@ fn inti_page_disc(
     var held = 0.0;
     for (var i = 0u; i < PAGE_SOFT_TAPS; i = i + 1u) {
         let raw = floor(texel + inti_page_disk(i, rotation) * (width * 0.5));
-        let tap = inti_page_tap(origin, layer, raw, page_texels, cell, level, side);
+        let tap = inti_page_tap(origin, layer, raw, page_texels, grid);
         if !tap.held {
             continue;
         }
@@ -144,9 +149,7 @@ fn inti_page_disc(
             receiver,
             slope,
             page_texels,
-            cell,
-            level,
-            side,
+            grid,
             1.0,
         );
     }
@@ -163,16 +166,14 @@ fn inti_page_pcss(
     receiver: f32,
     slope: vec2<f32>,
     page_texels: u32,
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    grid: PageGrid,
     texel_world: f32,
     spread: vec2<f32>,
     kind: u32,
     rotation: f32,
 ) -> f32 {
-    // Half a page at most: past that a disc mostly reads neighbours, which lamps cannot.
-    let reach = min(inti_pages.bias.w / max(texel_world, 1e-6), f32(page_texels) * 0.5);
+    // A page at most, so a disc reaches no further than the neighbours.
+    let reach = min(inti_pages.bias.w / max(texel_world, 1e-6), f32(page_texels));
     let blockers = inti_page_blockers(
         origin,
         layer,
@@ -180,9 +181,7 @@ fn inti_page_pcss(
         receiver,
         slope,
         page_texels,
-        cell,
-        level,
-        side,
+        grid,
         max(reach * 0.5, 1.5),
         rotation,
     );
@@ -209,9 +208,7 @@ fn inti_page_pcss(
             receiver,
             slope,
             page_texels,
-            cell,
-            level,
-            side,
+            grid,
             width,
         );
     }
@@ -222,9 +219,7 @@ fn inti_page_pcss(
         receiver,
         slope,
         page_texels,
-        cell,
-        level,
-        side,
+        grid,
         width,
         rotation,
     );

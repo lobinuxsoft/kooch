@@ -27,11 +27,8 @@ fn inti_page_filter(
     // depth, which is what a scalar bias assumes and what the lamps still pass.
     slope: vec2<f32>,
     page_texels: u32,
-    // The page's sun-clipmap cell, so a tap off its edge finds its neighbour; `PAGE_UNLISTED` level
-    // clamps instead (lamps).
-    cell: vec2<u32>,
-    level: u32,
-    side: u32,
+    // Where neighbouring pages are, for taps off this one's edge. See `PageGrid`.
+    grid: PageGrid,
     width: f32,
 ) -> f32 {
     let half = width * 0.5;
@@ -54,9 +51,7 @@ fn inti_page_filter(
                 layer,
                 corner + vec2<f32>(f32(x), f32(y)),
                 page_texels,
-                cell,
-                level,
-                side,
+                grid,
             );
             let stored = textureLoad(inti_page_atlas, tap.at, tap.layer, 0);
             // 🔴 The tap's own receiver depth, `dot(slope, k)` along the plane — comparing against
@@ -339,6 +334,7 @@ fn inti_page_shadow(
         // 🔴 The receiver-plane gradient, in the texels of THIS level. Always on, as Unreal's
         // `ComputeVirtualShadowMapOptimalSlopeBias`.
         let slope = receiver_slope(normal, basis, texel_world, span, RECEIVER_SLOPE_LIMIT);
+        let grid = PageGrid(page - cell.y * side - cell.x, cell, side, true);
 
         // Contact hardening (#2124): reversed-Z along the sun, so depth × 2·span is metres, and
         // the disc widens the shadow by `tan` of its radius per metre of gap.
@@ -350,9 +346,7 @@ fn inti_page_shadow(
                 receiver,
                 slope,
                 page_texels,
-                cell,
-                level,
-                side,
+                grid,
                 texel_world,
                 vec2<f32>(2.0 * span, inti_pages.bias.z),
                 0u,
@@ -367,9 +361,7 @@ fn inti_page_shadow(
             receiver,
             slope,
             page_texels,
-            cell,
-            level,
-            side,
+            grid,
             max(inti_pages.world.w, 1.0),
         );
     }
@@ -425,12 +417,17 @@ fn inti_local_page_shadow(
         );
         // 🔴 The VIEW is the high part of the key, the same as the sun's: two viewports are two
         // page sets and a lookup without it finds whichever camera marked last.
-        let page = view_base
-            + light * stride
-            + face * face_pages
-            + local_level_base(level, side0, page_texels)
-            + cell.y * side
-            + cell.x;
+        // The face's grid at this level, which a penumbra's taps cross into (#2124).
+        let grid = PageGrid(
+            view_base
+                + light * stride
+                + face * face_pages
+                + local_level_base(level, side0, page_texels),
+            cell,
+            side,
+            false,
+        );
+        let page = grid.base + cell.y * side + cell.x;
         let slot = inti_page_lookup(page);
         if slot == PAGE_MISS {
             continue;
@@ -464,9 +461,7 @@ fn inti_local_page_shadow(
                 receiver,
                 slope,
                 page_texels,
-                vec2<u32>(0u),
-                PAGE_UNLISTED,
-                0u,
+                grid,
                 texel_world,
                 vec2<f32>(0.0, radius),
                 1u,
@@ -474,8 +469,7 @@ fn inti_local_page_shadow(
             );
         }
 
-        // Bilinear PCF clamped in the page (see `inti_page_filter`); lamps clamp because an edge
-        // crosses a face, not a grid step.
+        // Bilinear PCF across the face's pages (see `inti_page_filter`); off the face it clamps.
         return inti_page_filter(
             origin,
             layer,
@@ -483,9 +477,7 @@ fn inti_local_page_shadow(
             receiver,
             slope,
             page_texels,
-            vec2<u32>(0u),
-            PAGE_UNLISTED,
-            0u,
+            grid,
             max(inti_pages.world.w, 1.0),
         );
     }
