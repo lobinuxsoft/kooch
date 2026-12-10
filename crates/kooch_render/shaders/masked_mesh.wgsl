@@ -12,7 +12,7 @@ struct MaskedMeshVertex {
 
 struct MaskedMeshTriangle {
     @builtin(triangle_indices) corners: vec3<u32>,
-    @per_primitive @location(1) triangle: u32,
+    @per_primitive @location(1) @interpolate(flat) triangle: u32,
 }
 
 struct MaskedMeshOutput {
@@ -60,7 +60,7 @@ fn ms_masked(
 }
 
 struct MaskedMeshPrimitive {
-    @per_primitive @location(1) triangle: u32,
+    @per_primitive @location(1) @interpolate(flat) triangle: u32,
 }
 
 @fragment

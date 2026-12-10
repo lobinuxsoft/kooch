@@ -13,7 +13,7 @@ struct Vbuf64MeshVertex {
 // whichever triangle wrote it last.
 struct Vbuf64MeshTriangle {
     @builtin(triangle_indices) corners: vec3<u32>,
-    @per_primitive @location(0) packed_id: u32,
+    @per_primitive @location(0) @interpolate(flat) packed_id: u32,
 }
 
 struct Vbuf64MeshOutput {
@@ -63,7 +63,7 @@ fn ms_vbuf64_scene(
 }
 
 struct Vbuf64MeshPrimitive {
-    @per_primitive @location(0) packed_id: u32,
+    @per_primitive @location(0) @interpolate(flat) packed_id: u32,
 }
 
 @fragment
