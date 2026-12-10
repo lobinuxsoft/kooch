@@ -142,21 +142,21 @@ egui-winit = { version = "0.36", default-features = false, features = [
     "x11",
 ] }
 egui-wgpu = "0.36"
-# 0.21 is on egui 0.36 and there is no egui 0.37 release yet; egui waits for it.
+# 0.23 wants egui 0.38, which `bevy_lookup_curve` and `egui-scale` do not reach yet (#2133).
 egui_dock = { version = "0.21", features = ["serde"] }
 # Node graphs for egui (#1159). MIT/Apache-2.0.
 # In-tree fork: the published crate has no selection setter and no node sizes (#1211).
 egui-snarl = { path = "crates/egui_snarl", features = ["serde"] }
-# The curve editor and model; `ron` stays off, it wants 0.12 and the workspace is on 0.11.
+# The curve editor and model. Holds egui at 0.36: its main is still on it (#2133).
 bevy_lookup_curve = { version = "0.13", default-features = false, features = ["serialize", "editor_egui"] }
 # Arithmetic in numeric fields: `9/2` instead of 4.5. MIT/Apache, and its
 # two deps (regex, smallvec) were already in the tree.
 exmex = "0.21"
 # Serialization
 serde = { version = "1", features = ["derive"] }
-# 0.12.2 parses a 7.9 MB scene in 102 s, 0.11 in 0.74 s (#1621). Stay here until a
-# release fixes it; every RON file in both repos reads and writes the same as 0.8.
-ron = "0.11"
+# 0.12.2 took 102 s on dense.scene (#1621); 0.12.3 takes 52 ms, as 0.11 did (#2133). Re-written
+# files differ only in tiny floats, now in scientific notation: the same values.
+ron = "0.12"
 # glTF mesh loading
 gltf = { version = "1.4", default-features = false, features = ["import", "utils", "names"] }
 # Base64 — RFC 4648 standard / URL-safe alphabet decoder. Used to
