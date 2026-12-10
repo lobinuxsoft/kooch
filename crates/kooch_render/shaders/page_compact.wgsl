@@ -336,7 +336,7 @@ fn cs_draw_args() {
     draw_args[10] = 1u;
 }
 
-// Mirrors `PAGE_MESH_ROW` in `page_mesh.wgsl`.
+// Mirrors `MESH_ROW` in `mesh_walk.wgsl`.
 const PAGE_MESH_ROW: u32 = 65535u;
 
 /// Fills `PAGE_LOD` for every page of the sun's clipmap: how many levels up the first READABLE page

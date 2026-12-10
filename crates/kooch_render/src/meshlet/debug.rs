@@ -106,6 +106,8 @@ pub struct MeshletLodSettings {
     /// Whether the cull rejects instances first and expands only the survivors (#1002), instead of
     /// dispatching `instances × the heaviest mesh in the scene`.
     pub two_level: bool,
+    /// Whether the meshlet passes rasterise with mesh shaders where the device has them (#2134).
+    pub mesh_shaders: bool,
 }
 
 impl Default for MeshletLodSettings {
@@ -117,6 +119,7 @@ impl Default for MeshletLodSettings {
             // hides is a judgement and ships off.
             min_screen_pixels: 0.0,
             two_level: true,
+            mesh_shaders: false,
         }
     }
 }

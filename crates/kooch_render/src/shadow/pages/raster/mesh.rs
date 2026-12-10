@@ -7,12 +7,6 @@ const MESH: &str = include_str!("../../../../shaders/page_mesh.wgsl");
 /// Where `cs_draw_args` writes the mesh grid, after the two draws' arguments.
 pub(super) const MESH_ARGS: u64 = 32;
 
-/// Mirrors `PAGE_MESH_ROW` in `page_mesh.wgsl`: the grid's row width.
-const MESH_ROW: u32 = 65535;
-
-/// Lanes per workgroup, and so the most vertices and triangles a meshlet may bring.
-const LANES: u32 = 128;
-
 pub(super) struct PageMesh {
     /// What `.rendersettings` asked for this frame.
     pub(super) on: bool,
@@ -32,23 +26,11 @@ pub(super) fn page_mesh(
     draw_args: &wgpu::Buffer,
     unclipped: bool,
 ) -> Option<PageMesh> {
-    let features = device.features();
-    let limits = device.limits();
-    let wanted = wgpu::Features::EXPERIMENTAL_MESH_SHADER | wgpu::Features::CLIP_DISTANCES;
-    if !features.contains(wanted) {
-        tracing::info!(missing = ?(wanted - features), "shadow pages: no mesh-shader path");
-        return None;
-    }
-    if limits.max_mesh_output_vertices < LANES
-        || limits.max_mesh_output_primitives < LANES
-        || limits.max_mesh_invocations_per_workgroup < LANES
-        || limits.max_mesh_workgroups_per_dimension < MESH_ROW
-        || limits.max_bind_groups < 5
+    if !crate::meshlet::mesh_ready(device)
+        || !device.features().contains(wgpu::Features::CLIP_DISTANCES)
+        || device.limits().max_bind_groups < 5
     {
-        tracing::warn!(
-            ?limits,
-            "shadow pages: mesh-shader limits too low, no mesh-shader path"
-        );
+        tracing::info!("shadow pages: no mesh-shader path on this device");
         return None;
     }
     // One module for both pipelines: the opaque one never reaches the coverage's bindings.
@@ -56,7 +38,8 @@ pub(super) fn page_mesh(
         label: Some("page_mesh"),
         source: wgpu::ShaderSource::Wgsl(
             format!(
-                "enable wgpu_mesh_shader;\n{source}\n{MESH}\n{}\n{}",
+                "enable wgpu_mesh_shader;\n{source}\n{}\n{MESH}\n{}\n{}",
+                crate::meshlet::MESH_WALK,
                 crate::shadow::shadow_alpha_shader(3),
                 super::alpha::FRAGMENT
             )

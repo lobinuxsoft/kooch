@@ -48,7 +48,7 @@ pub struct ShadowSettings {
     /// Whether the shading MARCHES the atlas rather than sampling one texel through a PCF box
     /// (#1017).
     pub page_march: bool,
-    /// Whether the pages rasterise with mesh shaders. See `RenderSettings::shadow_page_mesh`.
+    /// Whether the pages rasterise with mesh shaders. See `RenderSettings::mesh_shaders`.
     pub page_mesh: bool,
     /// Whether the expansion runs from the geometry rather than pairing
     /// pages against survivors (#1022). See

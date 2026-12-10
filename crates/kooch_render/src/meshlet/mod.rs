@@ -48,7 +48,8 @@ pub use cull::{
 pub use debug::{MeshletDebugMode, MeshletLodSettings};
 pub use deferred::{DEFERRED_COLOR_FORMAT, MeshletDeferredShader};
 pub use dispatcher::{
-    DrawIndirectArgs, HiZTestParams, MeshletCull, MeshletCullPipelines, chunks_for,
+    DrawIndirectArgs, HiZTestParams, MESH_LANES, MESH_ROW, MESH_WALK, MeshletCull,
+    MeshletCullPipelines, chunks_for, mesh_ready,
 };
 pub use drawer::MeshletDrawer;
 pub use generated::GeneratedMeshes;

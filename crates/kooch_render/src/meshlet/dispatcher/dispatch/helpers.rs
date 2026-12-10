@@ -39,5 +39,8 @@ impl MeshletCull {
     /// instance_count (this copy) [8..16) first_vertex / first_instance (zero, immutable)
     pub(super) fn mirror_count_to_indirect_args(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.copy_buffer_to_buffer(&self.visible_count, 0, &self.indirect_args, 4, 4);
+        if let Some(grid) = self.mesh_grid.as_ref() {
+            grid.record(encoder);
+        }
     }
 }

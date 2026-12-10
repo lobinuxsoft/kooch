@@ -1,12 +1,6 @@
 // page_mesh.wgsl — the depth pass as a mesh shader (#2134): one workgroup per pair, so each meshlet
 // vertex is placed once rather than once per corner, and no lane is spent on a short meshlet's tail.
-// Appended after `page_depth_clipped.wgsl`; the mesh path exists only where clip distances do.
-
-// Mirrors `PAGE_MESH_ROW` in `page_compact.wgsl`: the dispatch's row width. Vulkan guarantees 65535
-// mesh workgroups per dimension.
-const PAGE_MESH_ROW: u32 = 65535u;
-// One vertex and one triangle per lane. The vbuf's triangle id already caps a meshlet at 128.
-const PAGE_MESH_LANES: u32 = 128u;
+// Appended after `page_depth_clipped.wgsl` and `mesh_walk.wgsl`; the mesh path exists only where clip distances do.
 
 // `cs_draw_args`' output; `[1]` is the pair count, which the last row of the grid overshoots.
 // Group 4: group 3 is the transparent casters' coverage, as in the instanced draw.
@@ -39,7 +33,7 @@ fn ms_page(
     @builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let at = group.y * PAGE_MESH_ROW + group.x;
+    let at = mesh_slot(group);
     var pair = vec4<u32>(0u);
     var verts = 0u;
     var tris = 0u;
@@ -48,8 +42,8 @@ fn ms_page(
         // The same layer gate as the vertex path: a page in another layer emits nothing.
         if page_layer(pair.y, raster.views.z) == raster.layer.x {
             let desc = meshlet_at(pair.w);
-            verts = min(desc.vertex_count, PAGE_MESH_LANES);
-            tris = min(desc.triangle_count, PAGE_MESH_LANES);
+            verts = min(desc.vertex_count, MESH_LANES);
+            tris = min(desc.triangle_count, MESH_LANES);
         }
     }
     if lane == 0u {
@@ -65,11 +59,6 @@ fn ms_page(
         page_mesh.vertices[lane].material = geom.material;
     }
     if lane < tris {
-        let base = meshlet_at(pair.w).triangle_offset + lane * 3u;
-        page_mesh.primitives[lane].corners = vec3<u32>(
-            corner_at(pair.w, base),
-            corner_at(pair.w, base + 1u),
-            corner_at(pair.w, base + 2u),
-        );
+        page_mesh.primitives[lane].corners = mesh_corners(pair.w, meshlet_at(pair.w), lane);
     }
 }
