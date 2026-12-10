@@ -22,6 +22,7 @@ pub struct SpotLight {
     pub range: f32,
     /// Radius of the emitting sphere, in world units: it widens the highlight and the shadow's
     /// penumbra (#2124). `0` is a mathematical point, with a hard shadow.
+    #[reflect(range = crate::point_light::RADIUS_RANGE)]
     pub radius: f32,
     /// HALF-angle of the fully-lit cone, in degrees, measured from the axis to the edge.
     pub inner_angle: f32,
