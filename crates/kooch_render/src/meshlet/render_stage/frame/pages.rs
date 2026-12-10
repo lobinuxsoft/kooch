@@ -34,6 +34,8 @@ struct PageSettings {
     /// How far, in pages, a receiver dilates its request (#1022).
     halo: f32,
     min_pixels: u32,
+    /// The sun clipmap's nesting; a change rebuilds the page machine (#2026).
+    clipmap: ClipmapConfig,
     /// The distance gate. See `ShadowSettings::page_light_reach`.
     reach: u32,
     /// How many times the set of loaded scenes has changed.
@@ -137,6 +139,7 @@ fn page_settings(resources: &Resources) -> PageSettings {
         halo: shadows.page_halo,
         min_pixels: shadows.page_min_pixels,
         reach: shadows.page_light_reach,
+        clipmap: shadows.clipmap,
         // Absent in a headless test and in any host without a manager,
         // where zero is right: nothing ever changes, so nothing ever
         // needs voiding.

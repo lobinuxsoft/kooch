@@ -163,9 +163,7 @@ fn inti_page_read(p: vec3<f32>, basis: mat3x3<f32>) -> vec3<f32> {
     let side = inti_pages.space.z;
     let page_texels = inti_pages.pool.w;
 
-    let raw = sun_plane(p, basis) - sun_plane(inti_pages.eye.xyz, basis);
-    let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
-    var level = sun_level(reach, base, side);
+    var level = sun_level(sun_reach(p, inti_pages.eye.xyz), base, side);
 
     for (; level < inti_pages.chain.x; level = level + 1u) {
         let along = dot(p - inti_pages.eye.xyz, basis[2])
@@ -230,8 +228,7 @@ fn inti_page_march(
 
     // 🔴 Ray reach from the level's extent, not the 2000 m orthographic span, whose quadratic steps
     // put the first sample 60 m away.
-    let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
-    let level = sun_level(max(abs(raw.x), abs(raw.y)) * 2.0, base, side);
+    let level = sun_level(sun_reach(world_position, inti_pages.eye.xyz), base, side);
     let extent = base * exp2(f32(level));
     let reach = extent;
 
@@ -309,9 +306,7 @@ fn inti_page_shadow(
 
     // Containment is the level floor, measured before the offset, which the page key then follows.
     // Mirrors `mark_sun`'s `contain`.
-    let raw = sun_plane(world_position, basis) - sun_plane(inti_pages.eye.xyz, basis);
-    let reach = max(abs(raw.x), abs(raw.y)) * 2.0;
-    var level = sun_level(reach, base, side);
+    var level = sun_level(sun_reach(world_position, inti_pages.eye.xyz), base, side);
 
     // 🔴 Jump instead of walk: `cs_lod_offsets` stored how many levels up the first readable page is
     // (Unreal's `LODOffset`). The loop stays for stale hints.

@@ -318,10 +318,7 @@ fn mark_local(light: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
 // The finest sun level containing `world`, judged from the camera — see `sun_level` for the slack.
 // `chain.w` or more is past the clipmap, where the reader looks for no page.
 fn sun_contain(world: vec3<f32>) -> u32 {
-    let basis = sun_frame(pages.sun.xyz, pages.anchor, pages.whole);
-    let plane = sun_plane(world, basis) - sun_plane(pages.eye_and_base.xyz, basis);
-    let reach = max(abs(plane.x), abs(plane.y)) * 2.0;
-    return sun_level(reach, pages.eye_and_base.w, pages.strides.x);
+    return sun_level(sun_reach(world, pages.eye_and_base.xyz), pages.eye_and_base.w, pages.strides.x);
 }
 
 // The page of sun `level` holding `world`.

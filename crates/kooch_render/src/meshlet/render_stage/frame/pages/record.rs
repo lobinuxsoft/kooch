@@ -45,6 +45,15 @@ impl MeshletRenderStage {
             self.release_pages(device);
             return;
         }
+        // The level count sizes the table and the base keys every page, so a new clipmap is a new
+        // page machine, built below from the settings (#2026).
+        if self
+            .page_clipmap
+            .replace(settings.clipmap)
+            .is_some_and(|c| c != settings.clipmap)
+        {
+            self.release_pages(device);
+        }
         // 🔴 Stamped BEFORE the pool is touched, and once per frame rather than once per camera.
         // `set_pool` sets the rebuild flag and `set_frame` is what clears it, so the other order
         // would clear a rebuild the same frame it was asked for.
@@ -106,8 +115,7 @@ impl MeshletRenderStage {
             .buffer()
             .unwrap_or(self.lights.light_buffer());
         let marker = self.page_marker.get_or_insert_with(|| {
-            let mut marker =
-                PageMarker::new(device, PageConfig::default(), ClipmapConfig::default());
+            let mut marker = PageMarker::new(device, PageConfig::default(), settings.clipmap);
             marker.set_pool(device, settings.pool);
             marker
         });
@@ -250,7 +258,7 @@ impl MeshletRenderStage {
                 device,
                 self.cull_pipelines.meshlet_bind_group_layout(),
                 PageConfig::default(),
-                ClipmapConfig::default(),
+                settings.clipmap,
                 settings.pool,
                 crate::meshlet::DEFAULT_MAX_TRIANGLES as u32,
             )

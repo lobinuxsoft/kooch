@@ -163,4 +163,8 @@ The shadow page allocator in `crates/kooch_render/shaders/page_mark.wgsl` and
 each physical page records its owner, and the free list is rebuilt from those records
 every frame. No code was copied. The entry is here because the design is theirs.
 
+The sun's level choice, `sun_reach` in `crates/kooch_lighting/shaders/page_table.wgsl`, follows
+the heuristic in `clip_info_from_uvs` (`src/shader_lib/vsm_util.glsl`): the clip is picked by the
+point's 3D distance to the camera (#2141).
+
 > Copyright 2023 Patrick Ahrens, Matěj Sakmary. Licensed under the Apache License, Version 2.0.

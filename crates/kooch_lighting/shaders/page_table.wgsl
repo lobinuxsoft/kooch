@@ -249,6 +249,13 @@ fn sun_plane(world: vec3<f32>, basis: mat3x3<f32>) -> vec2<f32> {
     return vec2<f32>(dot(at, basis[0]), dot(at, basis[1]));
 }
 
+/// The extent a level needs to hold `world`: twice its 3D distance to the camera, as Timberdoodle's
+/// `clip_info_from_uvs` picks a clip (Apache-2.0). Unlike the sun-plane offset it ignores the sun's
+/// angle, so a high camera's coverage stays round it instead of sliding along the light (#2141).
+fn sun_reach(world: vec3<f32>, eye: vec3<f32>) -> f32 {
+    return length(world - eye) * 2.0;
+}
+
 /// Finest level containing `reach`, with two pages of slack for [`sun_centre`]'s snap.
 fn sun_level(reach: f32, base: f32, side: u32) -> u32 {
     let slack = reach * (1.0 + 4.0 / f32(max(side, 1u)));
