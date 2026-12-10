@@ -49,54 +49,23 @@ fn inti_page_filter(
         let wy = inti_tap_weight(y, half, frac.y);
         for (var x = 0u; x <= taps; x = x + 1u) {
             let wx = inti_tap_weight(x, half, frac.x);
-            // 🔴 A tap leaving the page resolves through the table, as Unreal's
-            // `VirtualToPhysicalTexel` per tap. Clamping read this page near seams and answered lit
-            // — a band along every seam. Absent neighbour: clamp.
-            let raw = corner + vec2<f32>(f32(x), f32(y));
-            let outside = raw.x < 0.0 || raw.y < 0.0 || raw.x > last || raw.y > last;
-            var tap = clamp(raw, vec2<f32>(0.0), vec2<f32>(last));
-            var at = vec2<i32>(origin + tap);
-            var tap_layer = layer;
-            // 🔴 Separate from `tap`, which restarts inside a neighbouring page; the gradient needs
-            // the sample's distance from the pixel, or seams draw a grey line.
-            var reach = tap;
-            if outside && level != PAGE_UNLISTED {
-                // Which page the tap fell into, in whole pages, and the wrapped cell it lands on —
-                // the same toroidal grid `sun_cell` keys by.
-                let step = vec2<i32>(floor(raw / f32(page_texels)));
-                let wide = i32(side);
-                let neighbour = vec2<u32>(
-                    (vec2<i32>(cell) + step + vec2<i32>(wide, wide)) % vec2<i32>(wide, wide),
-                );
-                let page = inti_pages.views.x * inti_pages.views.y
-                    + inti_pages.space.w * inti_pages.space.x
-                    + level * side * side
-                    + neighbour.y * side
-                    + neighbour.x;
-                let found = inti_page_lookup(page);
-                if found != PAGE_MISS {
-                    let place = page_place(
-                        found,
-                        inti_pages.views.z,
-                        inti_pages.pool.z,
-                        page_texels,
-                    );
-                    tap = raw - vec2<f32>(step) * f32(page_texels);
-                    at = vec2<i32>(vec2<f32>(place.xy) + tap);
-                    tap_layer = i32(place.z);
-                    // The sample really is `raw` texels from the corner
-                    // of the ORIGINAL page, whatever page holds it.
-                    reach = raw;
-                }
-            }
-            let stored = textureLoad(inti_page_atlas, at, tap_layer, 0);
+            let tap = inti_page_tap(
+                origin,
+                layer,
+                corner + vec2<f32>(f32(x), f32(y)),
+                page_texels,
+                cell,
+                level,
+                side,
+            );
+            let stored = textureLoad(inti_page_atlas, tap.at, tap.layer, 0);
             // 🔴 The tap's own receiver depth, `dot(slope, k)` along the plane — comparing against
             // the pixel's makes tilted surfaces self-shadow. From the tap's CENTRE: its index is a
             // corner, half a texel short, which self-shadowed every slope facing one way (#2008).
-            let here = receiver + dot(slope, reach + 0.5 - texel);
+            let here = receiver + dot(slope, tap.reach + 0.5 - texel);
             // Reversed-Z: a LARGER stored depth is closer to the light, so it is an occluder.
             // What reaches past the panes in front of the tap: the optical depth the page stored.
-            let glass = exp(-textureLoad(inti_page_glass, at, tap_layer, 0).r * PAGE_GLASS_DENSITY);
+            let glass = exp(-textureLoad(inti_page_glass, tap.at, tap.layer, 0).r * PAGE_GLASS_DENSITY);
             let hit = select(glass, 0.0, stored > here);
             lit = lit + hit * wx * wy;
         }
@@ -145,60 +114,6 @@ fn inti_page_filter_inside(
         }
     }
     return lit;
-}
-
-/// PCSS's blocker search (#2124): 3×3 gathers over `search` texels clamped to the page. `x` the
-/// mean depth of what occludes the receiver, `y` how many of the 36 taps did.
-fn inti_page_blockers(
-    origin: vec2<f32>,
-    layer: i32,
-    texel: vec2<f32>,
-    receiver: f32,
-    slope: vec2<f32>,
-    page_texels: u32,
-    search: f32,
-) -> vec2<f32> {
-    let size = vec2<f32>(textureDimensions(inti_page_atlas));
-    let last = f32(page_texels) - 2.0;
-    var depth = 0.0;
-    var blocked = 0.0;
-    for (var y = 0u; y < 3u; y = y + 1u) {
-        for (var x = 0u; x < 3u; x = x + 1u) {
-            let offset = (vec2<f32>(f32(x), f32(y)) - 1.0) * (search / 3.0);
-            let corner = clamp(floor(texel + offset - 0.5), vec2<f32>(0.0), vec2<f32>(last));
-            let depths = textureGather(
-                inti_page_atlas,
-                inti_shadow_point_sampler,
-                (origin + corner + 1.0) / size,
-                layer,
-            );
-            // Per-tap receiver as `inti_page_filter_inside`, in its gather order.
-            let r = receiver + dot(slope, corner + 0.5 - texel);
-            let here = vec4<f32>(r + slope.y, r + slope.x + slope.y, r + slope.x, r);
-            let hit = select(vec4<f32>(0.0), vec4<f32>(1.0), depths > here);
-            blocked = blocked + dot(hit, vec4<f32>(1.0));
-            depth = depth + dot(hit, depths);
-        }
-    }
-    return vec2<f32>(depth / max(blocked, 1.0), blocked);
-}
-
-/// The filter width for a blocker search's answer: the narrow box when nothing blocks, 0 in full
-/// umbra, else `penumbra` texels clamped between the two settings.
-fn inti_page_width(blockers: vec2<f32>, penumbra: f32) -> f32 {
-    let narrow = max(inti_pages.world.w, 1.0);
-    if !(blockers.y > 0.0) {
-        return narrow;
-    }
-    if blockers.y > 35.5 {
-        return 0.0;
-    }
-    return clamp(penumbra, narrow, max(inti_pages.bias.w, narrow));
-}
-
-/// Whether the penumbra is on: a widest width past the narrow box (#2124).
-fn inti_page_soft() -> bool {
-    return inti_pages.bias.w > max(inti_pages.world.w, 1.0);
 }
 
 /// A tap's weight along one axis: a tent over the box's span, integrated over the tap's texel
@@ -425,24 +340,24 @@ fn inti_page_shadow(
         // `ComputeVirtualShadowMapOptimalSlopeBias`.
         let slope = receiver_slope(normal, basis, texel_world, span, RECEIVER_SLOPE_LIMIT);
 
-        var width = max(inti_pages.world.w, 1.0);
-        if inti_page_soft() {
-            let blockers = inti_page_blockers(
+        // Contact hardening (#2124): reversed-Z along the sun, so depth × 2·span is metres, and
+        // the disc widens the shadow by `tan` of its radius per metre of gap.
+        if inti_pages.bias.w > 0.0 {
+            return inti_page_pcss(
                 origin,
                 layer,
                 texel,
                 receiver,
                 slope,
                 page_texels,
-                inti_pages.bias.w,
+                cell,
+                level,
+                side,
+                texel_world,
+                vec2<f32>(2.0 * span, inti_pages.bias.z),
+                0u,
+                inti_page_rotation(world_position),
             );
-            // Reversed-Z along the sun: depth × 2·span is metres, and the disc widens the shadow
-            // by `tan` of its radius per metre of gap, as the cascades do.
-            let gap = max(blockers.x - receiver, 0.0) * 2.0 * span;
-            width = inti_page_width(blockers, gap * inti_pages.bias.z / max(texel_world, 1e-6));
-        }
-        if !(width > 0.0) {
-            return 0.0;
         }
         // Bilinear PCF, clamped inside the page — see `inti_page_filter` for both halves.
         return inti_page_filter(
@@ -455,7 +370,7 @@ fn inti_page_shadow(
             cell,
             level,
             side,
-            width,
+            max(inti_pages.world.w, 1.0),
         );
     }
     // No page anywhere in the chain. Lit, not shadowed: a point nobody marked is a point the frame
@@ -539,26 +454,24 @@ fn inti_local_page_shadow(
         // the old behaviour.
         let slope = vec2<f32>(0.0);
 
-        // The emitting sphere's penumbra (#2124): similar triangles, `radius · (receiver − blocker)
-        // / blocker` in metres at the receiver. A zero radius stays on the narrow box.
-        var width = max(inti_pages.world.w, 1.0);
+        // The emitting sphere's penumbra (#2124); a zero radius stays on the narrow box.
         let radius = inti_page_lights[light].radius;
-        if inti_page_soft() && radius > 0.0 {
-            let blockers = inti_page_blockers(
+        if inti_pages.bias.w > 0.0 && radius > 0.0 {
+            return inti_page_pcss(
                 origin,
                 layer,
                 texel,
                 receiver,
                 slope,
                 page_texels,
-                inti_pages.bias.w,
+                vec2<u32>(0u),
+                PAGE_UNLISTED,
+                0u,
+                texel_world,
+                vec2<f32>(0.0, radius),
+                1u,
+                inti_page_rotation(world_position),
             );
-            let near = PAGE_NEAR / max(blockers.x, 1e-6);
-            let spread = radius * max(major - near, 0.0) / max(near, PAGE_NEAR);
-            width = inti_page_width(blockers, spread / texel_world);
-        }
-        if !(width > 0.0) {
-            return 0.0;
         }
 
         // Bilinear PCF clamped in the page (see `inti_page_filter`); lamps clamp because an edge
@@ -573,7 +486,7 @@ fn inti_local_page_shadow(
             vec2<u32>(0u),
             PAGE_UNLISTED,
             0u,
-            width,
+            max(inti_pages.world.w, 1.0),
         );
     }
     // No page anywhere in the chain: lit, for the same reason the sun's

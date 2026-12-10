@@ -3,10 +3,10 @@
 use super::*;
 
 impl PageRasterizer {
-    /// The sun's `tan(angular radius)` and the widest penumbra in texels, carried in `bias.zw`
+    /// The sun's `tan(angular radius)` and the widest penumbra in metres, carried in `bias.zw`
     /// (#2124). Takes effect at the next `write_uniform`.
-    pub fn set_penumbra(&mut self, (spread, texels): (f32, u32)) {
-        (self.bias[2], self.bias[3]) = (spread.max(0.0), texels as f32);
+    pub fn set_penumbra(&mut self, (spread, reach): (f32, f32)) {
+        (self.bias[2], self.bias[3]) = (spread.max(0.0), reach.max(0.0));
     }
 
     /// Threads the compaction needs: one per entry of one view's span.
