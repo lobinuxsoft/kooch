@@ -1,7 +1,8 @@
 //! The surfel pool's buffers, one set per camera.
 
 /// List entries per surfel: one near the camera spans several tiles.
-const ITEMS_PER_SURFEL: u64 = 4;
+/// Listed over twice its radius (`SURFEL_REACH`), a surfel covers four times the tiles it did.
+const ITEMS_PER_SURFEL: u64 = 16;
 /// The counters `gi_surfels.wgsl` keeps in `state`.
 const STATE_WORDS: u64 = 8;
 /// What the shading's ambient reads (#2150).
@@ -24,7 +25,12 @@ pub struct SurfelPool {
     pub(super) tiles: wgpu::Buffer,
     pub(super) items: wgpu::Buffer,
     pub(super) sh: wgpu::Buffer,
+    /// The resolve's output, the filter's middle step, and what the shading reads.
+    pub(super) raw: wgpu::TextureView,
+    pub(super) across: wgpu::TextureView,
     pub(super) irradiance: wgpu::TextureView,
+    /// The filter's two directions.
+    pub(super) hops: [wgpu::Buffer; 2],
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
 }
@@ -63,6 +69,16 @@ fn irradiance_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+/// Four taps either side, three pixels apart: the filter reaches about a surfel's radius.
+fn hop_buffer(device: &wgpu::Device, step: [i32; 2]) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt;
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gi_filter_hop"),
+        contents: bytemuck::cast_slice(&[step[0], step[1], 4, 0]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    })
+}
+
 impl SurfelPool {
     pub(super) fn new(
         device: &wgpu::Device,
@@ -89,7 +105,10 @@ impl SurfelPool {
             tiles: tiles_buffer(device, grid),
             items: storage(device, "gi_surfel_items", slots * ITEMS_PER_SURFEL * 4),
             sh: storage(device, "gi_surfel_sh", slots * 24),
+            raw: irradiance_view(device, size),
+            across: irradiance_view(device, size),
             irradiance: irradiance_view(device, size),
+            hops: [hop_buffer(device, [3, 0]), hop_buffer(device, [0, 3])],
             bound: None,
         }
     }
@@ -107,6 +126,8 @@ impl SurfelPool {
         }
         let have = self.irradiance.texture().size();
         if (have.width, have.height) != (size.0.max(1), size.1.max(1)) {
+            self.raw = irradiance_view(device, size);
+            self.across = irradiance_view(device, size);
             self.irradiance = irradiance_view(device, size);
         }
     }

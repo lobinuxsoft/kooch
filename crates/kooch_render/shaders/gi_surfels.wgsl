@@ -26,6 +26,9 @@ const SURFEL_TILE: u32 = 16u;
 const SURFEL_GROUP: u32 = 64u;
 // Widest footprint, in tiles, a surfel is listed over; a wider one is retired and respawned smaller.
 const SURFEL_SPAN: u32 = 8u;
+// How far past its radius a surfel's light spreads (#2151): listed over this, so a pixel blends
+// every surfel whose spread reaches it and no disc edge shows.
+const SURFEL_REACH: f32 = 2.0;
 // A tile reads at most this many of its surfels: the workgroup's shared copy.
 const SURFEL_LISTED: u32 = 256u;
 const SURFEL_SPAWN_BELOW: f32 = 0.5;
@@ -43,7 +46,7 @@ const STATE_DROPPED: u32 = 4u;
 @group(0) @binding(0) var<uniform> surfels: SurfelFrame;
 @group(0) @binding(1) var<storage, read_write> place: array<vec4<f32>>;
 // x the octahedral normal, y the frame it spawned (0 = free slot), z the frame it was last seen,
-// w how many frames of rays it has averaged, capped.
+// w the frames of rays it has averaged (low byte, capped) and its relative variance (high f16).
 @group(0) @binding(2) var<storage, read_write> surfel_meta: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read_write> free_stack: array<u32>;
 @group(0) @binding(4) var<storage, read_write> state: array<atomic<i32>>;
@@ -118,8 +121,9 @@ fn footprint(p: vec4<f32>) -> Footprint {
     out.pixels = p.w / (clip.w * max(surfels.eye.w, 1e-9));
     out.front = true;
     let grid = vec2<f32>(surfels.size.zw);
-    let lo = clamp(floor((out.center - out.pixels) / f32(SURFEL_TILE)), vec2<f32>(0.0), grid);
-    let hi = clamp(floor((out.center + out.pixels) / f32(SURFEL_TILE)) + 1.0, vec2<f32>(0.0), grid);
+    let spread = out.pixels * SURFEL_REACH;
+    let lo = clamp(floor((out.center - spread) / f32(SURFEL_TILE)), vec2<f32>(0.0), grid);
+    let hi = clamp(floor((out.center + spread) / f32(SURFEL_TILE)) + 1.0, vec2<f32>(0.0), grid);
     if any(hi - lo > vec2<f32>(f32(SURFEL_SPAN + 1u))) {
         return out;
     }
@@ -183,7 +187,7 @@ fn gi_survey(@builtin(global_invocation_id) id: vec3<u32>) {
     // Sized for the distance it spawned at: once the camera moves far off either way it is
     // respawned at the right size rather than kept.
     let shrunk = visible && f.pixels < surfels.tune.x * 0.25;
-    let grown = visible && f.pixels > f32(SURFEL_SPAN * SURFEL_TILE) * 0.5;
+    let grown = visible && f.pixels * SURFEL_REACH > f32(SURFEL_SPAN * SURFEL_TILE) * 0.5;
     if surfels.life.z - seen > surfels.life.w || shrunk || grown {
         surfel_meta[slot] = vec4<u32>(0u);
         let top = u32(atomicAdd(&state[STATE_HEAD], 1));
@@ -297,6 +301,19 @@ fn surfel_weight(i: u32, world: vec3<f32>) -> f32 {
         return 0.0;
     }
     return 1.0 - smoothstep(0.6, 1.0, length(d) / s.w);
+}
+
+// How much of surfel `i`'s light reaches `world`: a gaussian out to `SURFEL_REACH` radii, lowered
+// to meet zero there, so neighbours blend instead of showing their rims.
+fn surfel_spread(i: u32, world: vec3<f32>) -> f32 {
+    let s = near_place[i];
+    let d = world - s.xyz;
+    if abs(dot(d, oct_unpack(near_meta[i].x))) > s.w {
+        return 0.0;
+    }
+    let x = length(d) / s.w;
+    let edge = exp(-SURFEL_REACH * SURFEL_REACH);
+    return max(exp(-x * x) - edge, 0.0) / (1.0 - edge);
 }
 
 // The normal of the depth at `pixel`, from whichever neighbour on each axis is nearer: the far one

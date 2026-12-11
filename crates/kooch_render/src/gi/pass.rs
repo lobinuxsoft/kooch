@@ -10,6 +10,7 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
 );
+const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
 const GROUP: u32 = 64;
 const TILE: u32 = 16;
 /// Frames a surfel may go unseen before its slot is freed: 4 s at 60 Hz, so a look away and back
@@ -77,6 +78,8 @@ pub struct SurfelPass {
     trace: wgpu::ComputePipeline,
     resolve: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
+    filter_layout: wgpu::BindGroupLayout,
+    filter: wgpu::ComputePipeline,
 }
 
 impl SurfelPass {
@@ -86,6 +89,7 @@ impl SurfelPass {
             source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         let layout = layout(device);
+        let filter_layout = filter_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gi_surfels"),
             bind_group_layouts: &[Some(&layout)],
@@ -112,6 +116,8 @@ impl SurfelPass {
             resolve: pipeline("gi_resolve"),
             paint: pipeline("gi_paint"),
             layout,
+            filter: filter_pipeline(device, &filter_layout),
+            filter_layout,
         }
     }
 
@@ -198,8 +204,51 @@ impl SurfelPass {
             pass.dispatch_workgroups(grid.0, grid.1, 1);
             pass.set_pipeline(&self.resolve);
             pass.dispatch_workgroups(grid.0, grid.1, 1);
+            let filters = [
+                self.bind_filter(device, pool, view, 0, (&pool.raw, &pool.across)),
+                self.bind_filter(device, pool, view, 1, (&pool.across, &pool.irradiance)),
+            ];
+            pass.set_pipeline(&self.filter);
+            for bound in &filters {
+                pass.set_bind_group(0, bound, &[]);
+                pass.dispatch_workgroups(
+                    view.render_size.0.div_ceil(8),
+                    view.render_size.1.div_ceil(8),
+                    1,
+                );
+            }
         }
         pool.bound = Some(bound);
+    }
+
+    /// One direction of the filter, `from` into `into`.
+    fn bind_filter(
+        &self,
+        device: &wgpu::Device,
+        pool: &SurfelPool,
+        view: &SurfelView<'_>,
+        direction: usize,
+        (from, into): (&wgpu::TextureView, &wgpu::TextureView),
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gi_filter"),
+            layout: &self.filter_layout,
+            entries: &[
+                buffer(0, &pool.hops[direction]),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(view.depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(from),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(into),
+                },
+            ],
+        })
     }
 
     /// The rays, after the shading: 🔴 the raster clears the radiance they read, so before the
@@ -283,7 +332,7 @@ fn bind(
             },
             wgpu::BindGroupEntry {
                 binding: 11,
-                resource: wgpu::BindingResource::TextureView(&pool.irradiance),
+                resource: wgpu::BindingResource::TextureView(&pool.raw),
             },
         ],
     })
@@ -359,6 +408,66 @@ fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 11,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: super::pool::IRRADIANCE_FORMAT,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+fn filter_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::ComputePipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("gi_irradiance_filter"),
+        source: wgpu::ShaderSource::Wgsl(FILTER.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("gi_irradiance_filter"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("gi_filter"),
+        layout: Some(&pipeline_layout),
+        module: &module,
+        entry_point: Some("gi_filter"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
+fn filter_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let texture = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("gi_irradiance_filter"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            texture(1, wgpu::TextureSampleType::Depth),
+            texture(2, wgpu::TextureSampleType::Float { filterable: false }),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::StorageTexture {
                     access: wgpu::StorageTextureAccess::WriteOnly,

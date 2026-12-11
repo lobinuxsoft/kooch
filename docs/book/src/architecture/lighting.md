@@ -1717,21 +1717,24 @@ Every frame, all in compute; steps 1–3 and 5 between the raster and the shadin
 4. **Rays** — after the shading, each surfel the camera sees shoots `gi_rays` rays over its
    hemisphere, marched through the depth up to `gi_ray_reach` metres. A hit reads the radiance the
    shading just drew there, which already carries the surfels' last bounce, so bounces add up over
-   frames; a miss reads the sky. Not before the shading: the raster clears that radiance. The surfel keeps
-   the radiance's mean and its mean times the direction (SH L1), averaged over ~20 frames.
-5. **Resolve** — each pixel blends the surfels over it by cover and facing into the irradiance the
-   shading's ambient reads; where the cover is thin it fades to the sky.
+   frames; a miss reads the sky. Not before the shading: the raster clears that radiance. The
+   surfel keeps the radiance's mean and its mean times the direction (SH L1). It also tracks how much
+   its frames disagree: a noisy surfel shoots twice the rays and keeps ~50 frames of history, a quiet
+   one follows the light in ~10.
+5. **Resolve** — each pixel blends every surfel whose light reaches it, a gaussian out to twice the
+   radius, weighted by facing; where the cover is thin it fades to the sky. A depth-aware blur, one
+   pass a direction, takes out the grain left; that is what the shading's ambient reads.
 
 Free slots are an index stack under one atomic counter: no slot links to another. A scene change or
 a floating-origin rebase resets the pool, since every position was written in the old world.
 
-In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 48 bytes a
-surfel plus 24 of light), `gi_surfel_pixels` (spawn radius in screen pixels), `gi_rays` and
+In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 124 bytes a
+surfel with its light and tile lists), `gi_surfel_pixels` (spawn radius in screen pixels), `gi_rays` and
 `gi_ray_reach`.
 
 **GI surfels** paints each surface in its surfel's colour, a white dot at each centre and magenta
-where nothing covers yet. **GI irradiance** paints what the ambient receives, magenta where it falls
-back to the sky. In both, the bar across the top is the **ledger**: green while alive plus free
+where nothing covers yet. **GI irradiance** paints what the ambient receives before the blur,
+magenta where it falls back to the sky. In both, the bar across the top is the **ledger**: green while alive plus free
 equals the capacity, red if a slot was lost or handed out twice, orange beyond the fill if a tile's
 list overflowed.
 

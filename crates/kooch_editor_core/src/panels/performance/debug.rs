@@ -121,7 +121,8 @@ pub(super) fn debug_controls(
         .on_hover_text(
             "What the GI surfels hand the shading as the ambient on a white surface, through \
              the exposure. A wall next to a red object should turn red. Magenta is surface no \
-             surfel with rays yet covers, where the flat sky still lights it. Needs \
+             surfel with rays yet covers, where the flat sky still lights it. Shown \
+             before the screen filter, so it is grainier than what the shading gets. Needs \
              gi_enabled for the shading to use it; the view shows it either way.",
         );
     }

@@ -6,9 +6,13 @@
 // radiance's mean and its mean times the direction, which is SH L1 under uniform sampling.
 
 const SURFEL_STEPS: u32 = 12u;
-// The average's floor weight: ~20 frames of memory, a third of a second at 60 Hz.
-const SURFEL_ALPHA_FLOOR: f32 = 0.05;
-const SURFEL_SAMPLES_CAP: u32 = 20u;
+// The average's weight bounds: a quiet surfel follows the light in ~10 frames, a noisy one keeps
+// ~50, which is how its variance buys it history instead of grain.
+const SURFEL_ALPHA_QUIET: f32 = 0.1;
+const SURFEL_ALPHA_NOISY: f32 = 0.02;
+const SURFEL_SAMPLES_CAP: u32 = 50u;
+// Relative variance at which a surfel counts as fully noisy, and shoots twice the rays.
+const SURFEL_NOISY: f32 = 0.25;
 // f16's ceiling, under which an emissive surface stays a number.
 const SURFEL_RADIANCE_CAP: f32 = 60000.0;
 
@@ -109,7 +113,11 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = oct_unpack(m.x);
     let frame_basis = surfel_basis(n);
     let origin = p.xyz + n * (p.w * 0.25);
-    let rays = max(surfels.mode.y, 1u);
+    let samples = m.w & 0xffu;
+    let variance = unpack2x16float(m.w >> 16u).x;
+    let noise = saturate(variance / SURFEL_NOISY);
+    // Twice the rays where the last frames disagreed, while it is still settling.
+    let rays = max(surfels.mode.y, 1u) * select(1u, 2u, noise >= 1.0 || samples < 4u);
     var mean = vec3<f32>(0.0);
     var r = vec3<f32>(0.0);
     var g = vec3<f32>(0.0);
@@ -128,12 +136,26 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         b = b + l.b * dir;
     }
     let inv = 1.0 / f32(rays);
-    let alpha = max(1.0 / f32(m.w + 1u), SURFEL_ALPHA_FLOOR);
     let base = slot * 3u;
-    sh[base] = sh_pack(mix(sh_unpack(sh[base]), vec4<f32>(mean.r, r) * inv, alpha));
-    sh[base + 1u] = sh_pack(mix(sh_unpack(sh[base + 1u]), vec4<f32>(mean.g, g) * inv, alpha));
-    sh[base + 2u] = sh_pack(mix(sh_unpack(sh[base + 2u]), vec4<f32>(mean.b, b) * inv, alpha));
-    surfel_meta[slot].w = min(m.w + 1u, SURFEL_SAMPLES_CAP);
+    let old_r = sh_unpack(sh[base]);
+    let old_g = sh_unpack(sh[base + 1u]);
+    let old_b = sh_unpack(sh[base + 2u]);
+    // How far this frame's mean sits from the history, relative to it: f16 cannot hold a squared
+    // radiance, a ratio it can.
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let before = dot(vec3<f32>(old_r.x, old_g.x, old_b.x), luma);
+    let now = dot(mean * inv, luma);
+    let jump = (now - before) / max(before, 1e-3);
+    var next_variance = min(jump * jump, 64.0);
+    if samples > 0u {
+        next_variance = mix(variance, next_variance, 0.1);
+    }
+    let alpha = max(1.0 / f32(samples + 1u), mix(SURFEL_ALPHA_QUIET, SURFEL_ALPHA_NOISY, noise));
+    sh[base] = sh_pack(mix(old_r, vec4<f32>(mean.r, r) * inv, alpha));
+    sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(mean.g, g) * inv, alpha));
+    sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(mean.b, b) * inv, alpha));
+    let packed = pack2x16float(vec2<f32>(next_variance, 0.0)) & 0xffffu;
+    surfel_meta[slot].w = (packed << 16u) | min(samples + 1u, SURFEL_SAMPLES_CAP);
 }
 
 // Irradiance over π facing `n`: `mean / 2 + (mean · ω) · n` is SH L1 convolved with the cosine,
@@ -150,8 +172,8 @@ fn surfel_irradiance(i: u32, n: vec3<f32>) -> vec3<f32> {
     return max(e, vec3<f32>(0.0));
 }
 
-// One pixel's indirect light from the surfels over it, weighted by cover and by facing; alpha the
-// cover, so the shading falls back to the sky where it is thin.
+// One pixel's indirect light from the surfels whose spread reaches it, weighted by distance and
+// facing; alpha the cover, so the shading falls back to the sky where it is thin.
 fn resolve_pixel(pixel: vec2<u32>, listed: u32) -> vec4<f32> {
     let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
     if depth <= 0.0 {
@@ -162,10 +184,10 @@ fn resolve_pixel(pixel: vec2<u32>, listed: u32) -> vec4<f32> {
     var sum = vec3<f32>(0.0);
     var weight = 0.0;
     for (var i = 0u; i < listed; i = i + 1u) {
-        if near_meta[i].w == 0u {
+        if (near_meta[i].w & 0xffu) == 0u {
             continue;
         }
-        let w = surfel_weight(i, world) * max(dot(n, oct_unpack(near_meta[i].x)), 0.0);
+        let w = surfel_spread(i, world) * max(dot(n, oct_unpack(near_meta[i].x)), 0.0);
         if w > 0.0 {
             sum = sum + w * surfel_irradiance(i, n);
             weight = weight + w;
@@ -174,7 +196,8 @@ fn resolve_pixel(pixel: vec2<u32>, listed: u32) -> vec4<f32> {
     if !(weight > 0.0) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(sum / weight, min(weight, 1.0));
+    // Half a surfel's worth of cover is full GI: past it the sky would only dilute what is there.
+    return vec4<f32>(sum / weight, saturate(weight * 2.0));
 }
 
 @compute @workgroup_size(SURFEL_TILE, SURFEL_TILE, 1)

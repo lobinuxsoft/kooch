@@ -489,26 +489,26 @@ pub(super) fn default_gi_surfel_pixels() -> f32 {
     crate::gi::GiSettings::default().surfel_pixels
 }
 
-/// 🔴 Serialised into user projects, so append-only. 48 bytes a surfel, list entries included.
+/// 🔴 Serialised into user projects, so append-only. 124 bytes a surfel, its light and tile lists included.
 pub(super) const GI_SURFELS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     kooch_ecs::reflect::FieldChoice {
-        label: "16 384 surfels — 0.75 MiB",
+        label: "16 384 surfels — 2 MiB",
         value: 16_384,
     },
     kooch_ecs::reflect::FieldChoice {
-        label: "32 768 surfels — 1.5 MiB",
+        label: "32 768 surfels — 4 MiB",
         value: 32_768,
     },
     kooch_ecs::reflect::FieldChoice {
-        label: "65 536 surfels — 3 MiB",
+        label: "65 536 surfels — 8 MiB",
         value: 65_536,
     },
     kooch_ecs::reflect::FieldChoice {
-        label: "131 072 surfels — 6 MiB",
+        label: "131 072 surfels — 16 MiB",
         value: 131_072,
     },
     kooch_ecs::reflect::FieldChoice {
-        label: "262 144 surfels — 12 MiB",
+        label: "262 144 surfels — 31 MiB",
         value: 262_144,
     },
 ];
