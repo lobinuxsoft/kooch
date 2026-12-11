@@ -1,7 +1,8 @@
 
 // The surfels' light (#2150, #2151): each surfel the camera sees shoots a few rays over its
-// hemisphere through the depth buffer; a hit reads last frame's radiance there, so every bounce the
-// frame drew is one more bounce here, and a miss reads the sky. The average is kept as the
+// hemisphere through the depth buffer after the shading; a hit reads the radiance just drawn there,
+// which already carries the surfels' last bounce, so bounces add up over frames. A miss reads the
+// sky. The average is kept as the
 // radiance's mean and its mean times the direction, which is SH L1 under uniform sampling.
 
 const SURFEL_STEPS: u32 = 12u;
@@ -29,9 +30,9 @@ fn in_frame(uv: vec4<f32>) -> bool {
     return uv.w > 0.0 && all(uv.xy >= vec2<f32>(0.0)) && all(uv.xy < vec2<f32>(1.0));
 }
 
-// Last frame's radiance where `world` was drawn, or the sky along `dir` when it was not on screen.
+// The radiance drawn at `world`, or the sky along `dir` when it is off screen.
 fn radiance_at(world: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
-    let uv = clip_uv(surfels.previous, world);
+    let uv = clip_uv(surfels.clip_from_world, world);
     if !in_frame(uv) {
         return sky_radiance(dir);
     }

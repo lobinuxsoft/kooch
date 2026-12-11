@@ -101,6 +101,15 @@ impl MeshletRenderStage {
         }
     }
 
+    /// The surfels' rays, once the shading has drawn the radiance they read.
+    pub(super) fn record_surfel_trace(&self, encoder: &mut wgpu::CommandEncoder, view_id: ViewId) {
+        if let (Some(pass), Some(pool)) =
+            (self.surfel_pass.as_ref(), self.surfel_pools.get(view_id))
+        {
+            pass.record_trace(encoder, pool);
+        }
+    }
+
     /// The GI debug views, over the final colour: after the shading and after any upscaler cut.
     pub(super) fn record_surfel_paint(
         &self,

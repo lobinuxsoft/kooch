@@ -5,8 +5,6 @@
 struct SurfelFrame {
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
-    // Last frame's, which is the matrix the radiance the rays read was drawn with.
-    previous: mat4x4<f32>,
     // xyz the eye, w the world size of one pixel one metre away.
     eye: vec4<f32>,
     // xy the render size, zw the tile grid.
@@ -57,7 +55,7 @@ const STATE_DROPPED: u32 = 4u;
 @group(0) @binding(7) var<storage, read_write> sh: array<vec2<u32>>;
 @group(0) @binding(8) var depth_tex: texture_depth_2d;
 @group(0) @binding(9) var color_out: texture_storage_2d<rgba8unorm, write>;
-// Last frame's linear radiance, until this frame's shading overwrites it.
+// This frame's linear radiance: the rays run after the shading, since the raster clears it.
 @group(0) @binding(10) var radiance_tex: texture_2d<f32>;
 // What the shading's ambient reads: irradiance over π, alpha the coverage.
 @group(0) @binding(11) var irradiance_out: texture_storage_2d<rgba16float, write>;

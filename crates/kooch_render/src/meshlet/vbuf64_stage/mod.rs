@@ -430,8 +430,8 @@ impl Vbuf64Stage {
         self.shading_rate
     }
 
-    /// Last frame's linear radiance, until this frame's shading overwrites it: what the GI's rays
-    /// read (#2151).
+    /// The frame's linear radiance, cleared by the raster and drawn by the shading: what the GI's
+    /// rays read after it (#2151).
     pub(crate) fn radiance_view(&self) -> &wgpu::TextureView {
         self.tonemap.hdr_view()
     }

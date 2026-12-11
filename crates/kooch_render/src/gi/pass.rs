@@ -22,7 +22,6 @@ const IDLE_FRAMES: u32 = 240;
 pub(super) struct SurfelFrame {
     clip_from_world: [[f32; 4]; 4],
     world_from_clip: [[f32; 4]; 4],
-    previous: [[f32; 4]; 4],
     eye: [f32; 4],
     size: [u32; 4],
     life: [u32; 4],
@@ -49,7 +48,7 @@ pub struct SurfelView<'a> {
     pub depth: &'a wgpu::TextureView,
     /// The frame's final colour, which the debug view paints over.
     pub color: &'a wgpu::TextureView,
-    /// Last frame's linear radiance, which the rays read before this frame's shading replaces it.
+    /// The frame's linear radiance, which the rays read once the shading has drawn it.
     pub radiance: &'a wgpu::TextureView,
     pub render_size: (u32, u32),
     /// The colour target's size, which is the output's and not the depth's.
@@ -117,8 +116,8 @@ impl SurfelPass {
     }
 
     /// One frame of the pool, between the raster and the shading: retire, rebuild the tile lists,
-    /// spawn, trace and resolve the irradiance. Builds the pool into `slot` on first use, and
-    /// rebuilds it when its size setting changes.
+    /// spawn, and resolve the irradiance from the light the rays gathered last frame. Builds the
+    /// pool into `slot` on first use, and rebuilds it when its size setting changes.
     pub fn record_update(
         &self,
         device: &wgpu::Device,
@@ -141,7 +140,6 @@ impl SurfelPass {
         let reset = pool.fresh || pool.world != Some(view.world);
         pool.fresh = false;
         pool.world = Some(view.world);
-        let previous = pool.previous.replace(view.clip_from_world);
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
         let ambient = view.ambient;
@@ -153,7 +151,6 @@ impl SurfelPass {
             bytemuck::bytes_of(&SurfelFrame {
                 clip_from_world: view.clip_from_world.to_cols_array_2d(),
                 world_from_clip: view.clip_from_world.inverse().to_cols_array_2d(),
-                previous: previous.unwrap_or(view.clip_from_world).to_cols_array_2d(),
                 eye: [view.eye.x, view.eye.y, view.eye.z, pixel],
                 size: [view.render_size.0, view.render_size.1, grid.0, grid.1],
                 life: [capacity, pool.items(), view.frame, IDLE_FRAMES],
@@ -199,12 +196,25 @@ impl SurfelPass {
             pass.dispatch_workgroups(slots, 1, 1);
             pass.set_pipeline(&self.spawn);
             pass.dispatch_workgroups(grid.0, grid.1, 1);
-            pass.set_pipeline(&self.trace);
-            pass.dispatch_workgroups(slots, 1, 1);
             pass.set_pipeline(&self.resolve);
             pass.dispatch_workgroups(grid.0, grid.1, 1);
         }
         pool.bound = Some(bound);
+    }
+
+    /// The rays, after the shading: 🔴 the raster clears the radiance they read, so before the
+    /// shading every hit read black.
+    pub fn record_trace(&self, encoder: &mut wgpu::CommandEncoder, pool: &SurfelPool) {
+        let Some(bound) = pool.bound.as_ref() else {
+            return;
+        };
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gi: rays"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, bound, &[]);
+        pass.set_pipeline(&self.trace);
+        pass.dispatch_workgroups(pool.capacity.div_ceil(GROUP), 1, 1);
     }
 
     /// The debug view over the frame's final colour, after the shading and any upscaler cut.

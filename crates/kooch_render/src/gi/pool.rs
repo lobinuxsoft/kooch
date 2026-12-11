@@ -16,8 +16,6 @@ pub struct SurfelPool {
     pub(super) fresh: bool,
     /// The scene epoch and floating origin the positions were written in.
     pub(super) world: Option<(u32, glam::DVec3)>,
-    /// Last frame's matrix, which drew the radiance this frame's rays read.
-    pub(super) previous: Option<glam::Mat4>,
     pub(super) uniform: wgpu::Buffer,
     pub(super) place: wgpu::Buffer,
     pub(super) meta: wgpu::Buffer,
@@ -78,7 +76,6 @@ impl SurfelPool {
             grid,
             fresh: true,
             world: None,
-            previous: None,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gi_surfel_frame"),
                 size: std::mem::size_of::<super::pass::SurfelFrame>() as u64,

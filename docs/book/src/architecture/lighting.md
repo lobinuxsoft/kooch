@@ -1704,7 +1704,7 @@ The GI follows EA SEED's GIBS: surfaces carry **surfels**, small discs that cach
 at them. With `gi_enabled` on, the ambient's diffuse half comes from them instead of the flat sky;
 specular keeps the sky. Off, the pool runs only under its two debug views.
 
-Every frame, all in compute, between the raster and the shading:
+Every frame, all in compute; steps 1–3 and 5 between the raster and the shading, step 4 after it:
 
 1. **Survey** — each live surfel checks whether the depth buffer still shows it. Unseen for 240
    frames, or grown or shrunk on screen past its size, it is retired and its slot pushed back on the
@@ -1714,9 +1714,10 @@ Every frame, all in compute, between the raster and the shading:
    frame, so no list can point at a slot another surfel has since taken.
 3. **Spawn** — in each tile the least-covered pixel asks for a surfel and pops a slot. The sky never
    spawns.
-4. **Rays** — each surfel the camera sees shoots `gi_rays` rays over its hemisphere, marched through
-   the depth up to `gi_ray_reach` metres. A hit reads **last frame's radiance** where it landed, so
-   every bounce the frame drew becomes one more bounce here; a miss reads the sky. The surfel keeps
+4. **Rays** — after the shading, each surfel the camera sees shoots `gi_rays` rays over its
+   hemisphere, marched through the depth up to `gi_ray_reach` metres. A hit reads the radiance the
+   shading just drew there, which already carries the surfels' last bounce, so bounces add up over
+   frames; a miss reads the sky. Not before the shading: the raster clears that radiance. The surfel keeps
    the radiance's mean and its mean times the direction (SH L1), averaged over ~20 frames.
 5. **Resolve** — each pixel blends the surfels over it by cover and facing into the irradiance the
    shading's ambient reads; where the cover is thin it fades to the sky.

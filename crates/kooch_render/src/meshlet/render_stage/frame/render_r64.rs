@@ -264,6 +264,7 @@ impl MeshletRenderStage {
             if let (Some(scopes), Some(query)) = (scopes, shade_query) {
                 scopes.end(&mut encoder, query);
             }
+            self.record_surfel_trace(&mut encoder, view_id);
             // 🔴 Kept until the submit below, where it goes in the SAME submission and immediately
             // after this encoder.
             dlss_commands
