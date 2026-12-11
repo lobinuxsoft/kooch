@@ -1705,7 +1705,7 @@ discs that cache the light arriving at them. With `gi_enabled` on, the ambient's
 from them instead of the flat sky; specular keeps the sky. Off, the pool runs only under its two
 debug views.
 
-Surfels live in a **world-space grid of 10 cascaded levels**. Level 0's cells are 5 cm and each level
+Surfels live in a **world-space grid of 16 cascaded levels**, up to 1.6 km. Level 0's cells are 5 cm and each level
 doubles; a surfel's radius is its level's cell size, picked so it keeps `gi_surfel_pixels` on screen
 near the camera and grows faster past 50 m, so a far field needs few. Cells are hashed, so the world
 has no edge.

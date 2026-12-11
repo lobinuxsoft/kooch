@@ -52,7 +52,8 @@ struct SurfelInstance {
 const SURFEL_GROUP: u32 = 64u;
 // `TRI_ID_BITS` in vbuf64.rs.
 const SURFEL_TRI_BITS: u32 = 7u;
-const SURFEL_LEVELS: u32 = 10u;
+// Sixteen reach 1.6 km: at ten the 25.6 m cap bit at ~100 m and a far field needed ~400× its surfels.
+const SURFEL_LEVELS: u32 = 16u;
 // Level 0's cell and radius in metres; each level doubles it.
 const SURFEL_MIN_RADIUS: f32 = 0.05;
 // Past this distance a surfel grows faster than its screen size, so a far field needs few.

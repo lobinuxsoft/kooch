@@ -3,7 +3,7 @@
 /// Cell list entries per surfel: as wide as its cell, a surfel touches up to 27 and ~10 on average.
 const ITEMS_PER_SURFEL: u64 = 16;
 /// Levels of the cascaded grid, as `SURFEL_LEVELS` in `gi_surfels.wgsl`.
-const LEVELS: u64 = 10;
+const LEVELS: u64 = 16;
 /// The counters `gi_surfels.wgsl` keeps in `state`.
 const STATE_WORDS: u64 = 8;
 /// What the shading's ambient reads (#2150).
