@@ -91,7 +91,7 @@ fn shade_from_tile(
             surf.world_position, surf.n, surf.v, acc.to_light, frag_coord);
         radiance -= acc.brightest * (1.0 - shadow);
     }
-    radiance += inti_ambient(n, surf.diffuse_color, surf.f0, surf.f_ab);
+    radiance += inti_ambient(n, surf.diffuse_color, surf.f0, surf.f_ab, frag_coord);
     return radiance;
 }
 

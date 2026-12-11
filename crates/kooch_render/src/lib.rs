@@ -2,6 +2,7 @@
 
 pub mod camera_stack;
 pub mod contact_shadow;
+pub mod gi;
 pub mod hi_z;
 pub mod material;
 pub mod mesh;

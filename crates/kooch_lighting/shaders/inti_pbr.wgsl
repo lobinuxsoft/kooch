@@ -215,6 +215,9 @@ struct IntiClusterCell {
 // Each light at the pose its pages were drawn from (#1861): a small moving lamp redraws every few
 // frames, so its shadow is sampled from where it was drawn, not where it lights from.
 @group({{INTI_GROUP}}) @binding(13) var<storage, read> inti_page_lights: array<IntiLight>;
+// The GI surfels' irradiance over π per render pixel (#2150), alpha their coverage; a 1×1 zero while
+// the GI is off, which reads as "no surfel here".
+@group({{INTI_GROUP}}) @binding(15) var inti_gi: texture_2d<f32>;
 
 // GGX / Trowbridge-Reitz, in Filament's reassociated form. The naïve
 // `a2 / (π·((NdotH²)(a2-1)+1)²)` loses catastrophic precision in f32 at
@@ -377,22 +380,30 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
     return out;
 }
 
-// Hemisphere ambient, standing in for IBL (#450) so metals are not black. ⚠️ `n.y` is world up,
-// meaningless across a planet; the fix is a probe.
+// Hemisphere ambient, standing in for IBL (#450) so metals are not black. Where the GI surfels
+// cover the pixel (#2150) their irradiance replaces the sky's diffuse half; specular keeps the sky,
+// which surfels do not carry. ⚠️ `n.y` is world up, meaningless across a planet.
 fn inti_ambient(
     n: vec3<f32>,
     diffuse_color: vec3<f32>,
     f0: vec3<f32>,
     f_ab: vec2<f32>,
+    frag_coord: vec2<f32>,
 ) -> vec3<f32> {
     let t = n.y * 0.5 + 0.5;
     let sky = mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
     // Split-sum specular against a uniform environment: `F0·f_ab.x + f_ab.y` is the exact DFG
     // answer here, not a fudge.
     let specular = f0 * f_ab.x + f_ab.y;
+    let gi = inti_gi_at(frag_coord);
     // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
     // instead stops the halves summing to one.
-    return sky * (diffuse_color * (vec3<f32>(1.0) - specular) + specular);
+    return mix(sky, gi.rgb, gi.a) * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular;
+}
+
+fn inti_gi_at(frag_coord: vec2<f32>) -> vec4<f32> {
+    let last = textureDimensions(inti_gi) - vec2<u32>(1u);
+    return textureLoad(inti_gi, min(vec2<u32>(max(frag_coord, vec2<f32>(0.0))), last), 0);
 }
 
 // Shadows (#476) — PCSS: blocker search, penumbra width from the receiver–blocker gap, then PCF at

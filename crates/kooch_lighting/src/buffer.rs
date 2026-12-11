@@ -52,6 +52,9 @@ pub struct GpuLights {
     dummy_page_buffer: wgpu::Buffer,
     dummy_page_atlas: wgpu::TextureView,
     dummy_page_glass: wgpu::TextureView,
+    /// The GI irradiance the shading reads (#2150), or a 1×1 zero.
+    gi: Option<wgpu::TextureView>,
+    dummy_gi: wgpu::TextureView,
     /// The cube array currently bound, or `None` while the dummy is.
     shadow_cubes: Option<wgpu::TextureView>,
     /// The froxel grid (#780), owned here: its buffers are bindings in this group and its input is
@@ -127,6 +130,16 @@ impl GpuLights {
         self.rebuild_bind_group(device);
     }
 
+    /// Points the ambient at the GI surfels' irradiance (#2150), or back at the sky with `None`. A
+    /// no-op while nothing changed, since every camera calls it every frame.
+    pub fn bind_gi(&mut self, device: &wgpu::Device, gi: Option<&wgpu::TextureView>) {
+        if self.gi.as_ref() == gi {
+            return;
+        }
+        self.gi = gi.cloned();
+        self.rebuild_bind_group(device);
+    }
+
     /// Rebuilds the bind group in one place, so growth and atlas binding agree on what is bound.
     fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
         self.bind_group = create_bind_group(
@@ -155,6 +168,7 @@ impl GpuLights {
                 glass: self.page_glass.as_ref().unwrap_or(&self.dummy_page_glass),
                 lamps: self.page_lamps.as_ref().unwrap_or(&self.light_buffer),
             },
+            self.gi.as_ref().unwrap_or(&self.dummy_gi),
         );
     }
 
@@ -424,6 +438,7 @@ fn create_bind_group(
     shadow_cubes: &wgpu::TextureView,
     clusters: &GpuClusters,
     pages: PageBinding<'_>,
+    gi: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("inti_lights_bg"),
@@ -489,6 +504,10 @@ fn create_bind_group(
                 binding: 14,
                 resource: wgpu::BindingResource::TextureView(pages.glass),
             },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: wgpu::BindingResource::TextureView(gi),
+            },
         ],
     })
 }
@@ -520,6 +539,26 @@ fn create_dummy_page_atlas(
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     })
+}
+
+/// A 1×1 zero bound while the GI is off: zero coverage reads as the sky.
+fn create_dummy_gi(device: &wgpu::Device) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("inti_dummy_gi"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 mod build;
