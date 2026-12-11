@@ -142,9 +142,11 @@ pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
     }
 }
 
-/// Hardware ray queries (#2152), the surfel GI's off-screen rays; same gate as mesh shaders.
+/// Hardware ray queries (#2152), the surfel GI's off-screen rays; same gate as mesh shaders. Only
+/// with vertex return: the hit's normal comes from the triangle the query hands back.
 pub(super) fn ray_features(adapter: &Adapter) -> wgpu::Features {
-    let ray = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+    let ray = wgpu::Features::EXPERIMENTAL_RAY_QUERY
+        | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
     let info = adapter.get_info();
     if adapter.features().contains(ray)
         && info.backend == wgpu::Backend::Vulkan
@@ -161,8 +163,9 @@ pub(super) fn ray_features(adapter: &Adapter) -> wgpu::Features {
 /// The token wgpu asks for before it opens a device with an `EXPERIMENTAL_` feature.
 #[allow(unsafe_code)]
 pub(super) fn experimental(features: wgpu::Features) -> wgpu::ExperimentalFeatures {
-    let experimental =
-        wgpu::Features::EXPERIMENTAL_MESH_SHADER | wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+    let experimental = wgpu::Features::EXPERIMENTAL_MESH_SHADER
+        | wgpu::Features::EXPERIMENTAL_RAY_QUERY
+        | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
     if features.intersects(experimental) {
         // SAFETY: the experimental features requested are mesh shading and ray queries; each
         // consumer is picked from `.rendersettings` and has a fallback without it.
