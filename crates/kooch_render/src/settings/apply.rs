@@ -40,7 +40,8 @@ pub fn apply_render_settings_system(resources: &mut Resources) {
         || resources.get::<ContactShadowSettings>() != Some(&contact)
         || resources.get::<crate::quality::ShadingSettings>() != Some(&shading)
         || resources.get::<crate::quality::TemporalSettings>() != Some(&temporal)
-        || resources.get::<crate::meshlet::MeshletLodSettings>() != Some(&meshlet_lod);
+        || resources.get::<crate::meshlet::MeshletLodSettings>() != Some(&meshlet_lod)
+        || resources.get::<crate::gi::GiSettings>() != Some(&settings.gi());
     if stale {
         settings.apply(resources);
         // 🔴 After `apply`, which inserts the technique the FILE asked for. A project authored on a
