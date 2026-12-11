@@ -1748,7 +1748,15 @@ a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
 surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
 denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
-disagrees; clears dark and far noise faster, costs more) and `gi_ray_reach`.
+disagrees; clears dark and far noise faster, costs more), `gi_ray_reach`, `gi_ray_provider` and
+`gi_hardware_reach`.
+
+**Hardware rays (#2152).** With `gi_ray_provider` on Auto or Hardware and a Vulkan GPU that has ray
+queries with vertex return, a ray first marches the screen as above: what it hits there is lit by the
+frame's real textures and lights. Only a ray that leaves the screen asks the scene's acceleration
+structure, up to `gi_hardware_reach` metres. An off-screen hit is lit by the surfels at that point (the
+bounce) and by the sun through a shadow ray, times the material's base colour, since a ray reaches no
+texture. Without the feature, or on Screen, what leaves the screen reads the sky.
 
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient

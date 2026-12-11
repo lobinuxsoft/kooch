@@ -5,9 +5,11 @@
 
 mod pass;
 mod pool;
+mod rays;
 
-pub use pass::{SurfelPaint, SurfelPass, SurfelView};
+pub use pass::{HardwareRays, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
+pub use rays::{SceneRays, available as hardware_rays};
 
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -28,7 +30,18 @@ pub struct GiSettings {
     pub ray_budget: u32,
     /// How far a ray marches through the depth, in metres, before it reads the sky.
     pub ray_reach: f32,
+    /// Which rays: [`RAYS_AUTO`], [`RAYS_SCREEN`] or [`RAYS_HARDWARE`].
+    pub ray_provider: u32,
+    /// How far a hardware ray looks for a hit off screen, in metres.
+    pub hardware_reach: f32,
 }
+
+/// Hardware rays where the device has them, the screen's otherwise.
+pub const RAYS_AUTO: u32 = 0;
+/// Rays marched through the depth buffer only; off screen they read the sky.
+pub const RAYS_SCREEN: u32 = 1;
+/// Hardware ray queries for what leaves the screen (#2152); the screen's without the feature.
+pub const RAYS_HARDWARE: u32 = 2;
 
 impl Default for GiSettings {
     fn default() -> Self {
@@ -40,6 +53,8 @@ impl Default for GiSettings {
             rays: 4,
             ray_budget: 131_072,
             ray_reach: 10.0,
+            ray_provider: RAYS_AUTO,
+            hardware_reach: 500.0,
         }
     }
 }

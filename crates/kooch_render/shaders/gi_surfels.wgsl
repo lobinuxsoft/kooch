@@ -27,6 +27,12 @@ struct SurfelFrame {
     // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame, z 1 when last
     // frame's history matches this frame's view, w the boosted rays a frame may hand out.
     mode: vec4<u32>,
+    // The casting sun: xyz where its light travels, w 1 when the scene has one; then its colour
+    // times its intensity.
+    sun: vec4<f32>,
+    sun_color: vec4<f32>,
+    // y how far a hardware ray looks for a hit (#2152).
+    hardware: vec4<f32>,
 }
 
 // `MeshInstance` in scene.rs, field for field.

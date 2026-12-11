@@ -4,7 +4,9 @@ use glam::{Mat4, Vec3};
 
 use kooch_core::resource::Resources;
 
-use crate::gi::{GiSettings, SurfelPaint, SurfelPass, SurfelView};
+use crate::gi::{
+    GiSettings, HardwareRays, RAYS_SCREEN, SceneRays, SurfelPaint, SurfelPass, SurfelView,
+};
 use crate::meshlet::MeshletDebugMode;
 
 use super::super::ViewId;
@@ -16,6 +18,18 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
         MeshletDebugMode::GiIrradiance => SurfelPaint::Irradiance,
         _ => SurfelPaint::Off,
     }
+}
+
+/// The casting sun's direction and its colour times its intensity, as the shading lights with it.
+fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
+    let sun = frame.sun()?;
+    let lights = frame.lights();
+    lights
+        .lights
+        .iter()
+        .take(lights.directional_count as usize)
+        .find(|l| Vec3::from(l.direction).abs_diff_eq(sun, 1e-5))
+        .map(|l| (sun, Vec3::from(l.color) * l.intensity))
 }
 
 impl MeshletRenderStage {
@@ -39,13 +53,37 @@ impl MeshletRenderStage {
         let paint = paint_of(debug);
         if !settings.enabled && paint == SurfelPaint::Off {
             self.surfel_pools.clear();
+            self.surfel_rays = None;
             self.lights.bind_gi(device, None);
             return;
         }
         profiling::scope!("gi surfels");
+        let hardware = settings.ray_provider != RAYS_SCREEN && crate::gi::hardware_rays(device);
+        if self
+            .surfel_pass
+            .as_ref()
+            .is_some_and(|p| p.hardware() != hardware)
+        {
+            self.surfel_pass = None;
+        }
         let pass = self
             .surfel_pass
-            .get_or_insert_with(|| SurfelPass::new(device));
+            .get_or_insert_with(|| SurfelPass::new(device, hardware));
+        if hardware {
+            self.surfel_rays
+                .get_or_insert_with(|| SceneRays::new(device))
+                .record(encoder);
+        } else {
+            self.surfel_rays = None;
+        }
+        let materials = resources.get::<crate::material::MaterialPipeline>();
+        let rays = match (&self.surfel_rays, &materials) {
+            (Some(scene), Some(materials)) => Some(HardwareRays {
+                tlas: scene.tlas(),
+                materials: materials.pool().buffer(),
+            }),
+            _ => None,
+        };
         let Some(view) = self.views.get(view_id) else {
             return;
         };
@@ -88,6 +126,8 @@ impl MeshletRenderStage {
                     .copied()
                     .unwrap_or_default(),
                 exposure,
+                sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
+                rays,
             },
             settings,
         );

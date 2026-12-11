@@ -108,8 +108,9 @@ fn radiance_at(world: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     return min(l, vec3<f32>(SURFEL_RADIANCE_CAP));
 }
 
-// Steps squared in distance, dense near the surfel where contact matters.
-fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+// Steps squared in distance, dense near the surfel where contact matters. w the hit distance, or
+// -1 when the ray left the screen or the reach and the rgb is the sky.
+fn screen_trace(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let reach = surfels.tune.z;
     var last = 0.0;
     for (var k = 1u; k <= SURFEL_STEPS; k = k + 1u) {
@@ -118,7 +119,7 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let p = origin + dir * t;
         let uv = clip_uv(surfels.clip_from_world, p);
         if !in_frame(uv) {
-            return sky_radiance(dir);
+            return vec4<f32>(sky_radiance(dir), -1.0);
         }
         let pixel = min(vec2<u32>(uv.xy * vec2<f32>(surfels.size.xy)), surfels.size.xy - vec2<u32>(1u));
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
@@ -128,12 +129,12 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             // Thick enough to not slip between two steps, thin enough to pass behind an object.
             let thickness = max(2.0 * (t - last), 0.02 * distance(surface, surfels.eye.xyz));
             if behind > 0.0 && behind < thickness {
-                return radiance_at(surface, dir);
+                return vec4<f32>(radiance_at(surface, dir), t);
             }
         }
         last = t;
     }
-    return sky_radiance(dir);
+    return vec4<f32>(sky_radiance(dir), -1.0);
 }
 
 // Duff et al.'s branchless basis around `n`.
@@ -223,7 +224,7 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         let ring = sqrt(max(1.0 - u.x * u.x, 0.0));
         let phi = 6.2831853 * u.y;
         let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
-        let l = trace(origin, dir);
+        let l = ray_light(origin, dir);
         mean = mean + l;
         r = r + l.r * dir;
         g = g + l.g * dir;

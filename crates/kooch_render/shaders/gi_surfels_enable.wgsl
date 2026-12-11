@@ -1,0 +1,2 @@
+enable wgpu_ray_query;
+enable wgpu_ray_query_vertex_return;

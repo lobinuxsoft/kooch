@@ -292,6 +292,15 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_ray_reach")]
     #[reflect(group = "Global illumination", range = GI_RAY_REACH_RANGE)]
     pub gi_ray_reach: f32,
+    /// Where the surfels' rays find their hits: Auto takes hardware ray queries when the GPU has
+    /// them; Screen marches the depth only, and what leaves the screen reads the sky.
+    #[serde(default = "default_gi_ray_provider")]
+    #[reflect(group = "Global illumination", choices = GI_RAY_PROVIDER_CHOICES)]
+    pub gi_ray_provider: u32,
+    /// How far a hardware ray looks for a hit off screen, in metres.
+    #[serde(default = "default_gi_hardware_reach")]
+    #[reflect(group = "Global illumination", range = GI_HARDWARE_REACH_RANGE)]
+    pub gi_hardware_reach: f32,
 }
 
 impl Default for RenderSettings {
@@ -346,6 +355,8 @@ impl Default for RenderSettings {
             gi_rays: default_gi_rays(),
             gi_ray_budget: default_gi_ray_budget(),
             gi_ray_reach: default_gi_ray_reach(),
+            gi_ray_provider: default_gi_ray_provider(),
+            gi_hardware_reach: default_gi_hardware_reach(),
         }
     }
 }
@@ -507,6 +518,8 @@ impl RenderSettings {
             rays: self.gi_rays,
             ray_budget: self.gi_ray_budget,
             ray_reach: self.gi_ray_reach,
+            ray_provider: self.gi_ray_provider,
+            hardware_reach: self.gi_hardware_reach,
         }
     }
 }
@@ -538,10 +551,12 @@ pub fn to_ron(settings: &RenderSettings) -> Result<String, ron::Error> {
 
 mod apply;
 mod choices;
+mod gi_choices;
 
 pub use apply::apply_render_settings_system;
 pub use choices::shadow_density_choices;
 use choices::*;
+use gi_choices::*;
 
 #[cfg(test)]
 mod tests;

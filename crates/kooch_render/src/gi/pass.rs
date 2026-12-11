@@ -10,6 +10,17 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_screen.wgsl"),
+);
+/// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
+/// a ray query without the feature.
+const HARDWARE: &str = concat!(
+    include_str!("../../shaders/gi_surfels_enable.wgsl"),
+    include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_cover.wgsl"),
+    include_str!("../../shaders/gi_surfels_light.wgsl"),
+    include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_rays.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
 const GROUP: u32 = 64;
@@ -31,6 +42,9 @@ pub(super) struct SurfelFrame {
     sky: [f32; 4],
     ground: [f32; 4],
     mode: [u32; 4],
+    sun: [f32; 4],
+    sun_color: [f32; 4],
+    hardware: [f32; 4],
 }
 
 /// Which GI debug view paints over the frame.
@@ -69,10 +83,23 @@ pub struct SurfelView<'a> {
     /// What a missed ray sees, as `inti_ambient` lights it.
     pub ambient: kooch_lighting::AmbientLight,
     pub exposure: f32,
+    /// The casting sun: where its light travels, and its colour times its intensity.
+    pub sun: Option<(Vec3, Vec3)>,
+    /// What the hardware rays query; `None` on the screen's.
+    pub rays: Option<HardwareRays<'a>>,
+}
+
+/// The scene the hardware rays query and the materials an off-screen hit is coloured by.
+#[derive(Clone, Copy)]
+pub struct HardwareRays<'a> {
+    pub tlas: &'a wgpu::Tlas,
+    pub materials: &'a wgpu::Buffer,
 }
 
 /// The pipelines, shared by every camera's pool.
 pub struct SurfelPass {
+    /// Built from the hardware rays' module; its views must hand it [`HardwareRays`].
+    hardware: bool,
     layout: wgpu::BindGroupLayout,
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
@@ -87,12 +114,12 @@ pub struct SurfelPass {
 }
 
 impl SurfelPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, hardware: bool) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi_surfels"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(if hardware { HARDWARE } else { SOURCE }.into()),
         });
-        let layout = layout(device);
+        let layout = layout(device, hardware);
         let filter_layout = filter_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gi_surfels"),
@@ -118,10 +145,16 @@ impl SurfelPass {
             cover: pipeline("gi_cover"),
             trace: pipeline("gi_trace"),
             paint: pipeline("gi_paint"),
+            hardware,
             layout,
             filter: filter_pipeline(device, &filter_layout),
             filter_layout,
         }
+    }
+
+    /// Whether it traces with hardware rays.
+    pub fn hardware(&self) -> bool {
+        self.hardware
     }
 
     /// One frame of the pool, between the raster and the shading: recycle, rebuild the grid's cell
@@ -137,6 +170,10 @@ impl SurfelPass {
         view: &SurfelView<'_>,
         settings: GiSettings,
     ) {
+        // The stage rebuilds the pass when the provider changes; a frame between is skipped.
+        if self.hardware != view.rays.is_some() {
+            return;
+        }
         let capacity = settings.surfels.clamp(SURFELS_RANGE.0, SURFELS_RANGE.1);
         let grid = grid_of(view.render_size);
         if slot.as_ref().is_some_and(|p| p.capacity != capacity) {
@@ -199,6 +236,11 @@ impl SurfelPass {
                     u32::from(history),
                     settings.ray_budget.min(1 << 20),
                 ],
+                sun: view
+                    .sun
+                    .map_or([0.0, -1.0, 0.0, 0.0], |(d, _)| [d.x, d.y, d.z, 1.0]),
+                sun_color: view.sun.map_or([0.0; 4], |(_, c)| [c.x, c.y, c.z, 0.0]),
+                hardware: [0.0, settings.hardware_reach.clamp(1.0, 10_000.0), 0.0, 0.0],
             }),
         );
         // Every frame rather than cached: the depth, colour and radiance views are replaced on a

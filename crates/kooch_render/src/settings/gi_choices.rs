@@ -1,0 +1,143 @@
+//! The global illumination group's defaults and choices (#450).
+
+pub(super) fn default_gi_surfels() -> u32 {
+    crate::gi::GiSettings::default().surfels
+}
+
+pub(super) fn default_gi_surfel_pixels() -> f32 {
+    crate::gi::GiSettings::default().surfel_pixels
+}
+
+/// 🔴 Serialised into user projects, so append-only. 180 bytes a surfel, its light, estimator, anchor, lists and cell entries included.
+pub(super) const GI_SURFELS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "16 384 surfels — 3 MiB",
+        value: 16_384,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "32 768 surfels — 6 MiB",
+        value: 32_768,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "65 536 surfels — 11 MiB",
+        value: 65_536,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "131 072 surfels — 23 MiB",
+        value: 131_072,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "262 144 surfels — 45 MiB",
+        value: 262_144,
+    },
+];
+
+pub(super) const GI_SURFEL_PIXELS_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 8.0,
+        max: 128.0,
+        step: 1.0,
+    };
+
+pub(super) fn default_gi_surfel_spacing() -> f32 {
+    crate::gi::GiSettings::default().surfel_spacing
+}
+
+pub(super) const GI_SURFEL_SPACING_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.1,
+        max: 1.0,
+        step: 0.05,
+    };
+
+pub(super) fn default_gi_ray_provider() -> u32 {
+    crate::gi::GiSettings::default().ray_provider
+}
+
+pub(super) const GI_RAY_PROVIDER_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Auto",
+        value: crate::gi::RAYS_AUTO as i64,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Screen",
+        value: crate::gi::RAYS_SCREEN as i64,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Hardware",
+        value: crate::gi::RAYS_HARDWARE as i64,
+    },
+];
+
+pub(super) fn default_gi_hardware_reach() -> f32 {
+    crate::gi::GiSettings::default().hardware_reach
+}
+
+pub(super) const GI_HARDWARE_REACH_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 10.0,
+        max: 5_000.0,
+        step: 10.0,
+    };
+
+pub(super) fn default_gi_ray_budget() -> u32 {
+    crate::gi::GiSettings::default().ray_budget
+}
+
+pub(super) const GI_RAY_BUDGET_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Off",
+        value: 0,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "65 536 rays",
+        value: 65_536,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "131 072 rays",
+        value: 131_072,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "262 144 rays",
+        value: 262_144,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "524 288 rays — Wicked's",
+        value: 524_288,
+    },
+];
+
+pub(super) fn default_gi_rays() -> u32 {
+    crate::gi::GiSettings::default().rays
+}
+
+pub(super) fn default_gi_ray_reach() -> f32 {
+    crate::gi::GiSettings::default().ray_reach
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_RAYS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "1 ray — slowest to settle",
+        value: 1,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "2 rays",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "4 rays",
+        value: 4,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "8 rays — settles fastest",
+        value: 8,
+    },
+];
+
+pub(super) const GI_RAY_REACH_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 1.0,
+        max: 50.0,
+        step: 0.5,
+    };
