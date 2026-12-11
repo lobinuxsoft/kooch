@@ -1700,43 +1700,61 @@ scattered point lights have none to sell.
 
 ## Global illumination — surfels (#450)
 
-The GI follows EA SEED's GIBS: surfaces carry **surfels**, small discs that cache the light arriving
-at them. With `gi_enabled` on, the ambient's diffuse half comes from them instead of the flat sky;
-specular keeps the sky. Off, the pool runs only under its two debug views.
+The GI follows EA SEED's GIBS as Wicked Engine (MIT) builds it: surfaces carry **surfels**, small
+discs that cache the light arriving at them. With `gi_enabled` on, the ambient's diffuse half comes
+from them instead of the flat sky; specular keeps the sky. Off, the pool runs only under its two
+debug views.
 
-Every frame, all in compute; steps 1–3 and 5 between the raster and the shading, step 4 after it:
+Surfels live in a **world-space grid of 10 cascaded levels**. Level 0's cells are 5 cm and each level
+doubles; a surfel's radius is its level's cell size, picked so it keeps `gi_surfel_pixels` on screen
+near the camera and grows faster past 50 m, so a far field needs few. Cells are hashed, so the world
+has no edge.
 
-1. **Survey** — each live surfel checks whether the depth buffer still shows it. Unseen for 240
-   frames, or grown or shrunk on screen past its size, it is retired and its slot pushed back on the
-   free stack.
-2. **Counting sort** — survivors are counted into the 16×16 screen tiles they cover, a prefix sum
-   turns counts into offsets, and a scatter writes the lists. They are rebuilt from scratch every
-   frame, so no list can point at a slot another surfel has since taken.
-3. **Spawn** — in each tile the least-covered pixel asks for a surfel and pops a slot. The sky never
-   spawns.
+Every frame, all in compute; steps 1–3 between the raster and the shading, step 4 after it:
+
+1. **Update** — each surfel rides the mesh it spawned on: at birth it keeps the instance row the
+   visibility buffer shows under it, that row's tint (its identity while rows reorder) and its place
+   in the row's local space, and every frame the row's current transform puts it back on the
+   surface. A row that now draws something else recycles it. Then each alive surfel moves to its level (with a dead band, so a region does not change
+   level all at once) or is recycled: long unseen once the pool passes 75% of its target, any surfel
+   past the target, and a redundant one 10% a frame. Survivors go to the next frame's alive list and
+   count themselves into every cell they touch; the recycled go on the dead stack.
+2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They
+   are rebuilt from scratch every frame, so no list points at a slot another surfel has taken.
+3. **Gather and spawn** — each pixel reads the cells at its level and the two either side, and blends
+   every surfel whose disc reaches it, by distance, facing and distance off its plane (the anti-leak
+   at a corner); a newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. One pixel in each 8×8 asks for a surfel and gets
+   one only if its nearest neighbour is farther than `gi_surfel_spacing` radii (wider far away). The
+   gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
+   they disagree or the history was another surface (a reveal), so a still view denoises without
+   ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
+   in three passes, strides 2, 4 and 8, each tap kept only while it lies on the centre's plane
+   (reversed-Z is linear across a plane in screen space). That is what the shading's ambient reads.
 4. **Rays** — after the shading, each surfel the camera sees shoots `gi_rays` rays over its
    hemisphere, marched through the depth up to `gi_ray_reach` metres. A hit reads the radiance the
    shading just drew there, which already carries the surfels' last bounce, so bounces add up over
    frames; a miss reads the sky. Not before the shading: the raster clears that radiance. The
-   surfel keeps the radiance's mean and its mean times the direction (SH L1). It also tracks how much
-   its frames disagree: a noisy surfel shoots twice the rays and keeps ~50 frames of history, a quiet
-   one follows the light in ~10.
-5. **Resolve** — each pixel blends every surfel whose light reaches it, a gaussian out to twice the
-   radius, weighted by facing; where the cover is thin it fades to the sky. A depth-aware blur, one
-   pass a direction, takes out the grain left; that is what the shading's ambient reads.
+   surfel keeps the radiance's mean and its mean times the direction (SH L1), averaged by Kajiya's
+   multiscale mean estimator as Wicked runs it: a short mean and its deviation clamp fireflies at 8σ,
+   and the long mean catches up only as fast as the two disagree beyond the noise, so a dark, noisy
+   surfel keeps a long history while a lighting change still comes through. A surfel whose light
+   disagrees, or a newborn, draws extra rays from the frame's `gi_ray_budget` (Wicked's ray boost),
+   up to 64 near the camera and 8 at 100 m. It also marks itself redundant when a lower slot sits closer than ¾ of
+   the spacing, which is how a camera backing away sheds the surplus.
 
-Free slots are an index stack under one atomic counter: no slot links to another. A scene change or
-a floating-origin rebase resets the pool, since every position was written in the old world.
+Alive and dead slots are index lists under atomic counters: no slot links to another. A scene change,
+a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 
-In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 124 bytes a
-surfel with its light and tile lists), `gi_surfel_pixels` (spawn radius in screen pixels), `gi_rays` and
-`gi_ray_reach`.
+In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
+surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
+denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
+disagrees; clears dark and far noise faster, costs more) and `gi_ray_reach`.
 
-**GI surfels** paints each surface in its surfel's colour, a white dot at each centre and magenta
-where nothing covers yet. **GI irradiance** paints what the ambient receives before the blur,
-magenta where it falls back to the sky. In both, the bar across the top is the **ledger**: green while alive plus free
-equals the capacity, red if a slot was lost or handed out twice, orange beyond the fill if a tile's
-list overflowed.
+**GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
+white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient
+receives before the blur, magenta where it falls back to the sky. In both, the bar across the top is
+the **ledger**: green while alive plus dead equals the capacity, red if a slot was lost or handed out
+twice, orange beyond the fill if a cell's list overflowed.
 
 What it does not do yet: a ray leaving the screen reads the sky (hardware rays, #2152), and nothing
 stops light leaking through a thin wall (#2153).

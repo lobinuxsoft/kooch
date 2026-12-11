@@ -49,7 +49,7 @@ impl MeshletRenderStage {
         let Some(view) = self.views.get(view_id) else {
             return;
         };
-        let Some(radiance) = view.vbuf64_stage.as_ref().map(|s| s.radiance_view()) else {
+        let Some(vbuf64) = view.vbuf64_stage.as_ref() else {
             return;
         };
         let world = (
@@ -72,7 +72,10 @@ impl MeshletRenderStage {
             &SurfelView {
                 depth: &view.depth_sample_view,
                 color: &view.color_view,
-                radiance,
+                radiance: vbuf64.radiance_view(),
+                vbuf: vbuf64.vbuf_view(),
+                visible: view.cull.visible_meshlets_buffer(),
+                instances: self.scene.instance_buffer(),
                 render_size: view.render_size,
                 size: view.size,
                 clip_from_world,

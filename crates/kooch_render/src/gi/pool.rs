@@ -1,36 +1,50 @@
 //! The surfel pool's buffers, one set per camera.
 
-/// List entries per surfel: one near the camera spans several tiles.
-/// Listed over twice its radius (`SURFEL_REACH`), a surfel covers four times the tiles it did.
+/// Cell list entries per surfel: as wide as its cell, a surfel touches up to 27 and ~10 on average.
 const ITEMS_PER_SURFEL: u64 = 16;
+/// Levels of the cascaded grid, as `SURFEL_LEVELS` in `gi_surfels.wgsl`.
+const LEVELS: u64 = 10;
 /// The counters `gi_surfels.wgsl` keeps in `state`.
 const STATE_WORDS: u64 = 8;
 /// What the shading's ambient reads (#2150).
 pub(super) const IRRADIANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// One camera's surfels, as parallel arrays indexed by slot, its per-tile lists, and the
+/// One camera's surfels, as parallel arrays indexed by slot, the world grid's cell lists, and the
 /// irradiance it resolves for the shading.
 pub struct SurfelPool {
     pub(super) capacity: u32,
-    pub(super) grid: (u32, u32),
+    /// Hash table cells a grid level.
+    pub(super) table: u32,
+    /// Which half of `lists` is this frame's alive list; flips every frame.
+    pub(super) flip: bool,
     /// Whether the next frame starts from an empty pool.
     pub(super) fresh: bool,
     /// The scene epoch and floating origin the positions were written in.
     pub(super) world: Option<(u32, glam::DVec3)>,
+    /// The spawn radius the live surfels were sized with.
+    pub(super) pixels: f32,
     pub(super) uniform: wgpu::Buffer,
     pub(super) place: wgpu::Buffer,
     pub(super) meta: wgpu::Buffer,
-    pub(super) stack: wgpu::Buffer,
+    pub(super) lists: wgpu::Buffer,
     pub(super) state: wgpu::Buffer,
-    pub(super) tiles: wgpu::Buffer,
+    pub(super) grid: wgpu::Buffer,
     pub(super) items: wgpu::Buffer,
     pub(super) sh: wgpu::Buffer,
+    /// Two `vec4<u32>` a slot: the instance a surfel rides and where on it.
+    pub(super) anchor: wgpu::Buffer,
     /// The resolve's output, the filter's middle step, and what the shading reads.
     pub(super) raw: wgpu::TextureView,
     pub(super) across: wgpu::TextureView,
     pub(super) irradiance: wgpu::TextureView,
-    /// The filter's two directions.
-    pub(super) hops: [wgpu::Buffer; 2],
+    /// The filter's three strides.
+    pub(super) hops: [wgpu::Buffer; 3],
+    /// The gathered light a pixel, last frame's and this frame's, swapped each frame with `flip`.
+    pub(super) history: [wgpu::TextureView; 2],
+    /// The matrix and eye `history` was last written with; `None` when it is not this view's.
+    pub(super) last: Option<(glam::Mat4, glam::Vec3)>,
+    /// The multiscale mean estimator's state, 16 bytes a slot.
+    pub(super) estimate: wgpu::Buffer,
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
 }
@@ -44,10 +58,9 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
     })
 }
 
-/// Count, then first item, per tile, plus the total.
-fn tiles_buffer(device: &wgpu::Device, grid: (u32, u32)) -> wgpu::Buffer {
-    let tiles = u64::from(grid.0) * u64::from(grid.1);
-    storage(device, "gi_surfel_tiles", (tiles * 2 + 1) * 4)
+/// A quarter of the capacity a level, as a power of two the hash folds into.
+fn table_of(capacity: u32) -> u32 {
+    (capacity / 4).next_power_of_two().clamp(4_096, 1 << 18)
 }
 
 fn irradiance_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
@@ -69,29 +82,27 @@ fn irradiance_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-/// Four taps either side, three pixels apart: the filter reaches about a surfel's radius.
-fn hop_buffer(device: &wgpu::Device, step: [i32; 2]) -> wgpu::Buffer {
+/// Strides 2, 4 and 8 reach 28 pixels, about a surfel's radius at the default spawn size.
+fn hop_buffer(device: &wgpu::Device, stride: i32) -> wgpu::Buffer {
     use wgpu::util::DeviceExt;
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gi_filter_hop"),
-        contents: bytemuck::cast_slice(&[step[0], step[1], 4, 0]),
+        contents: bytemuck::cast_slice(&[stride, 0, 0, 0]),
         usage: wgpu::BufferUsages::UNIFORM,
     })
 }
 
 impl SurfelPool {
-    pub(super) fn new(
-        device: &wgpu::Device,
-        capacity: u32,
-        size: (u32, u32),
-        grid: (u32, u32),
-    ) -> Self {
+    pub(super) fn new(device: &wgpu::Device, capacity: u32, size: (u32, u32)) -> Self {
         let slots = u64::from(capacity);
+        let table = table_of(capacity);
         Self {
             capacity,
-            grid,
+            table,
+            flip: false,
             fresh: true,
             world: None,
+            pixels: 0.0,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gi_surfel_frame"),
                 size: std::mem::size_of::<super::pass::SurfelFrame>() as u64,
@@ -100,15 +111,19 @@ impl SurfelPool {
             }),
             place: storage(device, "gi_surfel_place", slots * 16),
             meta: storage(device, "gi_surfel_meta", slots * 16),
-            stack: storage(device, "gi_surfel_stack", slots * 4),
+            lists: storage(device, "gi_surfel_lists", slots * 3 * 4),
             state: storage(device, "gi_surfel_state", STATE_WORDS * 4),
-            tiles: tiles_buffer(device, grid),
+            grid: storage(device, "gi_surfel_grid", LEVELS * u64::from(table) * 2 * 4),
             items: storage(device, "gi_surfel_items", slots * ITEMS_PER_SURFEL * 4),
             sh: storage(device, "gi_surfel_sh", slots * 24),
+            anchor: storage(device, "gi_surfel_anchor", slots * 32),
             raw: irradiance_view(device, size),
             across: irradiance_view(device, size),
             irradiance: irradiance_view(device, size),
-            hops: [hop_buffer(device, [3, 0]), hop_buffer(device, [0, 3])],
+            hops: [2, 4, 8].map(|stride| hop_buffer(device, stride)),
+            history: [irradiance_view(device, size), irradiance_view(device, size)],
+            last: None,
+            estimate: storage(device, "gi_surfel_estimate", slots * 16),
             bound: None,
         }
     }
@@ -118,18 +133,27 @@ impl SurfelPool {
         u32::try_from(u64::from(self.capacity) * ITEMS_PER_SURFEL).unwrap_or(u32::MAX)
     }
 
-    /// A new render size needs new lists and a new irradiance target; the surfels are kept.
-    pub(super) fn resize(&mut self, device: &wgpu::Device, size: (u32, u32), grid: (u32, u32)) {
-        if grid != self.grid {
-            self.tiles = tiles_buffer(device, grid);
-            self.grid = grid;
-        }
+    /// Cells in the grid, all levels.
+    pub(super) fn cells(&self) -> u32 {
+        u32::try_from(LEVELS).unwrap_or(1) * self.table
+    }
+
+    /// A new render size needs a new irradiance target; the surfels are kept.
+    pub(super) fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         let have = self.irradiance.texture().size();
         if (have.width, have.height) != (size.0.max(1), size.1.max(1)) {
             self.raw = irradiance_view(device, size);
             self.across = irradiance_view(device, size);
             self.irradiance = irradiance_view(device, size);
+            self.history = [irradiance_view(device, size), irradiance_view(device, size)];
+            self.last = None;
         }
+    }
+
+    /// The render size the irradiance was resolved at.
+    pub(super) fn render_size(&self) -> (u32, u32) {
+        let size = self.raw.texture().size();
+        (size.width, size.height)
     }
 
     /// The irradiance the shading's ambient reads, resolved this frame.

@@ -270,14 +270,24 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfels")]
     #[reflect(group = "Global illumination", choices = GI_SURFELS_CHOICES)]
     pub gi_surfels: u32,
-    /// A new surfel's radius, in screen pixels at the distance it spawns.
+    /// A surfel's radius in screen pixels near the camera; far ones grow past it.
     #[serde(default = "default_gi_surfel_pixels")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
     pub gi_surfel_pixels: f32,
+    /// How close a new surfel may spawn to its nearest neighbour, as a fraction of its radius.
+    /// Lower is denser: smoother light, more cost.
+    #[serde(default = "default_gi_surfel_spacing")]
+    #[reflect(group = "Global illumination", range = GI_SURFEL_SPACING_RANGE)]
+    pub gi_surfel_spacing: f32,
     /// Rays each visible surfel shoots a frame (#2151). More converge faster and cost more.
     #[serde(default = "default_gi_rays")]
     #[reflect(group = "Global illumination", choices = GI_RAYS_CHOICES)]
     pub gi_rays: u32,
+    /// Extra rays all surfels may shoot a frame where their light still disagrees, as Wicked's
+    /// ray boost. More clears noise in the dark and far away faster, and costs more.
+    #[serde(default = "default_gi_ray_budget")]
+    #[reflect(group = "Global illumination", choices = GI_RAY_BUDGET_CHOICES)]
+    pub gi_ray_budget: u32,
     /// How far a ray marches through the depth, in metres, before it reads the sky.
     #[serde(default = "default_gi_ray_reach")]
     #[reflect(group = "Global illumination", range = GI_RAY_REACH_RANGE)]
@@ -332,7 +342,9 @@ impl Default for RenderSettings {
             gi_enabled: false,
             gi_surfels: default_gi_surfels(),
             gi_surfel_pixels: default_gi_surfel_pixels(),
+            gi_surfel_spacing: default_gi_surfel_spacing(),
             gi_rays: default_gi_rays(),
+            gi_ray_budget: default_gi_ray_budget(),
             gi_ray_reach: default_gi_ray_reach(),
         }
     }
@@ -482,13 +494,20 @@ impl RenderSettings {
         resources.insert(shading);
         resources.insert(self.temporal());
         resources.insert(self.meshlet_lod());
-        resources.insert(crate::gi::GiSettings {
+        resources.insert(self.gi());
+    }
+
+    /// The surfel GI, as the frame wants it.
+    pub fn gi(&self) -> crate::gi::GiSettings {
+        crate::gi::GiSettings {
             enabled: self.gi_enabled,
             surfels: self.gi_surfels,
             surfel_pixels: self.gi_surfel_pixels,
+            surfel_spacing: self.gi_surfel_spacing,
             rays: self.gi_rays,
+            ray_budget: self.gi_ray_budget,
             ray_reach: self.gi_ray_reach,
-        });
+        }
     }
 }
 

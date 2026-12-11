@@ -1,0 +1,210 @@
+
+// Per pixel, before the shading (#2149, #2150), after Wicked Engine's surfel_coverageCS: gather the
+// surfels whose disc reaches the pixel into the irradiance the shading reads, mark them seen, and
+// spawn one where the nearest is farther than the level's spacing. Spawning by spacing rather than
+// by cover is what stops it: big surfels saturate the cover while they are still sparse.
+
+// A newborn's weight ramps in over this many traced frames, so its first noisy rays do not pop; the
+// floor keeps a spot only newborns reach lit with their neighbour-seeded light instead of a hole.
+const SURFEL_FADE_FRAMES: f32 = 64.0;
+const SURFEL_FADE_FLOOR: f32 = 0.05;
+// Spawns expected per world cell a frame however near the camera, where many subtiles share a cell.
+const SURFEL_SPAWN_PER_CELL: f32 = 3.0;
+// How far off its plane a surfel still lights a point, as a fraction of its radius: the anti-leak
+// across a corner.
+const SURFEL_PLANE_SCALE: f32 = 0.7;
+const SURFEL_SUBTILE: u32 = 8u;
+// What a consistent history keeps of the fresh gather a frame, and how fast a disagreeing one gives
+// way to it, as Wicked's coverage pass.
+const SURFEL_TEMPORAL_BLEND: f32 = 0.2;
+const SURFEL_TEMPORAL_REJECT: f32 = 2.0;
+// Relative distance past which the history under a pixel was another surface: a reveal.
+const SURFEL_DISOCCLUSION: f32 = 0.05;
+
+// Last frame's light at `world`, w 1 when it is the same surface's.
+fn reproject(world: vec3<f32>) -> vec4<f32> {
+    if surfels.mode.z == 0u {
+        return vec4<f32>(0.0);
+    }
+    let uv = clip_uv(surfels.last_clip, world);
+    if !in_frame(uv) {
+        return vec4<f32>(0.0);
+    }
+    let dims = vec2<f32>(textureDimensions(history_in));
+    let h = textureLoad(history_in, vec2<u32>(uv.xy * dims), 0);
+    let expected = distance(world, surfels.last_eye.xyz);
+    // NaN fails both comparisons and is turned away with the reveal.
+    if !(abs(h.a - expected) <= expected * SURFEL_DISOCCLUSION) || !all(h.rgb >= vec3<f32>(0.0)) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(h.rgb, 1.0);
+}
+
+// The fresh gather over a reprojected history that agrees with it; a disagreeing one, a lighting
+// change or a bad reprojection, falls back to the fresh value instead of ghosting.
+fn accumulate(fresh: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let h = reproject(world);
+    if h.w == 0.0 {
+        return fresh;
+    }
+    let a = dot(h.rgb, SURFEL_LUMA);
+    let b = dot(fresh, SURFEL_LUMA);
+    let rel = abs(a - b) / max(a + b, 1e-4);
+    let alpha = mix(SURFEL_TEMPORAL_BLEND, 1.0, saturate(rel * SURFEL_TEMPORAL_REJECT));
+    return mix(h.rgb, fresh, alpha);
+}
+
+struct Gather {
+    light: vec3<f32>,
+    weight: f32,
+    // The spawn's measure: radial falloff times facing, summed.
+    cover: f32,
+    // Squared distance to the nearest surfel facing the same way.
+    nearest: f32,
+    // The debug view's colour, weighted like the light.
+    tint: vec3<f32>,
+}
+
+fn surfel_color(slot: u32) -> vec3<f32> {
+    let h = surfel_hash(slot + 1u);
+    let rgb = vec3<f32>(vec3<u32>(h, h >> 8u, h >> 16u) & vec3<u32>(0xffu)) / 255.0;
+    return rgb * 0.8 + vec3<f32>(0.2);
+}
+
+// The surfels of `world`'s level and the two either side, as Wicked's gather.
+fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    let base = level_of(world);
+    let lo = select(0u, base - 1u, base > 0u);
+    let hi = min(base + 1u, SURFEL_LEVELS - 1u);
+    for (var level = lo; level <= hi; level = level + 1u) {
+        let k = cell_index(cell_of(world, level), level);
+        let first = cell_first(k);
+        let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
+        for (var i = first; i < last; i = i + 1u) {
+            let slot = items[i];
+            let s = place[slot];
+            let d = world - s.xyz;
+            let d2 = dot(d, d);
+            let r2 = s.w * s.w;
+            if !(d2 < r2) {
+                continue;
+            }
+            let m = surfel_meta[slot];
+            let sn = oct_unpack(m.x);
+            let facing = dot(n, sn);
+            // Off its plane it is another surface's surfel: it neither counts as a neighbour here
+            // nor is seen from here.
+            let plane = saturate(1.0 - abs(dot(d, sn)) / (s.w * SURFEL_PLANE_SCALE));
+            if !(facing > 0.0) || !(plane > 0.0) {
+                continue;
+            }
+            if mark {
+                surfel_meta[slot].z = surfels.life.x;
+            }
+            var radial = 1.0 - d2 / r2;
+            radial = radial * radial;
+            g.cover = g.cover + facing * radial;
+            if facing > 0.5 {
+                g.nearest = min(g.nearest, d2);
+            }
+            let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
+            let w = radial * facing * facing * plane * fade;
+            if w > 0.0 {
+                g.light = g.light + w * surfel_irradiance(slot, n);
+                g.weight = g.weight + w;
+                g.tint = g.tint + w * surfel_color(slot);
+            }
+        }
+    }
+    return g;
+}
+
+var<workgroup> spawn_key: array<atomic<u32>, 4>;
+
+@compute @workgroup_size(16, 16, 1)
+fn gi_cover(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    if lane < 4u {
+        atomicStore(&spawn_key[lane], SURFEL_NO_KEY);
+    }
+    workgroupBarrier();
+    let pixel = id.xy;
+    let subtile = (local.y / SURFEL_SUBTILE) * 2u + local.x / SURFEL_SUBTILE;
+    var key = SURFEL_NO_KEY;
+    var world = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0, 1.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    var level = 0u;
+    if all(pixel < surfels.size.xy) {
+        let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
+        var out = vec4<f32>(0.0);
+        var history = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+        // Reversed-Z: zero is the sky, which neither reads nor spawns.
+        if depth > 0.0 {
+            world = world_at(pixel, depth);
+            n = depth_normal(pixel, world);
+            g = gather(world, n, true);
+            if g.weight > 0.0 {
+                let light = accumulate(g.light / g.weight, world);
+                out = vec4<f32>(light, saturate(g.weight));
+                history = vec4<f32>(light, distance(world, surfels.eye.xyz));
+            }
+            level = level_of(world);
+            let crowd = atomicLoad(&grid[cell_index(cell_of(world, level), level)]);
+            // A grazing pixel's position is too imprecise to anchor a surfel (src-dgi).
+            let toward = normalize(surfels.eye.xyz - world);
+            if crowd < SURFEL_CELL_LIMIT && dot(toward, n) > 0.05 {
+                let noise = surfel_hash(pixel.x + pixel.y * surfels.size.x + surfels.life.x * 7919u);
+                key = (min(u32(g.cover * 64.0), 0xffffu) << 16u) | ((noise & 0xffu) << 8u) | lane;
+                atomicMin(&spawn_key[subtile], key);
+            }
+        }
+        textureStore(irradiance_out, vec2<i32>(pixel), out);
+        textureStore(history_out, vec2<i32>(pixel), history);
+    }
+    workgroupBarrier();
+    if key == SURFEL_NO_KEY || key != atomicLoad(&spawn_key[subtile]) {
+        return;
+    }
+    let radius = cell_size(level);
+    let gap = radius * spacing(level);
+    if g.nearest < gap * gap {
+        return;
+    }
+    let span = f32(SURFEL_SUBTILE) * surfels.eye.w * distance(world, surfels.eye.xyz);
+    let odds = saturate(SURFEL_SPAWN_PER_CELL * (span / radius) * (span / radius));
+    if hash01(key ^ (surfels.life.x * 2654435761u)) > odds {
+        return;
+    }
+    if atomicAdd(&state[STATE_SPAWNED], 1) >= i32(capacity() / 8u) {
+        return;
+    }
+    // Only pops in this pass, so a failed pop handing its count back cannot hand out a slot twice.
+    let top = atomicSub(&state[STATE_DEAD], 1);
+    if top <= 0 {
+        atomicAdd(&state[STATE_DEAD], 1);
+        return;
+    }
+    let slot = lists[dead_base() + u32(top - 1)];
+    let at = u32(atomicAdd(&state[STATE_NEXT], 1));
+    lists[surfels.life.w + at] = slot;
+    place[slot] = vec4<f32>(world, radius);
+    anchor_to(slot, row_at(pixel), world, n);
+    // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
+    var seeded = 0u;
+    var e = vec3<f32>(0.0);
+    if g.weight > 0.0 {
+        e = g.light / g.weight;
+        seeded = 2u;
+    }
+    let base = slot * 3u;
+    sh[base] = sh_pack(vec4<f32>(e.r, 0.5 * e.r * n));
+    sh[base + 1u] = sh_pack(vec4<f32>(e.g, 0.5 * e.g * n));
+    sh[base + 2u] = sh_pack(vec4<f32>(e.b, 0.5 * e.b * n));
+    surfel_meta[slot] = vec4<u32>(oct_pack(n), 0u, surfels.life.x, seeded);
+    estimate_store(slot, Estimate(e, vec3<f32>(0.0), 0.0, 1.0));
+}

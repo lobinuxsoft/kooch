@@ -1,5 +1,5 @@
-//! The surfel passes: reset, survey, counting sort, spawn (#2149), rays and resolve (#2150, #2151),
-//! and the debug paint.
+//! The surfel passes, after Wicked Engine's surfel GI: reset, update, the world grid's binning, the
+//! per-pixel gather and spawn (#2149, #2150), the rays (#2151), and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
 
@@ -7,15 +7,13 @@ use super::{GiSettings, SURFELS_RANGE, SurfelPool};
 
 const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
 const GROUP: u32 = 64;
 const TILE: u32 = 16;
-/// Frames a surfel may go unseen before its slot is freed: 4 s at 60 Hz, so a look away and back
-/// keeps it.
-const IDLE_FRAMES: u32 = 240;
 
 /// Mirrors `SurfelFrame` in `gi_surfels.wgsl`, field for field.
 #[repr(C)]
@@ -23,6 +21,8 @@ const IDLE_FRAMES: u32 = 240;
 pub(super) struct SurfelFrame {
     clip_from_world: [[f32; 4]; 4],
     world_from_clip: [[f32; 4]; 4],
+    last_clip: [[f32; 4]; 4],
+    last_eye: [f32; 4],
     eye: [f32; 4],
     size: [u32; 4],
     life: [u32; 4],
@@ -51,6 +51,11 @@ pub struct SurfelView<'a> {
     pub color: &'a wgpu::TextureView,
     /// The frame's linear radiance, which the rays read once the shading has drawn it.
     pub radiance: &'a wgpu::TextureView,
+    /// The R64 visibility buffer, its visible meshlets and the scene's instance rows: what a
+    /// newborn anchors to, so it rides its mesh as it moves.
+    pub vbuf: &'a wgpu::TextureView,
+    pub visible: &'a wgpu::Buffer,
+    pub instances: &'a wgpu::Buffer,
     pub render_size: (u32, u32),
     /// The colour target's size, which is the output's and not the depth's.
     pub size: (u32, u32),
@@ -71,12 +76,11 @@ pub struct SurfelPass {
     layout: wgpu::BindGroupLayout,
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
-    survey: wgpu::ComputePipeline,
-    prefix: wgpu::ComputePipeline,
-    scatter: wgpu::ComputePipeline,
-    spawn: wgpu::ComputePipeline,
+    update: wgpu::ComputePipeline,
+    offsets: wgpu::ComputePipeline,
+    bin: wgpu::ComputePipeline,
+    cover: wgpu::ComputePipeline,
     trace: wgpu::ComputePipeline,
-    resolve: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
     filter_layout: wgpu::BindGroupLayout,
     filter: wgpu::ComputePipeline,
@@ -108,12 +112,11 @@ impl SurfelPass {
         Self {
             reset: pipeline("gi_reset"),
             clear: pipeline("gi_clear"),
-            survey: pipeline("gi_survey"),
-            prefix: pipeline("gi_prefix"),
-            scatter: pipeline("gi_scatter"),
-            spawn: pipeline("gi_spawn"),
+            update: pipeline("gi_update"),
+            offsets: pipeline("gi_offsets"),
+            bin: pipeline("gi_bin"),
+            cover: pipeline("gi_cover"),
             trace: pipeline("gi_trace"),
-            resolve: pipeline("gi_resolve"),
             paint: pipeline("gi_paint"),
             layout,
             filter: filter_pipeline(device, &filter_layout),
@@ -121,8 +124,9 @@ impl SurfelPass {
         }
     }
 
-    /// One frame of the pool, between the raster and the shading: retire, rebuild the tile lists,
-    /// spawn, and resolve the irradiance from the light the rays gathered last frame. Builds the
+    /// One frame of the pool, between the raster and the shading: recycle, rebuild the grid's cell
+    /// lists, then per pixel gather the irradiance from the light the rays gathered last frame and
+    /// spawn where the surfels are sparse. Builds the
     /// pool into `slot` on first use, and rebuilds it when its size setting changes.
     pub fn record_update(
         &self,
@@ -138,14 +142,27 @@ impl SurfelPass {
         if slot.as_ref().is_some_and(|p| p.capacity != capacity) {
             *slot = None;
         }
-        let pool =
-            slot.get_or_insert_with(|| SurfelPool::new(device, capacity, view.render_size, grid));
-        pool.resize(device, view.render_size, grid);
+        let pool = slot.get_or_insert_with(|| SurfelPool::new(device, capacity, view.render_size));
+        pool.resize(device, view.render_size);
         // 🔴 Positions are in the frame's world, so a scene change or an origin rebase strands every
-        // surfel: reset rather than let them retire one by one over seconds.
-        let reset = pool.fresh || pool.world != Some(view.world);
+        // surfel: reset rather than let them retire one by one over seconds. A new radius too, or
+        // the surfels sized with the old one keep their tiles covered and the setting does nothing.
+        let pixels = settings.surfel_pixels.clamp(2.0, 256.0);
+        let reset = pool.fresh || pool.world != Some(view.world) || pool.pixels != pixels;
         pool.fresh = false;
         pool.world = Some(view.world);
+        pool.pixels = pixels;
+        // Last frame's next list is this frame's alive list.
+        pool.flip = !pool.flip;
+        let (now, next) = if pool.flip {
+            (capacity, 0)
+        } else {
+            (0, capacity)
+        };
+        // A reset empties the surfels the history was gathered from.
+        let history = !reset && pool.last.is_some();
+        let last = pool.last.unwrap_or((view.clip_from_world, view.eye));
+        pool.last = Some((view.clip_from_world, view.eye));
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
         let ambient = view.ambient;
@@ -157,14 +174,16 @@ impl SurfelPass {
             bytemuck::bytes_of(&SurfelFrame {
                 clip_from_world: view.clip_from_world.to_cols_array_2d(),
                 world_from_clip: view.clip_from_world.inverse().to_cols_array_2d(),
+                last_clip: last.0.to_cols_array_2d(),
+                last_eye: [last.1.x, last.1.y, last.1.z, 0.0],
                 eye: [view.eye.x, view.eye.y, view.eye.z, pixel],
-                size: [view.render_size.0, view.render_size.1, grid.0, grid.1],
-                life: [capacity, pool.items(), view.frame, IDLE_FRAMES],
+                size: [view.render_size.0, view.render_size.1, pool.table, capacity],
+                life: [view.frame, pool.items(), now, next],
                 tune: [
-                    settings.surfel_pixels.clamp(2.0, 64.0),
+                    pixels,
                     view.exposure,
                     settings.ray_reach.clamp(0.5, 200.0),
-                    0.0,
+                    settings.surfel_spacing.clamp(0.05, 1.0),
                 ],
                 paint: [
                     view.size.0 as f32 / view.render_size.0.max(1) as f32,
@@ -174,14 +193,19 @@ impl SurfelPass {
                 ],
                 sky: [sky.x, sky.y, sky.z, 0.0],
                 ground: [ground.x, ground.y, ground.z, 0.0],
-                mode: [view.paint as u32, settings.rays.clamp(1, 16), 0, 0],
+                mode: [
+                    view.paint as u32,
+                    settings.rays.clamp(1, 16),
+                    u32::from(history),
+                    settings.ray_budget.min(1 << 20),
+                ],
             }),
         );
         // Every frame rather than cached: the depth, colour and radiance views are replaced on a
         // resize, and a bind group kept across one reads the dropped texture.
         let bound = bind(device, &self.layout, pool, view);
         let slots = capacity.div_ceil(GROUP);
-        let tiles = grid.0 * grid.1;
+        let cells = pool.cells().div_ceil(GROUP);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("gi: surfels"),
@@ -190,23 +214,25 @@ impl SurfelPass {
             pass.set_bind_group(0, &bound, &[]);
             if reset {
                 pass.set_pipeline(&self.reset);
-                pass.dispatch_workgroups(slots, 1, 1);
+                pass.dispatch_workgroups(slots.max(cells), 1, 1);
             }
-            pass.set_pipeline(&self.clear);
-            pass.dispatch_workgroups(tiles.max(8).div_ceil(GROUP), 1, 1);
-            pass.set_pipeline(&self.survey);
-            pass.dispatch_workgroups(slots, 1, 1);
-            pass.set_pipeline(&self.prefix);
-            pass.dispatch_workgroups(1, 1, 1);
-            pass.set_pipeline(&self.scatter);
-            pass.dispatch_workgroups(slots, 1, 1);
-            pass.set_pipeline(&self.spawn);
-            pass.dispatch_workgroups(grid.0, grid.1, 1);
-            pass.set_pipeline(&self.resolve);
+            // Every list is bounded by the capacity, so a dispatch over it with the count checked
+            // in the shader needs no indirect arguments.
+            for (pipeline, groups) in [
+                (&self.clear, cells),
+                (&self.update, slots),
+                (&self.offsets, cells),
+                (&self.bin, slots),
+            ] {
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+            pass.set_pipeline(&self.cover);
             pass.dispatch_workgroups(grid.0, grid.1, 1);
             let filters = [
-                self.bind_filter(device, pool, view, 0, (&pool.raw, &pool.across)),
-                self.bind_filter(device, pool, view, 1, (&pool.across, &pool.irradiance)),
+                self.bind_filter(device, pool, view, 0, (&pool.raw, &pool.irradiance)),
+                self.bind_filter(device, pool, view, 1, (&pool.irradiance, &pool.across)),
+                self.bind_filter(device, pool, view, 2, (&pool.across, &pool.irradiance)),
             ];
             pass.set_pipeline(&self.filter);
             for bound in &filters {
@@ -221,20 +247,20 @@ impl SurfelPass {
         pool.bound = Some(bound);
     }
 
-    /// One direction of the filter, `from` into `into`.
+    /// One pass of the filter, `from` into `into`.
     fn bind_filter(
         &self,
         device: &wgpu::Device,
         pool: &SurfelPool,
         view: &SurfelView<'_>,
-        direction: usize,
+        stride: usize,
         (from, into): (&wgpu::TextureView, &wgpu::TextureView),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gi_filter"),
             layout: &self.filter_layout,
             entries: &[
-                buffer(0, &pool.hops[direction]),
+                buffer(0, &pool.hops[stride]),
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(view.depth),
@@ -277,7 +303,8 @@ impl SurfelPass {
         });
         pass.set_bind_group(0, bound, &[]);
         pass.set_pipeline(&self.paint);
-        pass.dispatch_workgroups(pool.grid.0, pool.grid.1, 1);
+        let grid = grid_of(pool.render_size());
+        pass.dispatch_workgroups(grid.0, grid.1, 1);
     }
 }
 
@@ -313,9 +340,9 @@ fn bind(
             buffer(0, &pool.uniform),
             buffer(1, &pool.place),
             buffer(2, &pool.meta),
-            buffer(3, &pool.stack),
+            buffer(3, &pool.lists),
             buffer(4, &pool.state),
-            buffer(5, &pool.tiles),
+            buffer(5, &pool.grid),
             buffer(6, &pool.items),
             buffer(7, &pool.sh),
             wgpu::BindGroupEntry {
@@ -334,6 +361,24 @@ fn bind(
                 binding: 11,
                 resource: wgpu::BindingResource::TextureView(&pool.raw),
             },
+            buffer(12, &pool.anchor),
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(view.vbuf),
+            },
+            buffer(14, view.visible),
+            buffer(15, view.instances),
+            buffer(16, &pool.estimate),
+            wgpu::BindGroupEntry {
+                binding: 17,
+                resource: wgpu::BindingResource::TextureView(&pool.history[usize::from(pool.flip)]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 18,
+                resource: wgpu::BindingResource::TextureView(
+                    &pool.history[usize::from(!pool.flip)],
+                ),
+            },
         ],
     })
 }
@@ -346,16 +391,18 @@ fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 }
 
 fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let storage = |binding: u32| wgpu::BindGroupLayoutEntry {
+    let read_write = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: false },
+            ty: wgpu::BufferBindingType::Storage { read_only },
             has_dynamic_offset: false,
             min_binding_size: None,
         },
         count: None,
     };
+    let storage = |binding: u32| read_write(binding, false);
+    let read_only = |binding: u32| read_write(binding, true);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_surfels"),
         entries: &[
@@ -408,6 +455,40 @@ fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 11,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: super::pool::IRRADIANCE_FORMAT,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            storage(12),
+            wgpu::BindGroupLayoutEntry {
+                binding: 13,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::ReadOnly,
+                    format: wgpu::TextureFormat::R64Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            read_only(14),
+            read_only(15),
+            storage(16),
+            wgpu::BindGroupLayoutEntry {
+                binding: 17,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 18,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::StorageTexture {
                     access: wgpu::StorageTextureAccess::WriteOnly,

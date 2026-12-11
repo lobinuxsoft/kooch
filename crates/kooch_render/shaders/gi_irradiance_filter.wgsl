@@ -1,9 +1,9 @@
-// gi_irradiance_filter.wgsl — the GI irradiance's spatial filter (#2151): one separable pass a
-// direction, depth-aware so light does not bleed across a silhouette. What is left after the
-// surfels' own averaging is grain a few pixels wide; this takes it out.
+// gi_irradiance_filter.wgsl — the GI irradiance's spatial filter (#2151), Wicked's surfel_denoiseCS:
+// an à-trous 5×5 B3 kernel, its stride doubling a pass, stopped where a tap leaves the centre's
+// plane so light does not bleed across a silhouette or a crease.
 
 struct FilterPass {
-    // xy the step between taps in pixels, z the taps either side.
+    // x the stride between taps in pixels.
     hop: vec4<i32>,
 }
 
@@ -12,8 +12,20 @@ struct FilterPass {
 @group(0) @binding(2) var source_tex: texture_2d<f32>;
 @group(0) @binding(3) var target_out: texture_storage_2d<rgba16float, write>;
 
-// Relative depth gap past which a tap is another surface.
-const FILTER_DEPTH_GAP: f32 = 0.05;
+// Relative gap from the centre's plane past which a tap is another surface.
+const FILTER_PLANE_GAP: f32 = 0.02;
+
+fn depth_at(pixel: vec2<i32>, size: vec2<i32>) -> f32 {
+    return textureLoad(depth_tex, clamp(pixel, vec2<i32>(0), size - vec2<i32>(1)), 0);
+}
+
+// Reversed-Z is proportional to 1 / distance, which is linear across a plane in screen space; the
+// smaller one-sided difference keeps a silhouette out of the slope.
+fn depth_slope(pixel: vec2<i32>, size: vec2<i32>, depth: f32, axis: vec2<i32>) -> f32 {
+    let ahead = depth_at(pixel + axis, size) - depth;
+    let behind = depth - depth_at(pixel - axis, size);
+    return select(behind, ahead, abs(ahead) < abs(behind));
+}
 
 @compute @workgroup_size(8, 8, 1)
 fn gi_filter(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -28,20 +40,36 @@ fn gi_filter(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(target_out, pixel, centre);
         return;
     }
+    let slope = vec2<f32>(
+        depth_slope(pixel, size, depth, vec2<i32>(1, 0)),
+        depth_slope(pixel, size, depth, vec2<i32>(0, 1)),
+    );
+    var kernel = array<f32, 3>(0.375, 0.25, 0.0625);
+    let stride = max(filter_pass.hop.x, 1);
     var sum = vec4<f32>(0.0);
     var weight = 0.0;
-    let taps = filter_pass.hop.z;
-    for (var k = -taps; k <= taps; k = k + 1) {
-        let at = clamp(pixel + filter_pass.hop.xy * k, vec2<i32>(0), size - vec2<i32>(1));
-        let d = textureLoad(depth_tex, at, 0);
-        // Reversed-Z is proportional to 1 / distance, so the ratio is the relative gap.
-        if d <= 0.0 || abs(1.0 - d / depth) > FILTER_DEPTH_GAP {
-            continue;
+    for (var y = -2; y <= 2; y = y + 1) {
+        for (var x = -2; x <= 2; x = x + 1) {
+            let offset = vec2<i32>(x, y) * stride;
+            let at = pixel + offset;
+            if any(at < vec2<i32>(0)) || any(at >= size) {
+                continue;
+            }
+            let d = textureLoad(depth_tex, at, 0);
+            let expected = depth + dot(slope, vec2<f32>(offset));
+            // NaN or the sky fails the test and is left out.
+            if !(d > 0.0) || !(abs(d - expected) <= FILTER_PLANE_GAP * max(depth, d)) {
+                continue;
+            }
+            let tap = textureLoad(source_tex, at, 0);
+            // A tap no surfel reached would pull the centre toward the sky fallback.
+            if !(tap.a > 0.0) {
+                continue;
+            }
+            let w = kernel[abs(x)] * kernel[abs(y)];
+            sum = sum + tap * w;
+            weight = weight + w;
         }
-        let x = f32(k) / f32(max(taps, 1));
-        let w = exp(-2.0 * x * x);
-        sum = sum + textureLoad(source_tex, at, 0) * w;
-        weight = weight + w;
     }
     textureStore(target_out, pixel, select(centre, sum / weight, weight > 0.0));
 }

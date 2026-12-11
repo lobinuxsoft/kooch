@@ -1,6 +1,7 @@
-//! Global illumination by surfels, after EA SEED's GIBS (#450): a pool kept alive from the
-//! visibility buffer's depth (#2149), lit by rays through the depth that read last frame's radiance
-//! (#2151), resolved per pixel into the irradiance the shading's ambient reads (#2150).
+//! Global illumination by surfels, after EA SEED's GIBS (#450) as Wicked Engine builds it: a pool
+//! kept in a world-space grid of cascaded levels and spawned from the visibility buffer's depth
+//! (#2149), lit by rays through the depth that read the frame's radiance (#2151), gathered per pixel
+//! into the irradiance the shading's ambient reads (#2150).
 
 mod pass;
 mod pool;
@@ -16,10 +17,15 @@ pub struct GiSettings {
     pub enabled: bool,
     /// Slots in the pool: alive plus free always adds up to this.
     pub surfels: u32,
-    /// A new surfel's radius, in screen pixels at the distance it spawns.
+    /// A surfel's radius in screen pixels near the camera; past `SURFEL_GROWTH` it grows faster.
     pub surfel_pixels: f32,
+    /// How close a new surfel may spawn to its nearest neighbour near the camera, as a fraction of
+    /// the radius; farther levels space wider.
+    pub surfel_spacing: f32,
     /// Rays each visible surfel shoots a frame.
     pub rays: u32,
+    /// Rays all surfels may shoot a frame beyond `rays`, spent where their light disagrees.
+    pub ray_budget: u32,
     /// How far a ray marches through the depth, in metres, before it reads the sky.
     pub ray_reach: f32,
 }
@@ -29,8 +35,10 @@ impl Default for GiSettings {
         Self {
             enabled: false,
             surfels: 65_536,
-            surfel_pixels: 12.0,
+            surfel_pixels: 32.0,
+            surfel_spacing: 0.5,
             rays: 4,
+            ray_budget: 131_072,
             ray_reach: 10.0,
         }
     }
