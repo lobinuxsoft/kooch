@@ -220,7 +220,7 @@ impl GlobalMeshPool {
     ///
     /// Goes back through [`Self::register`] on the way in, so the rebasing arithmetic lives in
     /// one place and cannot drift between the two directions.
-    fn extract(&self, mesh_id: u32) -> Option<MeshletMesh> {
+    pub(super) fn extract(&self, mesh_id: u32) -> Option<MeshletMesh> {
         if self.gpu_owned(mesh_id) {
             return None;
         }

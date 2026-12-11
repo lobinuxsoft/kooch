@@ -72,7 +72,13 @@ impl MeshletRenderStage {
         if hardware {
             self.surfel_rays
                 .get_or_insert_with(|| SceneRays::new(device))
-                .record(encoder);
+                .record(
+                    device,
+                    encoder,
+                    self.pipeline.pool(),
+                    self.slots.rows(),
+                    self.slots.reserved_len() as usize,
+                );
         } else {
             self.surfel_rays = None;
         }
