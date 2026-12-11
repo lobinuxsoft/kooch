@@ -261,7 +261,12 @@ pub struct RenderSettings {
     #[serde(default = "default_window_mode")]
     #[reflect(group = "Presentation", choices = WINDOW_MODE_CHOICES)]
     pub window_mode: u32,
-    /// Slots in the GI surfel pool (#2149). Shown by the "GI surfels" debug view.
+    /// Indirect light from GI surfels (#450): the ambient's diffuse half comes from what the surfels
+    /// gathered instead of the flat sky. Off, the pool runs only under its debug views.
+    #[serde(default)]
+    #[reflect(group = "Global illumination")]
+    pub gi_enabled: bool,
+    /// Slots in the GI surfel pool (#2149).
     #[serde(default = "default_gi_surfels")]
     #[reflect(group = "Global illumination", choices = GI_SURFELS_CHOICES)]
     pub gi_surfels: u32,
@@ -269,6 +274,14 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfel_pixels")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
     pub gi_surfel_pixels: f32,
+    /// Rays each visible surfel shoots a frame (#2151). More converge faster and cost more.
+    #[serde(default = "default_gi_rays")]
+    #[reflect(group = "Global illumination", choices = GI_RAYS_CHOICES)]
+    pub gi_rays: u32,
+    /// How far a ray marches through the depth, in metres, before it reads the sky.
+    #[serde(default = "default_gi_ray_reach")]
+    #[reflect(group = "Global illumination", range = GI_RAY_REACH_RANGE)]
+    pub gi_ray_reach: f32,
 }
 
 impl Default for RenderSettings {
@@ -316,8 +329,11 @@ impl Default for RenderSettings {
             anisotropy: default_anisotropy(),
             vsync: default_vsync(),
             window_mode: default_window_mode(),
+            gi_enabled: false,
             gi_surfels: default_gi_surfels(),
             gi_surfel_pixels: default_gi_surfel_pixels(),
+            gi_rays: default_gi_rays(),
+            gi_ray_reach: default_gi_ray_reach(),
         }
     }
 }
@@ -467,8 +483,11 @@ impl RenderSettings {
         resources.insert(self.temporal());
         resources.insert(self.meshlet_lod());
         resources.insert(crate::gi::GiSettings {
+            enabled: self.gi_enabled,
             surfels: self.gi_surfels,
             surfel_pixels: self.gi_surfel_pixels,
+            rays: self.gi_rays,
+            ray_reach: self.gi_ray_reach,
         });
     }
 }

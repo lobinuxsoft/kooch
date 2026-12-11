@@ -1,4 +1,5 @@
-//! The surfel passes: reset, survey, counting sort, spawn and the debug paint (#2149).
+//! The surfel passes: reset, survey, counting sort, spawn (#2149), rays and resolve (#2150, #2151),
+//! and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
 
@@ -6,6 +7,7 @@ use super::{GiSettings, SURFELS_RANGE, SurfelPool};
 
 const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
 );
 const GROUP: u32 = 64;
@@ -20,11 +22,25 @@ const IDLE_FRAMES: u32 = 240;
 pub(super) struct SurfelFrame {
     clip_from_world: [[f32; 4]; 4],
     world_from_clip: [[f32; 4]; 4],
+    previous: [[f32; 4]; 4],
     eye: [f32; 4],
     size: [u32; 4],
     life: [u32; 4],
     tune: [f32; 4],
     paint: [f32; 4],
+    sky: [f32; 4],
+    ground: [f32; 4],
+    mode: [u32; 4],
+}
+
+/// Which GI debug view paints over the frame.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SurfelPaint {
+    Off = 0,
+    /// Each surface in its surfel's colour.
+    Surfels = 1,
+    /// What the shading's ambient reads.
+    Irradiance = 2,
 }
 
 /// What one camera's frame hands the pool.
@@ -33,6 +49,8 @@ pub struct SurfelView<'a> {
     pub depth: &'a wgpu::TextureView,
     /// The frame's final colour, which the debug view paints over.
     pub color: &'a wgpu::TextureView,
+    /// Last frame's linear radiance, which the rays read before this frame's shading replaces it.
+    pub radiance: &'a wgpu::TextureView,
     pub render_size: (u32, u32),
     /// The colour target's size, which is the output's and not the depth's.
     pub size: (u32, u32),
@@ -42,7 +60,10 @@ pub struct SurfelView<'a> {
     pub frame: u32,
     /// The scene epoch and the floating origin: either moving invalidates every position.
     pub world: (u32, DVec3),
-    pub paint: bool,
+    pub paint: SurfelPaint,
+    /// What a missed ray sees, as `inti_ambient` lights it.
+    pub ambient: kooch_lighting::AmbientLight,
+    pub exposure: f32,
 }
 
 /// The pipelines, shared by every camera's pool.
@@ -54,6 +75,8 @@ pub struct SurfelPass {
     prefix: wgpu::ComputePipeline,
     scatter: wgpu::ComputePipeline,
     spawn: wgpu::ComputePipeline,
+    trace: wgpu::ComputePipeline,
+    resolve: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
 }
 
@@ -86,14 +109,17 @@ impl SurfelPass {
             prefix: pipeline("gi_prefix"),
             scatter: pipeline("gi_scatter"),
             spawn: pipeline("gi_spawn"),
+            trace: pipeline("gi_trace"),
+            resolve: pipeline("gi_resolve"),
             paint: pipeline("gi_paint"),
             layout,
         }
     }
 
-    /// One frame of the pool: retire, rebuild the tile lists, spawn, and paint when asked. Builds
-    /// the pool into `slot` on first use, and rebuilds it when its size setting changes.
-    pub fn record(
+    /// One frame of the pool, between the raster and the shading: retire, rebuild the tile lists,
+    /// spawn, trace and resolve the irradiance. Builds the pool into `slot` on first use, and
+    /// rebuilds it when its size setting changes.
+    pub fn record_update(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -103,69 +129,104 @@ impl SurfelPass {
         settings: GiSettings,
     ) {
         let capacity = settings.surfels.clamp(SURFELS_RANGE.0, SURFELS_RANGE.1);
-        let grid = (
-            view.render_size.0.div_ceil(TILE).max(1),
-            view.render_size.1.div_ceil(TILE).max(1),
-        );
+        let grid = grid_of(view.render_size);
         if slot.as_ref().is_some_and(|p| p.capacity != capacity) {
             *slot = None;
         }
-        let pool = slot.get_or_insert_with(|| SurfelPool::new(device, capacity, grid));
-        pool.regrid(device, grid);
+        let pool =
+            slot.get_or_insert_with(|| SurfelPool::new(device, capacity, view.render_size, grid));
+        pool.resize(device, view.render_size, grid);
         // 🔴 Positions are in the frame's world, so a scene change or an origin rebase strands every
         // surfel: reset rather than let them retire one by one over seconds.
         let reset = pool.fresh || pool.world != Some(view.world);
         pool.fresh = false;
         pool.world = Some(view.world);
+        let previous = pool.previous.replace(view.clip_from_world);
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
+        let ambient = view.ambient;
+        let sky = ambient.sky_color * ambient.intensity;
+        let ground = ambient.ground_color * ambient.intensity;
         queue.write_buffer(
             &pool.uniform,
             0,
             bytemuck::bytes_of(&SurfelFrame {
                 clip_from_world: view.clip_from_world.to_cols_array_2d(),
                 world_from_clip: view.clip_from_world.inverse().to_cols_array_2d(),
+                previous: previous.unwrap_or(view.clip_from_world).to_cols_array_2d(),
                 eye: [view.eye.x, view.eye.y, view.eye.z, pixel],
                 size: [view.render_size.0, view.render_size.1, grid.0, grid.1],
                 life: [capacity, pool.items(), view.frame, IDLE_FRAMES],
-                tune: [settings.surfel_pixels.clamp(2.0, 64.0), 0.0, 0.0, 0.0],
+                tune: [
+                    settings.surfel_pixels.clamp(2.0, 64.0),
+                    view.exposure,
+                    settings.ray_reach.clamp(0.5, 200.0),
+                    0.0,
+                ],
                 paint: [
                     view.size.0 as f32 / view.render_size.0.max(1) as f32,
                     view.size.1 as f32 / view.render_size.1.max(1) as f32,
                     view.size.0 as f32,
                     view.size.1 as f32,
                 ],
+                sky: [sky.x, sky.y, sky.z, 0.0],
+                ground: [ground.x, ground.y, ground.z, 0.0],
+                mode: [view.paint as u32, settings.rays.clamp(1, 16), 0, 0],
             }),
         );
-        // Every frame rather than cached: the depth and colour views are replaced on a resize, and a
-        // bind group kept across one reads the dropped texture.
+        // Every frame rather than cached: the depth, colour and radiance views are replaced on a
+        // resize, and a bind group kept across one reads the dropped texture.
         let bound = bind(device, &self.layout, pool, view);
         let slots = capacity.div_ceil(GROUP);
         let tiles = grid.0 * grid.1;
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("gi: surfels"),
-            timestamp_writes: None,
-        });
-        pass.set_bind_group(0, &bound, &[]);
-        if reset {
-            pass.set_pipeline(&self.reset);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gi: surfels"),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, &bound, &[]);
+            if reset {
+                pass.set_pipeline(&self.reset);
+                pass.dispatch_workgroups(slots, 1, 1);
+            }
+            pass.set_pipeline(&self.clear);
+            pass.dispatch_workgroups(tiles.max(8).div_ceil(GROUP), 1, 1);
+            pass.set_pipeline(&self.survey);
             pass.dispatch_workgroups(slots, 1, 1);
-        }
-        pass.set_pipeline(&self.clear);
-        pass.dispatch_workgroups(tiles.max(8).div_ceil(GROUP), 1, 1);
-        pass.set_pipeline(&self.survey);
-        pass.dispatch_workgroups(slots, 1, 1);
-        pass.set_pipeline(&self.prefix);
-        pass.dispatch_workgroups(1, 1, 1);
-        pass.set_pipeline(&self.scatter);
-        pass.dispatch_workgroups(slots, 1, 1);
-        pass.set_pipeline(&self.spawn);
-        pass.dispatch_workgroups(grid.0, grid.1, 1);
-        if view.paint {
-            pass.set_pipeline(&self.paint);
+            pass.set_pipeline(&self.prefix);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.scatter);
+            pass.dispatch_workgroups(slots, 1, 1);
+            pass.set_pipeline(&self.spawn);
+            pass.dispatch_workgroups(grid.0, grid.1, 1);
+            pass.set_pipeline(&self.trace);
+            pass.dispatch_workgroups(slots, 1, 1);
+            pass.set_pipeline(&self.resolve);
             pass.dispatch_workgroups(grid.0, grid.1, 1);
         }
+        pool.bound = Some(bound);
     }
+
+    /// The debug view over the frame's final colour, after the shading and any upscaler cut.
+    pub fn record_paint(&self, encoder: &mut wgpu::CommandEncoder, pool: &SurfelPool) {
+        let Some(bound) = pool.bound.as_ref() else {
+            return;
+        };
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gi: paint"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, bound, &[]);
+        pass.set_pipeline(&self.paint);
+        pass.dispatch_workgroups(pool.grid.0, pool.grid.1, 1);
+    }
+}
+
+fn grid_of(render_size: (u32, u32)) -> (u32, u32) {
+    (
+        render_size.0.div_ceil(TILE).max(1),
+        render_size.1.div_ceil(TILE).max(1),
+    )
 }
 
 /// World size of one pixel one metre away: `2 tan(fov/2) / height`. Row 1 of `clip_from_world` is
@@ -192,12 +253,12 @@ fn bind(
         entries: &[
             buffer(0, &pool.uniform),
             buffer(1, &pool.place),
-            buffer(2, &pool.normal),
-            buffer(3, &pool.life),
-            buffer(4, &pool.stack),
-            buffer(5, &pool.state),
-            buffer(6, &pool.tiles),
-            buffer(7, &pool.items),
+            buffer(2, &pool.meta),
+            buffer(3, &pool.stack),
+            buffer(4, &pool.state),
+            buffer(5, &pool.tiles),
+            buffer(6, &pool.items),
+            buffer(7, &pool.sh),
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(view.depth),
@@ -205,6 +266,14 @@ fn bind(
             wgpu::BindGroupEntry {
                 binding: 9,
                 resource: wgpu::BindingResource::TextureView(view.color),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(view.radiance),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(&pool.irradiance),
             },
         ],
     })
@@ -264,6 +333,26 @@ fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ty: wgpu::BindingType::StorageTexture {
                     access: wgpu::StorageTextureAccess::WriteOnly,
                     format: crate::meshlet::deferred::DEFERRED_COLOR_FORMAT,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 10,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 11,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: super::pool::IRRADIANCE_FORMAT,
                     view_dimension: wgpu::TextureViewDimension::D2,
                 },
                 count: None,

@@ -203,6 +203,19 @@ impl MeshletRenderStage {
             debug_mode,
         );
         self.bind_page_shadows(device, resources, view_id);
+        // The GI surfels (#450), after the pages the shading binds and before the shading that
+        // reads their irradiance. Jittered, as the depth they reconstruct from was drawn.
+        self.record_surfel_update(
+            device,
+            queue,
+            &mut encoder,
+            resources,
+            view_id,
+            view_proj,
+            cam_pos,
+            debug_mode,
+            exposure,
+        );
 
         // 3. The SHADING, which samples the atlas the step above just
         //    filled.
@@ -266,18 +279,7 @@ impl MeshletRenderStage {
         // marking itself moved to the top of the frame, but the paint writes the view's FINAL
         // colour and has to land after the fused pass and after the DLSS cut.
         self.record_page_paint(&mut encoder, view_id);
-        // 🔴 After the cut for the same reason: the surfel view paints the final colour. The pool
-        // moves before the shading once something shades from it (#2151).
-        self.record_surfels(
-            device,
-            queue,
-            &mut encoder,
-            resources,
-            view_id,
-            view_proj,
-            cam_pos,
-            debug_mode,
-        );
+        self.record_surfel_paint(&mut encoder, view_id, debug_mode);
 
         if timer_slot.is_some() {
             self.gpu_timers.write_stage_end(&mut encoder, 1);

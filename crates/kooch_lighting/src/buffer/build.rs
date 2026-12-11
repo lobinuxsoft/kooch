@@ -170,6 +170,17 @@ impl GpuLights {
                     },
                     count: None,
                 },
+                // The GI surfels' irradiance per render pixel (#2150), loaded, never filtered.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         })
     }
@@ -219,6 +230,7 @@ impl GpuLights {
         });
         let dummy_page_atlas = create_dummy_page_atlas(device, wgpu::TextureFormat::Depth32Float);
         let dummy_page_glass = create_dummy_page_atlas(device, wgpu::TextureFormat::R8Unorm);
+        let dummy_gi = create_dummy_gi(device);
         let clusters = GpuClusters::new(device);
         let bind_group = create_bind_group(
             device,
@@ -239,6 +251,7 @@ impl GpuLights {
                 glass: &dummy_page_glass,
                 lamps: &light_buffer,
             },
+            &dummy_gi,
         );
         Self {
             frame_buffer,
@@ -259,6 +272,8 @@ impl GpuLights {
             dummy_page_buffer,
             dummy_page_atlas,
             dummy_page_glass,
+            gi: None,
+            dummy_gi,
             shadow_atlas: None,
             shadow_cubes: None,
             clusters,

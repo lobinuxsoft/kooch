@@ -1,7 +1,8 @@
 
-// The "Surfels" debug view (#2149): each pixel takes the colour of the surfel that covers it most,
-// with a white dot at every centre; magenta is surface no surfel covers. The top rows are the
-// ledger: green while alive + free = capacity, red when a slot was lost or handed out twice.
+// The GI debug views. "GI surfels" (#2149): each pixel takes the colour of the surfel that covers it
+// most, a white dot at every centre, magenta where none does. "GI irradiance" (#2150): what the
+// ambient reads, magenta where it falls back to the sky. The top rows are the ledger: green while
+// alive + free = capacity, red when a slot was lost or handed out twice.
 
 fn surfel_color(slot: u32) -> vec3<f32> {
     let h = surfel_hash(slot + 1u);
@@ -64,7 +65,14 @@ fn gi_paint(
         }
     }
     var rgb = vec3<f32>(1.0, 0.0, 1.0);
-    if strongest > 0.0 {
+    if surfels.mode.x == 2u {
+        let gi = resolve_pixel(pixel, listed);
+        if gi.a > 0.0 {
+            // What the ambient adds to a white surface, through a plain Reinhard.
+            let c = gi.rgb * surfels.tune.y;
+            rgb = mix(rgb, c / (vec3<f32>(1.0) + c), gi.a);
+        }
+    } else if strongest > 0.0 {
         rgb = surfel_color(near_slot[owner]) * (0.3 + 0.7 * strongest);
         let s = near_place[owner];
         if distance(world, s.xyz) < s.w * 0.12 {

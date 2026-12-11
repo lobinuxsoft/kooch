@@ -95,6 +95,9 @@ pub enum MeshletDebugMode {
     /// The GI surfel pool (#2149), over the shaded frame: each surface in the colour of the surfel
     /// that covers it, magenta where none does, and the pool's ledger across the top.
     Surfels = 33,
+    /// What the GI surfels hand the shading's ambient (#2150), over the shaded frame; magenta where
+    /// it falls back to the sky.
+    GiIrradiance = 34,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -169,6 +172,7 @@ impl MeshletDebugMode {
             Self::Wireframe,
             Self::WireframeOver,
             Self::Surfels,
+            Self::GiIrradiance,
             // The Fsr3* views are deliberately NOT offered any more: the upscaler's bring-up is
             // done and they earned their retirement from the dropdown (the user's words: "ya los
             // podemos sacar porque andan bien").
@@ -255,6 +259,7 @@ impl MeshletDebugMode {
             Self::Wireframe => "Wireframe",
             Self::WireframeOver => "Wireframe over",
             Self::Surfels => "GI surfels",
+            Self::GiIrradiance => "GI irradiance",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
             Self::LocalPageFaces => "Lamp shadow pages: faces",
@@ -298,7 +303,10 @@ impl MeshletDebugMode {
     /// True when the mode draws over a finished frame instead of taking its place.
     #[inline]
     pub const fn overlays(self) -> bool {
-        matches!(self, Self::WireframeOver | Self::Surfels)
+        matches!(
+            self,
+            Self::WireframeOver | Self::Surfels | Self::GiIrradiance
+        )
     }
 
     /// True when the fullscreen debug pass draws it off the visibility buffer alone, instead of the

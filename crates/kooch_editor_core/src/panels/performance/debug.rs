@@ -112,6 +112,19 @@ pub(super) fn debug_controls(
              lost or handed out twice. Orange past the fill means a tile's list overflowed.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiIrradiance {
+        ui.label(
+            egui::RichText::new("the ambient's diffuse light · magenta = falls back to the sky")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "What the GI surfels hand the shading as the ambient on a white surface, through \
+             the exposure. A wall next to a red object should turn red. Magenta is surface no \
+             surfel with rays yet covers, where the flat sky still lights it. Needs \
+             gi_enabled for the shading to use it; the view shows it either way.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::PointCubeFaces {
         ui.label(
             egui::RichText::new("+X -X +Y / -Y +Z -Z · dark blue = nothing recorded")

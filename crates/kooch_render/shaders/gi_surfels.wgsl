@@ -5,16 +5,23 @@
 struct SurfelFrame {
     clip_from_world: mat4x4<f32>,
     world_from_clip: mat4x4<f32>,
+    // Last frame's, which is the matrix the radiance the rays read was drawn with.
+    previous: mat4x4<f32>,
     // xyz the eye, w the world size of one pixel one metre away.
     eye: vec4<f32>,
     // xy the render size, zw the tile grid.
     size: vec4<u32>,
     // x capacity, y list capacity, z frame, w frames a surfel may go unseen.
     life: vec4<u32>,
-    // x the spawn radius in pixels.
+    // x the spawn radius in pixels, y the exposure, z how far a ray marches in metres.
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.
     paint: vec4<f32>,
+    // The sky a missed ray sees, as `inti_ambient`'s: rgb up, then rgb down, intensity folded in.
+    sky: vec4<f32>,
+    ground: vec4<f32>,
+    // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame.
+    mode: vec4<u32>,
 }
 
 const SURFEL_TILE: u32 = 16u;
@@ -37,16 +44,23 @@ const STATE_DROPPED: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> surfels: SurfelFrame;
 @group(0) @binding(1) var<storage, read_write> place: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read_write> normal_of: array<u32>;
-// x the frame it spawned (0 = free slot), y the frame it was last seen.
-@group(0) @binding(3) var<storage, read_write> life_of: array<vec2<u32>>;
-@group(0) @binding(4) var<storage, read_write> free_stack: array<u32>;
-@group(0) @binding(5) var<storage, read_write> state: array<atomic<i32>>;
+// x the octahedral normal, y the frame it spawned (0 = free slot), z the frame it was last seen,
+// w how many frames of rays it has averaged, capped.
+@group(0) @binding(2) var<storage, read_write> surfel_meta: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read_write> free_stack: array<u32>;
+@group(0) @binding(4) var<storage, read_write> state: array<atomic<i32>>;
 // [0, n) each tile's count, then its cursor; [n, 2n] each tile's first item.
-@group(0) @binding(6) var<storage, read_write> tiles: array<atomic<u32>>;
-@group(0) @binding(7) var<storage, read_write> items: array<u32>;
+@group(0) @binding(5) var<storage, read_write> tiles: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> items: array<u32>;
+// Three entries a slot, one per colour channel: the incoming radiance's mean and its mean times the
+// direction, as four f16 (see `gi_trace`).
+@group(0) @binding(7) var<storage, read_write> sh: array<vec2<u32>>;
 @group(0) @binding(8) var depth_tex: texture_depth_2d;
 @group(0) @binding(9) var color_out: texture_storage_2d<rgba8unorm, write>;
+// Last frame's linear radiance, until this frame's shading overwrites it.
+@group(0) @binding(10) var radiance_tex: texture_2d<f32>;
+// What the shading's ambient reads: irradiance over π, alpha the coverage.
+@group(0) @binding(11) var irradiance_out: texture_storage_2d<rgba16float, write>;
 
 fn tile_total() -> u32 {
     return surfels.size.z * surfels.size.w;
@@ -127,7 +141,7 @@ fn gi_reset(@builtin(global_invocation_id) id: vec3<u32>) {
     if slot >= surfels.life.x {
         return;
     }
-    life_of[slot] = vec2<u32>(0u);
+    surfel_meta[slot] = vec4<u32>(0u);
     free_stack[slot] = surfels.life.x - 1u - slot;
     if slot == 0u {
         atomicStore(&state[STATE_HEAD], i32(surfels.life.x));
@@ -152,13 +166,13 @@ fn gi_survey(@builtin(global_invocation_id) id: vec3<u32>) {
     if slot >= surfels.life.x {
         return;
     }
-    let life = life_of[slot];
-    if life.x == 0u {
+    let life = surfel_meta[slot];
+    if life.y == 0u {
         return;
     }
     let p = place[slot];
     let f = footprint(p);
-    var seen = life.y;
+    var seen = life.z;
     var visible = false;
     if f.front && on_screen(f.center) {
         let pixel = vec2<u32>(f.center);
@@ -173,7 +187,7 @@ fn gi_survey(@builtin(global_invocation_id) id: vec3<u32>) {
     let shrunk = visible && f.pixels < surfels.tune.x * 0.25;
     let grown = visible && f.pixels > f32(SURFEL_SPAN * SURFEL_TILE) * 0.5;
     if surfels.life.z - seen > surfels.life.w || shrunk || grown {
-        life_of[slot] = vec2<u32>(0u);
+        surfel_meta[slot] = vec4<u32>(0u);
         let top = u32(atomicAdd(&state[STATE_HEAD], 1));
         if top < arrayLength(&free_stack) {
             free_stack[top] = slot;
@@ -181,7 +195,7 @@ fn gi_survey(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAdd(&state[STATE_RETIRED], 1);
         return;
     }
-    life_of[slot] = vec2<u32>(life.x, seen);
+    surfel_meta[slot].z = seen;
     atomicAdd(&state[STATE_ALIVE], 1);
     for (var y = f.lo.y; y < f.hi.y; y = y + 1u) {
         for (var x = f.lo.x; x < f.hi.x; x = x + 1u) {
@@ -230,7 +244,7 @@ fn gi_prefix(@builtin(local_invocation_index) lane: u32) {
 @compute @workgroup_size(SURFEL_GROUP)
 fn gi_scatter(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = id.x;
-    if slot >= surfels.life.x || life_of[slot].x == 0u {
+    if slot >= surfels.life.x || surfel_meta[slot].y == 0u {
         return;
     }
     let f = footprint(place[slot]);
@@ -249,8 +263,10 @@ fn gi_scatter(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 var<workgroup> near_place: array<vec4<f32>, SURFEL_LISTED>;
-var<workgroup> near_normal: array<u32, SURFEL_LISTED>;
+var<workgroup> near_meta: array<vec4<u32>, SURFEL_LISTED>;
 var<workgroup> near_slot: array<u32, SURFEL_LISTED>;
+var<workgroup> near_sh: array<vec4<u32>, SURFEL_LISTED>;
+var<workgroup> near_blue: array<vec2<u32>, SURFEL_LISTED>;
 var<workgroup> best: atomic<u32>;
 
 // Copies a tile's list into the workgroup; returns how many it holds.
@@ -262,8 +278,10 @@ fn load_tile(tile: u32, lane: u32) -> u32 {
     if lane < listed {
         let slot = items[first + lane];
         near_place[lane] = place[slot];
-        near_normal[lane] = normal_of[slot];
+        near_meta[lane] = surfel_meta[slot];
         near_slot[lane] = slot;
+        near_sh[lane] = vec4<u32>(sh[slot * 3u], sh[slot * 3u + 1u]);
+        near_blue[lane] = sh[slot * 3u + 2u];
     }
     if lane == 0u {
         atomicStore(&best, SURFEL_NO_KEY);
@@ -277,7 +295,7 @@ fn load_tile(tile: u32, lane: u32) -> u32 {
 fn surfel_weight(i: u32, world: vec3<f32>) -> f32 {
     let s = near_place[i];
     let d = world - s.xyz;
-    if abs(dot(d, oct_unpack(near_normal[i]))) > s.w * 0.5 {
+    if abs(dot(d, oct_unpack(near_meta[i].x))) > s.w * 0.5 {
         return 0.0;
     }
     return 1.0 - smoothstep(0.6, 1.0, length(d) / s.w);
@@ -353,7 +371,7 @@ fn gi_spawn(
     let slot = free_stack[u32(top - 1)];
     let radius = distance(world, surfels.eye.xyz) * surfels.eye.w * surfels.tune.x;
     place[slot] = vec4<f32>(world, radius);
-    normal_of[slot] = oct_pack(depth_normal(pixel, world));
-    life_of[slot] = vec2<u32>(max(surfels.life.z, 1u), surfels.life.z);
+    let born = max(surfels.life.z, 1u);
+    surfel_meta[slot] = vec4<u32>(oct_pack(depth_normal(pixel, world)), born, surfels.life.z, 0u);
     atomicAdd(&state[STATE_SPAWNED], 1);
 }

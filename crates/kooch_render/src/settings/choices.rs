@@ -519,3 +519,38 @@ pub(super) const GI_SURFEL_PIXELS_RANGE: kooch_ecs::reflect::FieldRange =
         max: 32.0,
         step: 1.0,
     };
+
+pub(super) fn default_gi_rays() -> u32 {
+    crate::gi::GiSettings::default().rays
+}
+
+pub(super) fn default_gi_ray_reach() -> f32 {
+    crate::gi::GiSettings::default().ray_reach
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_RAYS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "1 ray — slowest to settle",
+        value: 1,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "2 rays",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "4 rays",
+        value: 4,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "8 rays — settles fastest",
+        value: 8,
+    },
+];
+
+pub(super) const GI_RAY_REACH_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 1.0,
+        max: 50.0,
+        step: 0.5,
+    };

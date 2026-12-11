@@ -1700,11 +1700,11 @@ scattered point lights have none to sell.
 
 ## Global illumination — surfels (#450)
 
-The GI follows EA SEED's GIBS: surfaces carry **surfels**, small discs that will cache the light
-bouncing off them. The first step (#2149) only keeps the pool alive; nothing shades from it yet, so
-it runs only while the **GI surfels** debug view is selected.
+The GI follows EA SEED's GIBS: surfaces carry **surfels**, small discs that cache the light arriving
+at them. With `gi_enabled` on, the ambient's diffuse half comes from them instead of the flat sky;
+specular keeps the sky. Off, the pool runs only under its two debug views.
 
-Every frame, all in compute:
+Every frame, all in compute, between the raster and the shading:
 
 1. **Survey** — each live surfel checks whether the depth buffer still shows it. Unseen for 240
    frames, or grown or shrunk on screen past its size, it is retired and its slot pushed back on the
@@ -1714,14 +1714,25 @@ Every frame, all in compute:
    frame, so no list can point at a slot another surfel has since taken.
 3. **Spawn** — in each tile the least-covered pixel asks for a surfel and pops a slot. The sky never
    spawns.
+4. **Rays** — each surfel the camera sees shoots `gi_rays` rays over its hemisphere, marched through
+   the depth up to `gi_ray_reach` metres. A hit reads **last frame's radiance** where it landed, so
+   every bounce the frame drew becomes one more bounce here; a miss reads the sky. The surfel keeps
+   the radiance's mean and its mean times the direction (SH L1), averaged over ~20 frames.
+5. **Resolve** — each pixel blends the surfels over it by cover and facing into the irradiance the
+   shading's ambient reads; where the cover is thin it fades to the sky.
 
 Free slots are an index stack under one atomic counter: no slot links to another. A scene change or
 a floating-origin rebase resets the pool, since every position was written in the old world.
 
-In `.rendersettings`, group *Global illumination*: `gi_surfels` is the pool size (48 bytes a
-surfel) and `gi_surfel_pixels` the radius a surfel spawns with, in screen pixels.
+In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 48 bytes a
+surfel plus 24 of light), `gi_surfel_pixels` (spawn radius in screen pixels), `gi_rays` and
+`gi_ray_reach`.
 
-The debug view paints each surface in its surfel's colour, a white dot at each centre and magenta
-where nothing covers yet. The bar across the top is the **ledger**: green while alive plus free
+**GI surfels** paints each surface in its surfel's colour, a white dot at each centre and magenta
+where nothing covers yet. **GI irradiance** paints what the ambient receives, magenta where it falls
+back to the sky. In both, the bar across the top is the **ledger**: green while alive plus free
 equals the capacity, red if a slot was lost or handed out twice, orange beyond the fill if a tile's
 list overflowed.
+
+What it does not do yet: a ray leaving the screen reads the sky (hardware rays, #2152), and nothing
+stops light leaking through a thin wall (#2153).
