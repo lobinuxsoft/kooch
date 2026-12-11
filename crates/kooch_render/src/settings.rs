@@ -261,6 +261,14 @@ pub struct RenderSettings {
     #[serde(default = "default_window_mode")]
     #[reflect(group = "Presentation", choices = WINDOW_MODE_CHOICES)]
     pub window_mode: u32,
+    /// Slots in the GI surfel pool (#2149). Shown by the "GI surfels" debug view.
+    #[serde(default = "default_gi_surfels")]
+    #[reflect(group = "Global illumination", choices = GI_SURFELS_CHOICES)]
+    pub gi_surfels: u32,
+    /// A new surfel's radius, in screen pixels at the distance it spawns.
+    #[serde(default = "default_gi_surfel_pixels")]
+    #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
+    pub gi_surfel_pixels: f32,
 }
 
 impl Default for RenderSettings {
@@ -308,6 +316,8 @@ impl Default for RenderSettings {
             anisotropy: default_anisotropy(),
             vsync: default_vsync(),
             window_mode: default_window_mode(),
+            gi_surfels: default_gi_surfels(),
+            gi_surfel_pixels: default_gi_surfel_pixels(),
         }
     }
 }
@@ -456,6 +466,10 @@ impl RenderSettings {
         resources.insert(shading);
         resources.insert(self.temporal());
         resources.insert(self.meshlet_lod());
+        resources.insert(crate::gi::GiSettings {
+            surfels: self.gi_surfels,
+            surfel_pixels: self.gi_surfel_pixels,
+        });
     }
 }
 

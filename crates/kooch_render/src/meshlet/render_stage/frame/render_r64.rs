@@ -266,6 +266,18 @@ impl MeshletRenderStage {
         // marking itself moved to the top of the frame, but the paint writes the view's FINAL
         // colour and has to land after the fused pass and after the DLSS cut.
         self.record_page_paint(&mut encoder, view_id);
+        // 🔴 After the cut for the same reason: the surfel view paints the final colour. The pool
+        // moves before the shading once something shades from it (#2151).
+        self.record_surfels(
+            device,
+            queue,
+            &mut encoder,
+            resources,
+            view_id,
+            view_proj,
+            cam_pos,
+            debug_mode,
+        );
 
         if timer_slot.is_some() {
             self.gpu_timers.write_stage_end(&mut encoder, 1);

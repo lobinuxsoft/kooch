@@ -480,3 +480,42 @@ pub(super) fn default_shading_rate() -> u32 {
 pub(super) fn default_shadow_page_geometry() -> bool {
     true
 }
+
+pub(super) fn default_gi_surfels() -> u32 {
+    crate::gi::GiSettings::default().surfels
+}
+
+pub(super) fn default_gi_surfel_pixels() -> f32 {
+    crate::gi::GiSettings::default().surfel_pixels
+}
+
+/// 🔴 Serialised into user projects, so append-only. 48 bytes a surfel, list entries included.
+pub(super) const GI_SURFELS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "16 384 surfels — 0.75 MiB",
+        value: 16_384,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "32 768 surfels — 1.5 MiB",
+        value: 32_768,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "65 536 surfels — 3 MiB",
+        value: 65_536,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "131 072 surfels — 6 MiB",
+        value: 131_072,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "262 144 surfels — 12 MiB",
+        value: 262_144,
+    },
+];
+
+pub(super) const GI_SURFEL_PIXELS_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 4.0,
+        max: 32.0,
+        step: 1.0,
+    };

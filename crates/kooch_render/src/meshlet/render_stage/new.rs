@@ -93,6 +93,8 @@ impl MeshletRenderStage {
             // Built on the first frame that finds the environment
             // variable set; see the field's doc.
             page_marker: None,
+            surfel_pass: None,
+            surfel_pools: slotmap::SecondaryMap::new(),
             lamp_pace: Default::default(),
             page_marking_last: None,
             page_marking_logged: Vec::new(),
@@ -468,6 +470,7 @@ impl MeshletRenderStage {
         if id == self.primary {
             return false;
         }
+        self.surfel_pools.remove(id);
         self.views.remove(id).is_some()
     }
 

@@ -1697,3 +1697,31 @@ scattered point lights have none to sell.
 - **No global illumination** ([#450](https://github.com/lobinuxsoft/kooch/issues/450)),
   which is why the punctual default is forty times a real bulb. That
   number goes back to physics the day GI lands, and not before.
+
+## Global illumination — surfels (#450)
+
+The GI follows EA SEED's GIBS: surfaces carry **surfels**, small discs that will cache the light
+bouncing off them. The first step (#2149) only keeps the pool alive; nothing shades from it yet, so
+it runs only while the **GI surfels** debug view is selected.
+
+Every frame, all in compute:
+
+1. **Survey** — each live surfel checks whether the depth buffer still shows it. Unseen for 240
+   frames, or grown or shrunk on screen past its size, it is retired and its slot pushed back on the
+   free stack.
+2. **Counting sort** — survivors are counted into the 16×16 screen tiles they cover, a prefix sum
+   turns counts into offsets, and a scatter writes the lists. They are rebuilt from scratch every
+   frame, so no list can point at a slot another surfel has since taken.
+3. **Spawn** — in each tile the least-covered pixel asks for a surfel and pops a slot. The sky never
+   spawns.
+
+Free slots are an index stack under one atomic counter: no slot links to another. A scene change or
+a floating-origin rebase resets the pool, since every position was written in the old world.
+
+In `.rendersettings`, group *Global illumination*: `gi_surfels` is the pool size (48 bytes a
+surfel) and `gi_surfel_pixels` the radius a surfel spawns with, in screen pixels.
+
+The debug view paints each surface in its surfel's colour, a white dot at each centre and magenta
+where nothing covers yet. The bar across the top is the **ledger**: green while alive plus free
+equals the capacity, red if a slot was lost or handed out twice, orange beyond the fill if a tile's
+list overflowed.

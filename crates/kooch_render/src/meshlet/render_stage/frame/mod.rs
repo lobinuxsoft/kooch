@@ -10,6 +10,7 @@ mod render_hi_z_2pass;
 mod render_r64;
 mod resize;
 mod shadows;
+mod surfels;
 mod trim;
 pub(in crate::meshlet::render_stage) use shadows::ClassicAlloc;
 

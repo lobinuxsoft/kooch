@@ -97,6 +97,21 @@ pub(super) fn debug_controls(
              it answers for the strongest lamp reaching each pixel.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::Surfels {
+        ui.label(
+            egui::RichText::new(
+                "colour = surfel · white dot = centre · magenta = uncovered · top bar = ledger",
+            )
+            .small()
+            .weak(),
+        )
+        .on_hover_text(
+            "Each surface in the colour of the GI surfel that covers it most. Magenta is \
+             surface no surfel covers yet; it should fill within a few frames. The top bar is \
+             the pool's fill: green while alive + free equals the capacity, red when a slot was \
+             lost or handed out twice. Orange past the fill means a tile's list overflowed.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::PointCubeFaces {
         ui.label(
             egui::RichText::new("+X -X +Y / -Y +Z -Z · dark blue = nothing recorded")
