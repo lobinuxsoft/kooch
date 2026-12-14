@@ -157,5 +157,17 @@ pub fn with_mesh_limits(limits: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::L
     }
 }
 
+/// The adapter's own acceleration-structure limits; wgpu's defaults are zero.
+pub fn with_ray_limits(limits: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_blas_primitive_count: adapter.max_blas_primitive_count,
+        max_blas_geometry_count: adapter.max_blas_geometry_count,
+        max_tlas_instance_count: adapter.max_tlas_instance_count,
+        max_acceleration_structures_per_shader_stage: adapter
+            .max_acceleration_structures_per_shader_stage,
+        ..limits
+    }
+}
+
 #[cfg(test)]
 mod tests;

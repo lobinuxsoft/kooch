@@ -95,6 +95,7 @@ impl MeshletRenderStage {
             page_marker: None,
             surfel_pass: None,
             surfel_pools: slotmap::SecondaryMap::new(),
+            surfel_rays: None,
             lamp_pace: Default::default(),
             page_marking_last: None,
             page_marking_logged: Vec::new(),

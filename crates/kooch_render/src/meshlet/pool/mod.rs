@@ -11,6 +11,7 @@ mod slots;
 mod terrain;
 #[cfg(test)]
 mod tests;
+mod triangles;
 
 pub use descriptor::{MeshDescriptor, MeshHandle};
 pub use gpu::GpuGlobalMeshPool;

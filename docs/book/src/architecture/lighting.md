@@ -1705,7 +1705,7 @@ discs that cache the light arriving at them. With `gi_enabled` on, the ambient's
 from them instead of the flat sky; specular keeps the sky. Off, the pool runs only under its two
 debug views.
 
-Surfels live in a **world-space grid of 10 cascaded levels**. Level 0's cells are 5 cm and each level
+Surfels live in a **world-space grid of 16 cascaded levels**, up to 1.6 km. Level 0's cells are 5 cm and each level
 doubles; a surfel's radius is its level's cell size, picked so it keeps `gi_surfel_pixels` on screen
 near the camera and grows faster past 50 m, so a far field needs few. Cells are hashed, so the world
 has no edge.
@@ -1739,7 +1739,9 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    and the long mean catches up only as fast as the two disagree beyond the noise, so a dark, noisy
    surfel keeps a long history while a lighting change still comes through. A surfel whose light
    disagrees, or a newborn, draws extra rays from the frame's `gi_ray_budget` (Wicked's ray boost),
-   up to 64 near the camera and 8 at 100 m. It also marks itself redundant when a lower slot sits closer than ¾ of
+   up to 64 near the camera and 8 at 100 m. A frame's rays also lean on the settled surfels of the
+   same cell facing the same way, up to half (GIBS's irradiance sharing), which smooths young blotches
+   at the cost of a blur about two surfels wide. It also marks itself redundant when a lower slot sits closer than ¾ of
    the spacing, which is how a camera backing away sheds the surplus.
 
 Alive and dead slots are index lists under atomic counters: no slot links to another. A scene change,
@@ -1748,7 +1750,18 @@ a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
 surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
 denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
-disagrees; clears dark and far noise faster, costs more) and `gi_ray_reach`.
+disagrees; clears dark and far noise faster, costs more), `gi_ray_reach`, `gi_ray_provider` and
+`gi_hardware_reach`.
+
+**Hardware rays (#2152).** With `gi_ray_provider` on Auto or Hardware and a Vulkan GPU that has ray
+queries with vertex return, a ray first marches the screen as above: what it hits there is lit by the
+frame's real textures and lights. Only a ray that leaves the screen asks the scene's acceleration
+structure, up to `gi_hardware_reach` metres. An off-screen hit is lit by the surfels at that point (the
+bounce) and by the sun through a shadow ray, times the material's base colour, since a ray reaches no
+texture. Without the feature, or on Screen, what leaves the screen reads the sky. The structure holds one BLAS per
+drawn mesh, built once from its unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of
+the opaque rows rebuilt every frame. The terrain is not in it yet: its rays still read the sky off
+screen.
 
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient

@@ -119,6 +119,8 @@ pub struct MeshletRenderStage {
     pub(super) surfel_pass: Option<crate::gi::SurfelPass>,
     /// Each camera's surfels. Empty while nothing reads them.
     pub(super) surfel_pools: slotmap::SecondaryMap<ViewId, crate::gi::SurfelPool>,
+    /// The scene the surfels' hardware rays query (#2152); `None` on the screen's rays.
+    pub(super) surfel_rays: Option<crate::gi::SceneRays>,
     /// The lights as the pages see them: moving lamps redraw on a budget (#1861).
     pub(super) lamp_pace: crate::shadow::pages::pace::LampPace,
     /// The last count read back, for the panel.

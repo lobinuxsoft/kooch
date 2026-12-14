@@ -8,7 +8,7 @@ use crate::pipeline_cache;
 use super::dlss::{DlssRuntime, DlssSupport, Sdk};
 use super::error::GpuError;
 use super::features::{experimental, optional_features, required_engine_features};
-use super::limits::{elevated_compute_limits, with_mesh_limits};
+use super::limits::{elevated_compute_limits, with_mesh_limits, with_ray_limits};
 
 /// Central GPU context holding all wgpu state.
 pub struct GpuContext {
@@ -61,6 +61,9 @@ impl GpuContext {
         let mut required_limits = elevated_compute_limits(&adapter);
         if required_features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
             required_limits = with_mesh_limits(required_limits, &adapter.limits());
+        }
+        if required_features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            required_limits = with_ray_limits(required_limits, &adapter.limits());
         }
 
         // Same reason as the instance: the DLSS device extensions are

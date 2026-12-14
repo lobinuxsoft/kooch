@@ -16,6 +16,10 @@ const SURFEL_RAYS_NEAR: f32 = 64.0;
 const SURFEL_RAYS_FAR: f32 = 8.0;
 const SURFEL_RAY_FAR: f32 = 100.0;
 const SURFEL_LUMA: vec3<f32> = vec3<f32>(0.299, 0.587, 0.114);
+// Irradiance sharing (GIBS, SIGGRAPH 2021): a frame's few rays lean on the settled neighbours of the
+// same cell, up to this share, which turns early blotches into a smooth field at a small spatial blur.
+const SURFEL_SHARE: f32 = 0.5;
+const SURFEL_SHARE_REACH: f32 = 2.0;
 
 // Kajiya's multiscale mean estimator, as Wicked runs it per surfel: a short mean and its deviation
 // clamp fireflies at 8σ, and the long mean catches up only as fast as the two disagree beyond the
@@ -108,8 +112,9 @@ fn radiance_at(world: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     return min(l, vec3<f32>(SURFEL_RADIANCE_CAP));
 }
 
-// Steps squared in distance, dense near the surfel where contact matters.
-fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+// Steps squared in distance, dense near the surfel where contact matters. w the hit distance, or
+// -1 when the ray left the screen or the reach and the rgb is the sky.
+fn screen_trace(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let reach = surfels.tune.z;
     var last = 0.0;
     for (var k = 1u; k <= SURFEL_STEPS; k = k + 1u) {
@@ -118,7 +123,7 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let p = origin + dir * t;
         let uv = clip_uv(surfels.clip_from_world, p);
         if !in_frame(uv) {
-            return sky_radiance(dir);
+            return vec4<f32>(sky_radiance(dir), -1.0);
         }
         let pixel = min(vec2<u32>(uv.xy * vec2<f32>(surfels.size.xy)), surfels.size.xy - vec2<u32>(1u));
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
@@ -128,12 +133,12 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             // Thick enough to not slip between two steps, thin enough to pass behind an object.
             let thickness = max(2.0 * (t - last), 0.02 * distance(surface, surfels.eye.xyz));
             if behind > 0.0 && behind < thickness {
-                return radiance_at(surface, dir);
+                return vec4<f32>(radiance_at(surface, dir), t);
             }
         }
         last = t;
     }
-    return sky_radiance(dir);
+    return vec4<f32>(sky_radiance(dir), -1.0);
 }
 
 // Duff et al.'s branchless basis around `n`.
@@ -176,6 +181,42 @@ fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
         }
     }
     return false;
+}
+
+struct Shared {
+    r: vec4<f32>,
+    g: vec4<f32>,
+    b: vec4<f32>,
+    weight: f32,
+}
+
+// The settled neighbours' light in `slot`'s cell, weighted by facing and distance.
+fn shared_light(slot: u32, p: vec4<f32>, n: vec3<f32>) -> Shared {
+    var out = Shared(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), 0.0);
+    let level = level_of_radius(p.w);
+    let reach = p.w * SURFEL_SHARE_REACH;
+    let k = cell_index(cell_of(p.xyz, level), level);
+    let first = cell_first(k);
+    let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
+    for (var i = first; i < last; i = i + 1u) {
+        let other = items[i];
+        if other == slot || (surfel_meta[other].w & 0xffu) < 2u {
+            continue;
+        }
+        let d = p.xyz - place[other].xyz;
+        let facing = dot(n, oct_unpack(surfel_meta[other].x));
+        let radial = 1.0 - dot(d, d) / (reach * reach);
+        if !(facing > 0.0) || !(radial > 0.0) {
+            continue;
+        }
+        let w = facing * facing * radial * radial;
+        let base = other * 3u;
+        out.r = out.r + w * sh_unpack(sh[base]);
+        out.g = out.g + w * sh_unpack(sh[base + 1u]);
+        out.b = out.b + w * sh_unpack(sh[base + 2u]);
+        out.weight = out.weight + w;
+    }
+    return out;
 }
 
 // The base rays plus what the budget still has for a surfel that disagrees or is newborn.
@@ -223,27 +264,38 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         let ring = sqrt(max(1.0 - u.x * u.x, 0.0));
         let phi = 6.2831853 * u.y;
         let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
-        let l = trace(origin, dir);
+        let l = ray_light(origin, dir);
         mean = mean + l;
         r = r + l.r * dir;
         g = g + l.g * dir;
         b = b + l.b * dir;
     }
     let inv = 1.0 / f32(rays);
+    var fresh_r = vec4<f32>(mean.r * inv, r * inv);
+    var fresh_g = vec4<f32>(mean.g * inv, g * inv);
+    var fresh_b = vec4<f32>(mean.b * inv, b * inv);
+    let near = shared_light(slot, p, n);
+    if near.weight > 0.0 {
+        let share = SURFEL_SHARE * near.weight / (near.weight + 1.0);
+        let inv_w = 1.0 / near.weight;
+        fresh_r = mix(fresh_r, near.r * inv_w, share);
+        fresh_g = mix(fresh_g, near.g * inv_w, share);
+        fresh_b = mix(fresh_b, near.b * inv_w, share);
+    }
     let base = slot * 3u;
     let old_r = sh_unpack(sh[base]);
     let old_g = sh_unpack(sh[base + 1u]);
     let old_b = sh_unpack(sh[base + 2u]);
-    let raw = mean * inv;
+    let raw = max(vec3<f32>(fresh_r.x, fresh_g.x, fresh_b.x), vec3<f32>(0.0));
     let step = estimate_step(raw, vec3<f32>(old_r.x, old_g.x, old_b.x), &est);
     estimate_store(slot, est);
     // The firefly clamp scales each channel's direction with its mean.
     let kept = step.xyz / max(raw, vec3<f32>(1e-6));
     // A newborn averages its first frames plainly, before the estimator has a deviation to trust.
     let alpha = max(1.0 / f32(samples + 1u), step.w);
-    sh[base] = sh_pack(mix(old_r, vec4<f32>(step.x, r * inv * kept.x), alpha));
-    sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(step.y, g * inv * kept.y), alpha));
-    sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, b * inv * kept.z), alpha));
+    sh[base] = sh_pack(mix(old_r, vec4<f32>(step.x, fresh_r.yzw * kept.x), alpha));
+    sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(step.y, fresh_g.yzw * kept.y), alpha));
+    sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, fresh_b.yzw * kept.z), alpha));
     surfel_meta[slot].w = min(samples + 1u, SURFEL_SAMPLES_CAP);
     let traced = min((m.y & 0xffu) + 1u, 255u);
     surfel_meta[slot].y = traced | select(0u, SURFEL_REDUNDANT, traced > 1u && redundant(slot, p, n));

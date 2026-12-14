@@ -20,6 +20,10 @@ const SURFEL_TEMPORAL_BLEND: f32 = 0.2;
 const SURFEL_TEMPORAL_REJECT: f32 = 2.0;
 // Relative distance past which the history under a pixel was another surface: a reveal.
 const SURFEL_DISOCCLUSION: f32 = 0.05;
+// Levels over which the facing weight gives way to a flat one: a far surfel spans rough ground whose
+// per-pixel normal is noise, and its SH, read with that normal, already carries the direction.
+const SURFEL_BROAD_FROM: f32 = 6.0;
+const SURFEL_BROAD_SPAN: f32 = 6.0;
 
 // Last frame's light at `world`, w 1 when it is the same surface's.
 fn reproject(world: vec3<f32>) -> vec4<f32> {
@@ -57,6 +61,8 @@ fn accumulate(fresh: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 struct Gather {
     light: vec3<f32>,
     weight: f32,
+    // The same weights without the newborn fade: weight over it is how settled the light is.
+    reach: f32,
     // The spawn's measure: radial falloff times facing, summed.
     cover: f32,
     // Squared distance to the nearest surfel facing the same way.
@@ -73,7 +79,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0.0, 1e30, vec3<f32>(0.0));
     let base = level_of(world);
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
@@ -109,7 +115,10 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
                 g.nearest = min(g.nearest, d2);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
-            let w = radial * facing * facing * plane * fade;
+            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
+            let spatial = radial * mix(facing * facing, 1.0, broad) * plane;
+            let w = spatial * fade;
+            g.reach = g.reach + spatial;
             if w > 0.0 {
                 g.light = g.light + w * surfel_irradiance(slot, n);
                 g.weight = g.weight + w;
@@ -137,7 +146,7 @@ fn gi_cover(
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0.0, 1e30, vec3<f32>(0.0));
     var level = 0u;
     if all(pixel < surfels.size.xy) {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
@@ -150,7 +159,9 @@ fn gi_cover(
             g = gather(world, n, true);
             if g.weight > 0.0 {
                 let light = accumulate(g.light / g.weight, world);
-                out = vec4<f32>(light, saturate(g.weight));
+                // Trust is how settled the reaching surfels are, not how many reach: a partial
+                // cover blended toward the sky in moving patches, and newborns read black.
+                out = vec4<f32>(light, saturate(g.weight / max(g.reach, 1e-6)));
                 history = vec4<f32>(light, distance(world, surfels.eye.xyz));
             }
             level = level_of(world);

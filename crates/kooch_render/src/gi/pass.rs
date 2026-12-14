@@ -10,6 +10,17 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_screen.wgsl"),
+);
+/// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
+/// a ray query without the feature.
+const HARDWARE: &str = concat!(
+    include_str!("../../shaders/gi_surfels_enable.wgsl"),
+    include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_cover.wgsl"),
+    include_str!("../../shaders/gi_surfels_light.wgsl"),
+    include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_rays.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
 const GROUP: u32 = 64;
@@ -31,6 +42,9 @@ pub(super) struct SurfelFrame {
     sky: [f32; 4],
     ground: [f32; 4],
     mode: [u32; 4],
+    sun: [f32; 4],
+    sun_color: [f32; 4],
+    hardware: [f32; 4],
 }
 
 /// Which GI debug view paints over the frame.
@@ -69,10 +83,23 @@ pub struct SurfelView<'a> {
     /// What a missed ray sees, as `inti_ambient` lights it.
     pub ambient: kooch_lighting::AmbientLight,
     pub exposure: f32,
+    /// The casting sun: where its light travels, and its colour times its intensity.
+    pub sun: Option<(Vec3, Vec3)>,
+    /// What the hardware rays query; `None` on the screen's.
+    pub rays: Option<HardwareRays<'a>>,
+}
+
+/// The scene the hardware rays query and the materials an off-screen hit is coloured by.
+#[derive(Clone, Copy)]
+pub struct HardwareRays<'a> {
+    pub tlas: &'a wgpu::Tlas,
+    pub materials: &'a wgpu::Buffer,
 }
 
 /// The pipelines, shared by every camera's pool.
 pub struct SurfelPass {
+    /// Built from the hardware rays' module; its views must hand it [`HardwareRays`].
+    hardware: bool,
     layout: wgpu::BindGroupLayout,
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
@@ -87,12 +114,12 @@ pub struct SurfelPass {
 }
 
 impl SurfelPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, hardware: bool) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi_surfels"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(if hardware { HARDWARE } else { SOURCE }.into()),
         });
-        let layout = layout(device);
+        let layout = layout(device, hardware);
         let filter_layout = filter_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gi_surfels"),
@@ -118,10 +145,16 @@ impl SurfelPass {
             cover: pipeline("gi_cover"),
             trace: pipeline("gi_trace"),
             paint: pipeline("gi_paint"),
+            hardware,
             layout,
             filter: filter_pipeline(device, &filter_layout),
             filter_layout,
         }
+    }
+
+    /// Whether it traces with hardware rays.
+    pub fn hardware(&self) -> bool {
+        self.hardware
     }
 
     /// One frame of the pool, between the raster and the shading: recycle, rebuild the grid's cell
@@ -137,6 +170,10 @@ impl SurfelPass {
         view: &SurfelView<'_>,
         settings: GiSettings,
     ) {
+        // The stage rebuilds the pass when the provider changes; a frame between is skipped.
+        if self.hardware != view.rays.is_some() {
+            return;
+        }
         let capacity = settings.surfels.clamp(SURFELS_RANGE.0, SURFELS_RANGE.1);
         let grid = grid_of(view.render_size);
         if slot.as_ref().is_some_and(|p| p.capacity != capacity) {
@@ -199,6 +236,11 @@ impl SurfelPass {
                     u32::from(history),
                     settings.ray_budget.min(1 << 20),
                 ],
+                sun: view
+                    .sun
+                    .map_or([0.0, -1.0, 0.0, 0.0], |(d, _)| [d.x, d.y, d.z, 1.0]),
+                sun_color: view.sun.map_or([0.0; 4], |(_, c)| [c.x, c.y, c.z, 0.0]),
+                hardware: [0.0, settings.hardware_reach.clamp(1.0, 10_000.0), 0.0, 0.0],
             }),
         );
         // Every frame rather than cached: the depth, colour and radiance views are replaced on a
@@ -327,239 +369,8 @@ fn pixel_angle(clip_from_world: Mat4, height: u32) -> f32 {
     2.0 * lens / height.max(1) as f32
 }
 
-fn bind(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    pool: &SurfelPool,
-    view: &SurfelView<'_>,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("gi_surfels"),
-        layout,
-        entries: &[
-            buffer(0, &pool.uniform),
-            buffer(1, &pool.place),
-            buffer(2, &pool.meta),
-            buffer(3, &pool.lists),
-            buffer(4, &pool.state),
-            buffer(5, &pool.grid),
-            buffer(6, &pool.items),
-            buffer(7, &pool.sh),
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: wgpu::BindingResource::TextureView(view.depth),
-            },
-            wgpu::BindGroupEntry {
-                binding: 9,
-                resource: wgpu::BindingResource::TextureView(view.color),
-            },
-            wgpu::BindGroupEntry {
-                binding: 10,
-                resource: wgpu::BindingResource::TextureView(view.radiance),
-            },
-            wgpu::BindGroupEntry {
-                binding: 11,
-                resource: wgpu::BindingResource::TextureView(&pool.raw),
-            },
-            buffer(12, &pool.anchor),
-            wgpu::BindGroupEntry {
-                binding: 13,
-                resource: wgpu::BindingResource::TextureView(view.vbuf),
-            },
-            buffer(14, view.visible),
-            buffer(15, view.instances),
-            buffer(16, &pool.estimate),
-            wgpu::BindGroupEntry {
-                binding: 17,
-                resource: wgpu::BindingResource::TextureView(&pool.history[usize::from(pool.flip)]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 18,
-                resource: wgpu::BindingResource::TextureView(
-                    &pool.history[usize::from(!pool.flip)],
-                ),
-            },
-        ],
-    })
-}
-
-fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
-}
-
-fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let read_write = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let storage = |binding: u32| read_write(binding, false);
-    let read_only = |binding: u32| read_write(binding, true);
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("gi_surfels"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            storage(1),
-            storage(2),
-            storage(3),
-            storage(4),
-            storage(5),
-            storage(6),
-            storage(7),
-            wgpu::BindGroupLayoutEntry {
-                binding: 8,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 9,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: crate::meshlet::deferred::DEFERRED_COLOR_FORMAT,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 10,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 11,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: super::pool::IRRADIANCE_FORMAT,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
-            storage(12),
-            wgpu::BindGroupLayoutEntry {
-                binding: 13,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::ReadOnly,
-                    format: wgpu::TextureFormat::R64Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
-            read_only(14),
-            read_only(15),
-            storage(16),
-            wgpu::BindGroupLayoutEntry {
-                binding: 17,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 18,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: super::pool::IRRADIANCE_FORMAT,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
-        ],
-    })
-}
-
-fn filter_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::ComputePipeline {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("gi_irradiance_filter"),
-        source: wgpu::ShaderSource::Wgsl(FILTER.into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("gi_irradiance_filter"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("gi_filter"),
-        layout: Some(&pipeline_layout),
-        module: &module,
-        entry_point: Some("gi_filter"),
-        compilation_options: Default::default(),
-        cache: None,
-    })
-}
-
-fn filter_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let texture = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    };
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("gi_irradiance_filter"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            texture(1, wgpu::TextureSampleType::Depth),
-            texture(2, wgpu::TextureSampleType::Float { filterable: false }),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: super::pool::IRRADIANCE_FORMAT,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
-        ],
-    })
-}
-
+mod bindings;
 #[cfg(test)]
 mod tests;
+
+use bindings::{bind, buffer, filter_layout, filter_pipeline, layout};

@@ -121,7 +121,7 @@ pub(super) fn optional_features(adapter: &Adapter) -> wgpu::Features {
             "TEXTURE_ATOMIC available standalone — advanced debug modes enabled (R32Uint atomic)"
         );
     }
-    features | mesh_features(adapter)
+    features | mesh_features(adapter) | ray_features(adapter)
 }
 
 /// Hardware mesh shaders (#2134), only on Vulkan and never on a CPU rasteriser: llvmpipe advertises
@@ -142,12 +142,33 @@ pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
     }
 }
 
+/// Hardware ray queries (#2152), the surfel GI's off-screen rays; same gate as mesh shaders. Only
+/// with vertex return: the hit's normal comes from the triangle the query hands back.
+pub(super) fn ray_features(adapter: &Adapter) -> wgpu::Features {
+    let ray = wgpu::Features::EXPERIMENTAL_RAY_QUERY
+        | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+    let info = adapter.get_info();
+    if adapter.features().contains(ray)
+        && info.backend == wgpu::Backend::Vulkan
+        && info.device_type != wgpu::DeviceType::Cpu
+    {
+        tracing::info!("ray query feature available — gi_ray_provider can trace off screen");
+        ray
+    } else {
+        tracing::info!(backend = ?info.backend, "ray query feature unavailable — GI rays stay on screen");
+        wgpu::Features::empty()
+    }
+}
+
 /// The token wgpu asks for before it opens a device with an `EXPERIMENTAL_` feature.
 #[allow(unsafe_code)]
 pub(super) fn experimental(features: wgpu::Features) -> wgpu::ExperimentalFeatures {
-    if features.contains(wgpu::Features::EXPERIMENTAL_MESH_SHADER) {
-        // SAFETY: the only experimental feature requested is mesh shading, and its one consumer
-        // (the shadow pages' depth pass) is opt-in from `.rendersettings`.
+    let experimental = wgpu::Features::EXPERIMENTAL_MESH_SHADER
+        | wgpu::Features::EXPERIMENTAL_RAY_QUERY
+        | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+    if features.intersects(experimental) {
+        // SAFETY: the experimental features requested are mesh shading and ray queries; each
+        // consumer is picked from `.rendersettings` and has a fallback without it.
         unsafe { wgpu::ExperimentalFeatures::enabled() }
     } else {
         wgpu::ExperimentalFeatures::disabled()
