@@ -1,7 +1,9 @@
 
 // The GI debug views. "GI surfels" (#2149): each pixel blends the colours of the surfels that reach
 // it, as their light blends, with a white dot at a centre and magenta where none reaches.
-// "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky. The top
+// "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky.
+// "GI rays" (#2155): where a few rays from each pixel end, green on screen, blue in the TLAS, grey
+// the sky, mixed by share; the same directions every frame, so it holds still. The top
 // rows are the ledger: green while alive + dead = capacity, red when a slot was lost or handed out
 // twice, orange when a cell list overflowed.
 
@@ -14,6 +16,24 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
         return select(vec3<f32>(0.9, 0.1, 0.1), vec3<f32>(0.1, 0.85, 0.2), alive + dead == cap);
     }
     return select(vec3<f32>(0.08), vec3<f32>(0.9, 0.5, 0.0), atomicLoad(&state[STATE_DROPPED]) > 0);
+}
+
+const PAINT_RAYS: u32 = 8u;
+
+fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let frame_basis = surfel_basis(n);
+    let origin = world + n * (cell_size(level_of(world)) * 0.25);
+    var rgb = vec3<f32>(0.0);
+    for (var k = 0u; k < PAINT_RAYS; k = k + 1u) {
+        let h = surfel_hash(pixel.x * 7919u + pixel.y * 104729u + k * 26699u);
+        let u = vec2<f32>(f32(h >> 8u), f32(surfel_hash(h) >> 8u)) / 16777216.0;
+        let ring = sqrt(max(1.0 - u.x * u.x, 0.0));
+        let phi = 6.2831853 * u.y;
+        let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
+        let kind = ray_kind(origin, dir);
+        rgb = rgb + select(select(vec3<f32>(0.15), vec3<f32>(0.1, 0.8, 0.2), kind == 1u), vec3<f32>(0.15, 0.35, 1.0), kind == 2u);
+    }
+    return rgb / f32(PAINT_RAYS);
 }
 
 // The block of output pixels one render pixel covers, filled whole.
@@ -44,6 +64,10 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let world = world_at(pixel, depth);
+    if surfels.mode.x == 3u {
+        paint_block(pixel, rays_color(pixel, world, depth_normal(pixel, world)));
+        return;
+    }
     let g = gather(world, depth_normal(pixel, world), false);
     var rgb = vec3<f32>(1.0, 0.0, 1.0);
     if !(g.weight > 0.0) {

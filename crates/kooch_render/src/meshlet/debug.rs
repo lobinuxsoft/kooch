@@ -98,6 +98,12 @@ pub enum MeshletDebugMode {
     /// What the GI surfels hand the shading's ambient (#2150), over the shaded frame; magenta where
     /// it falls back to the sky.
     GiIrradiance = 34,
+    /// The indirect diffuse the final frame receives (#2155), in grey: the surfels' irradiance as
+    /// far as it is trusted, the sky's ambient for the rest, without albedo or direct light.
+    GiIndirect = 35,
+    /// Where a few rays from each pixel end (#2155), over the shaded frame: green on screen, blue
+    /// in the hardware rays' TLAS, grey the sky.
+    GiRays = 36,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -173,6 +179,8 @@ impl MeshletDebugMode {
             Self::WireframeOver,
             Self::Surfels,
             Self::GiIrradiance,
+            Self::GiIndirect,
+            Self::GiRays,
             // The Fsr3* views are deliberately NOT offered any more: the upscaler's bring-up is
             // done and they earned their retirement from the dropdown (the user's words: "ya los
             // podemos sacar porque andan bien").
@@ -260,6 +268,8 @@ impl MeshletDebugMode {
             Self::WireframeOver => "Wireframe over",
             Self::Surfels => "GI surfels",
             Self::GiIrradiance => "GI irradiance",
+            Self::GiIndirect => "GI",
+            Self::GiRays => "GI rays",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
             Self::LocalPageFaces => "Lamp shadow pages: faces",
@@ -305,7 +315,7 @@ impl MeshletDebugMode {
     pub const fn overlays(self) -> bool {
         matches!(
             self,
-            Self::WireframeOver | Self::Surfels | Self::GiIrradiance
+            Self::WireframeOver | Self::Surfels | Self::GiIrradiance | Self::GiRays
         )
     }
 

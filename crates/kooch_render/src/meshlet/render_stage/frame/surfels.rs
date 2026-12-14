@@ -16,6 +16,7 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
     match debug {
         MeshletDebugMode::Surfels => SurfelPaint::Surfels,
         MeshletDebugMode::GiIrradiance => SurfelPaint::Irradiance,
+        MeshletDebugMode::GiRays => SurfelPaint::Rays,
         _ => SurfelPaint::Off,
     }
 }

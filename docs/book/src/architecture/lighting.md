@@ -1769,5 +1769,11 @@ receives before the blur, magenta where it falls back to the sky. In both, the b
 the **ledger**: green while alive plus dead equals the capacity, red if a slot was lost or handed out
 twice, orange beyond the fill if a cell's list overflowed.
 
+**GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
+light as far as it is trusted, the sky's ambient for the rest, exposed like the frame, without albedo
+or direct light. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
+on screen, blue in the hardware rays' TLAS, grey the sky. A surface the TLAS should hold and that
+reads grey is missing from it.
+
 What it does not do yet: a ray leaving the screen reads the sky (hardware rays, #2152), and nothing
 stops light leaking through a thin wall (#2153).

@@ -55,6 +55,8 @@ pub enum SurfelPaint {
     Surfels = 1,
     /// What the shading's ambient reads.
     Irradiance = 2,
+    /// Where each pixel's rays end: screen, TLAS or sky.
+    Rays = 3,
 }
 
 /// What one camera's frame hands the pool.

@@ -57,6 +57,21 @@ fn base_color(row: u32) -> vec3<f32> {
     return saturate(materials[id].base_color.rgb);
 }
 
+// Where a ray ends, for the "GI rays" view: 1 on screen, 2 in the TLAS, 0 the sky.
+fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
+    if screen_trace(origin, dir).w >= 0.0 {
+        return 1u;
+    }
+    var q: ray_query<vertex_return>;
+    rayQueryInitialize(
+        &q,
+        scene_bvh,
+        RayDesc(RAY_FLAG_FORCE_OPAQUE, 0xffu, 0.0, surfels.hardware.y, origin, dir),
+    );
+    while rayQueryProceed(&q) {}
+    return select(0u, 2u, rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_TRIANGLE);
+}
+
 fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let screen = screen_trace(origin, dir);
     if screen.w >= 0.0 {

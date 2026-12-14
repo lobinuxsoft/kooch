@@ -390,15 +390,26 @@ fn inti_ambient(
     f_ab: vec2<f32>,
     frag_coord: vec2<f32>,
 ) -> vec3<f32> {
-    let t = n.y * 0.5 + 0.5;
-    let sky = mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
+    let sky = inti_sky_ambient(n);
     // Split-sum specular against a uniform environment: `F0·f_ab.x + f_ab.y` is the exact DFG
     // answer here, not a fudge.
     let specular = f0 * f_ab.x + f_ab.y;
-    let gi = inti_gi_at(frag_coord);
     // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
     // instead stops the halves summing to one.
-    return mix(sky, gi.rgb, gi.a) * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular;
+    let diffuse = inti_ambient_diffuse(n, frag_coord);
+    return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular;
+}
+
+fn inti_sky_ambient(n: vec3<f32>) -> vec3<f32> {
+    let t = n.y * 0.5 + 0.5;
+    return mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
+}
+
+// The ambient's diffuse half on a white surface: the GI surfels' irradiance as far as it is
+// trusted, the sky's for the rest. What the "GI" debug view shows.
+fn inti_ambient_diffuse(n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
+    let gi = inti_gi_at(frag_coord);
+    return mix(inti_sky_ambient(n), gi.rgb, gi.a);
 }
 
 fn inti_gi_at(frag_coord: vec2<f32>) -> vec4<f32> {

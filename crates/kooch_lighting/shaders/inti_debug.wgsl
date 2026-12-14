@@ -21,6 +21,8 @@ const INTI_DEBUG_VIRTUAL_AGE: u32 = 28u;
 const INTI_DEBUG_LAMP_FACES: u32 = 29u;
 /// Mirrors `MeshletDebugMode::LocalPageDepth`.
 const INTI_DEBUG_LAMP_DEPTH: u32 = 30u;
+// The indirect diffuse the frame receives, in grey (#2155). Named like the pages, not in the range.
+const INTI_DEBUG_GI: u32 = 35u;
 // Lowest discriminant handled here. Modes below it are resolved by the
 // shading path itself before the surface is even reconstructed.
 const INTI_DEBUG_FIRST: u32 = INTI_DEBUG_NORMALS;
@@ -418,7 +420,8 @@ fn inti_debug_is_view(mode: u32) -> bool {
         || mode == INTI_DEBUG_VIRTUAL_PAGES
         || mode == INTI_DEBUG_VIRTUAL_AGE
         || mode == INTI_DEBUG_LAMP_FACES
-        || mode == INTI_DEBUG_LAMP_DEPTH;
+        || mode == INTI_DEBUG_LAMP_DEPTH
+        || mode == INTI_DEBUG_GI;
 }
 
 /// One lamp's pages taken apart, for `debug_light` only — painting all lamps averages away six
@@ -570,6 +573,12 @@ fn inti_debug_view(
     }
     if (mode == INTI_DEBUG_VIRTUAL_PAGES) {
         return inti_page_debug(world_position, n);
+    }
+    if (mode == INTI_DEBUG_GI) {
+        // Exposed like the frame, then a plain Reinhard: without albedo or direct light the GI
+        // is judged on its own.
+        let l = dot(inti_ambient_diffuse(n, frag_coord), INTI_LUMA) * inti.exposure;
+        return vec3<f32>(l / (1.0 + l));
     }
     // A mode the shader does not know. Black rather than a guess: an
     // unimplemented view that renders *something* is one somebody
