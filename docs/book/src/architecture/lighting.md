@@ -1739,7 +1739,9 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    and the long mean catches up only as fast as the two disagree beyond the noise, so a dark, noisy
    surfel keeps a long history while a lighting change still comes through. A surfel whose light
    disagrees, or a newborn, draws extra rays from the frame's `gi_ray_budget` (Wicked's ray boost),
-   up to 64 near the camera and 8 at 100 m. It also marks itself redundant when a lower slot sits closer than ¾ of
+   up to 64 near the camera and 8 at 100 m. A frame's rays also lean on the settled surfels of the
+   same cell facing the same way, up to half (GIBS's irradiance sharing), which smooths young blotches
+   at the cost of a blur about two surfels wide. It also marks itself redundant when a lower slot sits closer than ¾ of
    the spacing, which is how a camera backing away sheds the surplus.
 
 Alive and dead slots are index lists under atomic counters: no slot links to another. A scene change,
