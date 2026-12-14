@@ -57,7 +57,6 @@ pub(super) fn bind(
             resource: rays.tlas.as_binding(),
         });
         entries.push(buffer(20, rays.materials));
-        entries.push(buffer(21, rays.terrain_rows));
     }
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("gi_surfels"),
@@ -189,7 +188,6 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             count: None,
         });
         entries.push(read_only(20));
-        entries.push(read_only(21));
     }
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_surfels"),

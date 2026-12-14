@@ -1760,11 +1760,8 @@ structure, up to `gi_hardware_reach` metres. An off-screen hit is lit by the sur
 bounce) and by the sun through a shadow ray, times the material's base colour, since a ray reaches no
 texture. Without the feature, or on Screen, what leaves the screen reads the sky. The structure holds one BLAS per
 drawn mesh, built once from its unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of
-the opaque rows rebuilt every frame. The terrain (#2155), whose meshes live only on the GPU, goes in one
-world-space BLAS of its own: every 8 frames a compute pass copies the drawn terrain rows' triangles
-into it, each with its row so a hit finds its material. Their count comes back a few frames late and
-sizes the next build, a quarter over and rounded to a power of two; until then a terrain that grew is
-cut. A planet's turn or an origin shift reaches the rays at the next rebuild.
+the opaque rows rebuilt every frame. The terrain is not in it yet: its rays still read the sky off
+screen.
 
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient

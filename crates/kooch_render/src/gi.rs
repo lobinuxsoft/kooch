@@ -9,7 +9,7 @@ mod rays;
 
 pub use pass::{HardwareRays, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
-pub use rays::{SceneRays, TerrainSource, available as hardware_rays};
+pub use rays::{SceneRays, available as hardware_rays};
 
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
 #[derive(Copy, Clone, Debug, PartialEq)]

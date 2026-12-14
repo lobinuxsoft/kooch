@@ -1,13 +1,7 @@
 //! The scene's acceleration structures for the surfels' hardware rays (#2152): one BLAS per mesh,
-//! built once from its finest triangles, the terrain's in one of its own (#2155), and a TLAS of
-//! the drawn rows rebuilt every frame.
-
-mod terrain;
+//! built once from its finest triangles, and a TLAS of the drawn rows rebuilt every frame.
 
 use wgpu::util::DeviceExt;
-
-use terrain::TerrainBlas;
-pub use terrain::TerrainSource;
 
 use crate::meshlet::GlobalMeshPool;
 use crate::meshlet::{INSTANCE_EMPTY, INSTANCE_TRANSPARENT, MeshInstance};
@@ -21,11 +15,6 @@ pub const RAY_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY
 pub fn available(device: &wgpu::Device) -> bool {
     device.features().contains(RAY_FEATURES)
 }
-
-/// The terrain BLAS's custom data: its hits find their row in [`SceneRays::terrain_rows`] by the
-/// triangle instead. Mirrors `SURFEL_TERRAIN_HIT` in gi_surfels_rays.wgsl.
-const TERRAIN_HIT: u32 = 0x00ff_ffff;
-const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 const FLAGS: wgpu::AccelerationStructureFlags = wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE
     .union(wgpu::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN);
@@ -54,7 +43,6 @@ struct Pending {
 pub struct SceneRays {
     tlas: wgpu::Tlas,
     meshes: Vec<Option<MeshBlas>>,
-    terrain: TerrainBlas,
     frame: u32,
 }
 
@@ -85,7 +73,6 @@ impl SceneRays {
         Self {
             tlas: tlas(device, 1),
             meshes: Vec::new(),
-            terrain: TerrainBlas::new(device),
             frame: 0,
         }
     }
@@ -94,35 +81,20 @@ impl SceneRays {
         &self.tlas
     }
 
-    /// The row each terrain BLAS triangle came from.
-    pub fn terrain_rows(&self) -> &wgpu::Buffer {
-        self.terrain.rows()
-    }
-
     /// Builds the BLAS of the meshes `rows[first..]` draw that have none yet, then the TLAS of the
-    /// rows whose mesh has one, and the terrain's. A row's index is its custom data, so a hit finds
-    /// its material. `frame` is the engine's, so a second camera does not build the terrain again.
-    #[allow(clippy::too_many_arguments)]
+    /// rows whose mesh has one. A row's index is its custom data, so a hit finds its material.
     pub fn record(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pool: &GlobalMeshPool,
         rows: &[MeshInstance],
         first: usize,
-        terrain: Option<&TerrainSource<'_>>,
-        frame: u32,
     ) {
         self.frame = self.frame.wrapping_add(1);
         let pending = self.build_meshes(device, pool, rows.get(first..).unwrap_or_default());
-        let build_terrain = terrain
-            .is_some_and(|source| self.terrain.record(device, queue, encoder, source, frame));
         let limit = device.limits().max_tlas_instance_count.max(1);
         let mut instances = Vec::new();
-        if let Some(blas) = self.terrain.blas().filter(|_| terrain.is_some()) {
-            instances.push(wgpu::TlasInstance::new(blas, IDENTITY, TERRAIN_HIT, 0xff));
-        }
         for (row, instance) in rows.iter().enumerate().skip(first) {
             if instances.len() as u32 >= limit || !traced(instance) {
                 continue;
@@ -155,7 +127,7 @@ impl SceneRays {
         {
             *slot = instances.get(at).cloned();
         }
-        let mut entries: Vec<wgpu::BlasBuildEntry<'_>> = pending
+        let entries: Vec<wgpu::BlasBuildEntry<'_>> = pending
             .iter()
             .map(|p| wgpu::BlasBuildEntry {
                 blas: &p.blas,
@@ -173,9 +145,6 @@ impl SceneRays {
                 ]),
             })
             .collect();
-        if build_terrain {
-            entries.extend(self.terrain.entry());
-        }
         encoder.build_acceleration_structures(entries.iter(), [&self.tlas]);
         for p in pending {
             if let Some(Some(mesh)) = self.meshes.get_mut(p.mesh) {

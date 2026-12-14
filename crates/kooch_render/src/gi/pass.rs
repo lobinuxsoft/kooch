@@ -96,8 +96,6 @@ pub struct SurfelView<'a> {
 pub struct HardwareRays<'a> {
     pub tlas: &'a wgpu::Tlas,
     pub materials: &'a wgpu::Buffer,
-    /// The row each terrain BLAS triangle came from (#2155).
-    pub terrain_rows: &'a wgpu::Buffer,
 }
 
 /// The pipelines, shared by every camera's pool.
