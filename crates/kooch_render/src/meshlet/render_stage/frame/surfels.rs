@@ -6,6 +6,7 @@ use kooch_core::resource::Resources;
 
 use crate::gi::{
     GiSettings, HardwareRays, RAYS_SCREEN, SceneRays, SurfelPaint, SurfelPass, SurfelView,
+    TerrainSource,
 };
 use crate::meshlet::MeshletDebugMode;
 
@@ -70,15 +71,28 @@ impl MeshletRenderStage {
         let pass = self
             .surfel_pass
             .get_or_insert_with(|| SurfelPass::new(device, hardware));
+        let frame = resources
+            .get::<kooch_core::time::Time>()
+            .map_or(0, |t| t.frame_count() as u32);
         if hardware {
+            let first = self.slots.reserved_len();
+            let terrain = self.gpu_pool.as_ref().map(|gpu| TerrainSource {
+                instances: self.scene.instance_buffer(),
+                descriptors: &gpu.mesh_descriptors,
+                payload: gpu.terrain(),
+                rows: first,
+            });
             self.surfel_rays
                 .get_or_insert_with(|| SceneRays::new(device))
                 .record(
                     device,
+                    queue,
                     encoder,
                     self.pipeline.pool(),
                     self.slots.rows(),
-                    self.slots.reserved_len() as usize,
+                    first as usize,
+                    terrain.as_ref(),
+                    frame,
                 );
         } else {
             self.surfel_rays = None;
@@ -88,6 +102,7 @@ impl MeshletRenderStage {
             (Some(scene), Some(materials)) => Some(HardwareRays {
                 tlas: scene.tlas(),
                 materials: materials.pool().buffer(),
+                terrain_rows: scene.terrain_rows(),
             }),
             _ => None,
         };
@@ -103,9 +118,6 @@ impl MeshletRenderStage {
                 .map_or(0, |m| m.epoch()),
             kooch_ecs::hierarchy::WorldOrigin::get(resources).offset(),
         );
-        let frame = resources
-            .get::<kooch_core::time::Time>()
-            .map_or(0, |t| t.frame_count() as u32);
         let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
         let query = scopes.map(|s| s.begin("gi surfels", encoder));
         let mut pool = self.surfel_pools.remove(view_id);

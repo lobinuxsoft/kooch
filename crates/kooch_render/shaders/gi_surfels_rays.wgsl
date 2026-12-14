@@ -12,6 +12,11 @@ struct SurfelMaterial {
 
 @group(0) @binding(19) var scene_bvh: acceleration_structure<vertex_return>;
 @group(0) @binding(20) var<storage, read> materials: array<SurfelMaterial>;
+// The row each terrain BLAS triangle came from (#2155).
+@group(0) @binding(21) var<storage, read> terrain_rows: array<u32>;
+
+// The terrain BLAS's custom data. Mirrors `TERRAIN_HIT` in gi/rays.rs.
+const SURFEL_TERRAIN_HIT: u32 = 0xffffffu;
 
 // Off the surface a shadow ray starts, against hitting its own triangle.
 const SURFEL_SHADOW_BIAS: f32 = 0.02;
@@ -115,6 +120,10 @@ fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if surfels.sun.w > 0.0 && lit > 0.0 && sun_visible(p + n * SURFEL_SHADOW_BIAS) {
         e = e + surfels.sun_color.rgb * (lit / 3.14159265);
     }
-    let l = base_color(hit.instance_custom_data) * e;
+    var row = hit.instance_custom_data;
+    if row == SURFEL_TERRAIN_HIT {
+        row = terrain_rows[min(hit.primitive_index, arrayLength(&terrain_rows) - 1u)];
+    }
+    let l = base_color(row) * e;
     return min(max(l, vec3<f32>(0.0)), vec3<f32>(SURFEL_RADIANCE_CAP));
 }
