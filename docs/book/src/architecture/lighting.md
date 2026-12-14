@@ -1758,10 +1758,15 @@ queries with vertex return, a ray first marches the screen as above: what it hit
 frame's real textures and lights. Only a ray that leaves the screen asks the scene's acceleration
 structure, up to `gi_hardware_reach` metres. An off-screen hit is lit by the surfels at that point (the
 bounce) and by the sun through a shadow ray, times the material's base colour, since a ray reaches no
-texture. Without the feature, or on Screen, what leaves the screen reads the sky. The structure holds one BLAS per
-drawn mesh, built once from its unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of
-the opaque rows rebuilt every frame. The terrain is not in it yet: its rays still read the sky off
-screen.
+texture. The structure holds one BLAS per drawn mesh, built once from its unsimplified (LOD 0)
+meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows rebuilt every frame.
+
+**Terrain rays (#2155).** The terrain is not in the TLAS: a BLAS of its finest meshlets measured
+566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either provider, a
+ray that leaves the screen sphere-traces the SDF blocks the terrain's meshlets are cut from: down the
+planet's octree on the GPU to the leaf that holds each point, then the block's distance in the atlas,
+at that leaf's own LOD. A hit is lit like a TLAS hit, with its shadow ray traced against both, and
+coloured by the terrain's material. Up to 64 steps a ray, within `gi_hardware_reach`.
 
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient
@@ -1769,5 +1774,12 @@ receives before the blur, magenta where it falls back to the sky. In both, the b
 the **ledger**: green while alive plus dead equals the capacity, red if a slot was lost or handed out
 twice, orange beyond the fill if a cell's list overflowed.
 
-What it does not do yet: a ray leaving the screen reads the sky (hardware rays, #2152), and nothing
-stops light leaking through a thin wall (#2153).
+**GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
+light wherever one reaches, the sky's ambient where none does, exposed like the frame, without albedo
+or direct light. A newborn starts from its neighbours' light, or the sky's when it has none, so a
+spawn never flashes the brighter sky fallback over a shadowed area. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
+on screen, blue in the hardware rays' TLAS, orange the terrain's SDF, grey the sky. A surface that
+should be hit and reads grey is missing from both.
+
+What it does not do yet: nothing stops light leaking through a thin wall (#2153), and rays are not
+yet guided toward where the light comes from (#2156).

@@ -19,4 +19,4 @@ pub use gpu_owned::GpuMeshSizes;
 pub use pool::{GlobalMeshPool, MeshBounds};
 pub use region::RegionSize;
 pub use slots::{Holes, Span};
-pub use terrain::TerrainPayload;
+pub use terrain::{TerrainField, TerrainPayload};

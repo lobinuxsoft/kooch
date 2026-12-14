@@ -291,8 +291,9 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     estimate_store(slot, est);
     // The firefly clamp scales each channel's direction with its mean.
     let kept = step.xyz / max(raw, vec3<f32>(1e-6));
-    // A newborn averages its first frames plainly, before the estimator has a deviation to trust.
-    let alpha = max(1.0 / f32(samples + 1u), step.w);
+    // A newborn averages its first frames plainly, before the estimator has a deviation to trust;
+    // once grown, the estimator alone sets the history, or 1/cap would floor it at 50 frames.
+    let alpha = select(step.w, max(1.0 / f32(samples + 1u), step.w), samples < SURFEL_SAMPLES_CAP);
     sh[base] = sh_pack(mix(old_r, vec4<f32>(step.x, fresh_r.yzw * kept.x), alpha));
     sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(step.y, fresh_g.yzw * kept.y), alpha));
     sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, fresh_b.yzw * kept.z), alpha));

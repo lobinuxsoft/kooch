@@ -126,6 +126,32 @@ pub(super) fn debug_controls(
              gi_enabled for the shading to use it; the view shows it either way.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiIndirect {
+        ui.label(
+            egui::RichText::new("the indirect diffuse the frame gets · grey, white surface")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "The ambient's diffuse half exactly as the shading uses it: the GI surfels' light \
+             where they are settled, the flat sky where they are not yet, exposed like the frame. \
+             No albedo and no direct light, so only the GI is judged.",
+        );
+    }
+    if *meshlet_debug_mode == MeshletDebugMode::GiRays {
+        ui.label(
+            egui::RichText::new(
+                "green = screen · blue = hardware TLAS · orange = terrain · grey = sky",
+            )
+            .small()
+            .weak(),
+        )
+        .on_hover_text(
+            "Eight fixed rays from each pixel, mixed by where they end. Blue needs the Hardware \
+             ray provider on a GPU with ray queries. Ground that should be in the TLAS and reads \
+             grey is missing from it.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::PointCubeFaces {
         ui.label(
             egui::RichText::new("+X -X +Y / -Y +Z -Z · dark blue = nothing recorded")

@@ -171,6 +171,7 @@ pub fn sync_planets(resources: &mut Resources) {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
             meshes.set_payload(None);
+            meshes.set_field(None);
             resources.insert(meshes);
         }
     }
@@ -264,6 +265,7 @@ pub fn sync_planets(resources: &mut Resources) {
         busy = runtime.frame(&device, &queue, &mut meshes, inputs);
         meshes.set_moved_list(runtime.moved().cloned());
         meshes.set_payload(Some(runtime.payload().clone()));
+        meshes.set_field(Some(runtime.field()));
         pool = meshes.usage();
         resources.insert(meshes);
     }

@@ -47,6 +47,8 @@ pub struct GpuMeshes {
     region_list: Option<wgpu::Buffer>,
     /// The region's payload, in the producer's own buffers (#2078).
     payload: Option<super::TerrainPayload>,
+    /// The terrain's octree and atlas, which the GI rays march (#2155).
+    field: Option<super::TerrainField>,
     /// Set when the region is given back, until the stage sees it: an ask in the same frame hides it.
     region_returned: bool,
 }
@@ -199,6 +201,15 @@ impl GpuMeshes {
 
     pub(crate) fn payload(&self) -> Option<&super::TerrainPayload> {
         self.payload.as_ref()
+    }
+
+    /// The terrain's octree and atlas as of this frame: growth replaces them.
+    pub fn set_field(&mut self, field: Option<super::TerrainField>) {
+        self.field = field;
+    }
+
+    pub(crate) fn field(&self) -> Option<&super::TerrainField> {
+        self.field.as_ref()
     }
 
     pub(crate) fn take_moved(&mut self) -> Vec<[f32; 4]> {

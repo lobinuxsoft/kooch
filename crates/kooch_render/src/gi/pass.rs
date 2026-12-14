@@ -10,6 +10,7 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_terrain.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
 );
 /// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
@@ -20,6 +21,7 @@ const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
+    include_str!("../../shaders/gi_surfels_terrain.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
@@ -55,6 +57,8 @@ pub enum SurfelPaint {
     Surfels = 1,
     /// What the shading's ambient reads.
     Irradiance = 2,
+    /// Where each pixel's rays end: screen, TLAS or sky.
+    Rays = 3,
 }
 
 /// What one camera's frame hands the pool.
@@ -87,13 +91,16 @@ pub struct SurfelView<'a> {
     pub sun: Option<(Vec3, Vec3)>,
     /// What the hardware rays query; `None` on the screen's.
     pub rays: Option<HardwareRays<'a>>,
+    /// The materials an off-screen hit is coloured by.
+    pub materials: Option<&'a wgpu::Buffer>,
+    /// The terrain's octree and atlas, which every provider marches off screen (#2155).
+    pub terrain: Option<&'a crate::meshlet::TerrainField>,
 }
 
-/// The scene the hardware rays query and the materials an off-screen hit is coloured by.
+/// The scene the hardware rays query.
 #[derive(Clone, Copy)]
 pub struct HardwareRays<'a> {
     pub tlas: &'a wgpu::Tlas,
-    pub materials: &'a wgpu::Buffer,
 }
 
 /// The pipelines, shared by every camera's pool.
@@ -111,6 +118,8 @@ pub struct SurfelPass {
     paint: wgpu::ComputePipeline,
     filter_layout: wgpu::BindGroupLayout,
     filter: wgpu::ComputePipeline,
+    /// What binds in place of an absent terrain or material table.
+    blank: bindings::Blank,
 }
 
 impl SurfelPass {
@@ -149,6 +158,7 @@ impl SurfelPass {
             layout,
             filter: filter_pipeline(device, &filter_layout),
             filter_layout,
+            blank: bindings::Blank::new(device),
         }
     }
 
@@ -240,12 +250,17 @@ impl SurfelPass {
                     .sun
                     .map_or([0.0, -1.0, 0.0, 0.0], |(d, _)| [d.x, d.y, d.z, 1.0]),
                 sun_color: view.sun.map_or([0.0; 4], |(_, c)| [c.x, c.y, c.z, 0.0]),
-                hardware: [0.0, settings.hardware_reach.clamp(1.0, 10_000.0), 0.0, 0.0],
+                hardware: [
+                    0.0,
+                    settings.hardware_reach.clamp(1.0, 10_000.0),
+                    if view.terrain.is_some() { 1.0 } else { 0.0 },
+                    0.0,
+                ],
             }),
         );
         // Every frame rather than cached: the depth, colour and radiance views are replaced on a
         // resize, and a bind group kept across one reads the dropped texture.
-        let bound = bind(device, &self.layout, pool, view);
+        let bound = bind(device, &self.layout, pool, view, &self.blank);
         let slots = capacity.div_ceil(GROUP);
         let cells = pool.cells().div_ceil(GROUP);
         {

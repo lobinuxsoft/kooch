@@ -319,6 +319,20 @@ impl Runtime {
         &self.payload.buffers
     }
 
+    /// The octree and atlas the GI rays march (#2155), current this frame.
+    pub fn field(&self) -> kooch_render::meshlet::TerrainField {
+        let tiles = self.atlas.tiles();
+        kooch_render::meshlet::TerrainField {
+            nodes: self.buffers.nodes.clone(),
+            planets: self.buffers.planets.clone(),
+            levels: self.buffers.levels.clone(),
+            held: self.buffers.held.clone(),
+            templates: self.templates.clone(),
+            atlas: self.atlas.view().clone(),
+            tiles: [tiles.x, tiles.y],
+        }
+    }
+
     /// How many times the runtime's own buffers were replaced by a growth, heap included.
     #[cfg(test)]
     pub(crate) fn version(&self) -> u64 {
