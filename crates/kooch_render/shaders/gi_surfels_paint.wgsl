@@ -19,6 +19,13 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
 }
 
 const PAINT_RAYS: u32 = 8u;
+// By `ray_kind`: sky, screen, TLAS, terrain.
+const RAY_COLORS: array<vec3<f32>, 4> = array<vec3<f32>, 4>(
+    vec3<f32>(0.15),
+    vec3<f32>(0.1, 0.8, 0.2),
+    vec3<f32>(0.15, 0.35, 1.0),
+    vec3<f32>(1.0, 0.55, 0.1),
+);
 
 fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let frame_basis = surfel_basis(n);
@@ -31,7 +38,7 @@ fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let phi = 6.2831853 * u.y;
         let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
         let kind = ray_kind(origin, dir);
-        rgb = rgb + select(select(vec3<f32>(0.15), vec3<f32>(0.1, 0.8, 0.2), kind == 1u), vec3<f32>(0.15, 0.35, 1.0), kind == 2u);
+        rgb = rgb + RAY_COLORS[min(kind, 3u)];
     }
     return rgb / f32(PAINT_RAYS);
 }

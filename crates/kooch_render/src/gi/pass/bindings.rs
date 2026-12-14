@@ -3,11 +3,47 @@
 use super::super::SurfelPool;
 use super::{FILTER, SurfelView};
 
+/// One small buffer and a one-texel atlas, bound where a scene has no terrain or no materials: a
+/// binding holds at least one record.
+pub(super) struct Blank {
+    buffer: wgpu::Buffer,
+    atlas: wgpu::TextureView,
+}
+
+impl Blank {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gi_surfels_blank"),
+            size: 256,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let atlas = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("gi_surfels_blank_atlas"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::R16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        Self { buffer, atlas }
+    }
+}
+
 pub(super) fn bind(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     pool: &SurfelPool,
     view: &SurfelView<'_>,
+    blank: &Blank,
 ) -> wgpu::BindGroup {
     let mut entries = vec![
         buffer(0, &pool.uniform),
@@ -56,8 +92,22 @@ pub(super) fn bind(
             binding: 19,
             resource: rays.tlas.as_binding(),
         });
-        entries.push(buffer(20, rays.materials));
     }
+    entries.push(buffer(20, view.materials.unwrap_or(&blank.buffer)));
+    let terrain = view.terrain;
+    entries.extend([
+        buffer(21, terrain.map_or(&blank.buffer, |t| &t.nodes)),
+        buffer(22, terrain.map_or(&blank.buffer, |t| &t.planets)),
+        buffer(23, terrain.map_or(&blank.buffer, |t| &t.levels)),
+        buffer(24, terrain.map_or(&blank.buffer, |t| &t.held)),
+        buffer(25, terrain.map_or(&blank.buffer, |t| &t.templates)),
+        wgpu::BindGroupEntry {
+            binding: 26,
+            resource: wgpu::BindingResource::TextureView(
+                terrain.map_or(&blank.atlas, |t| &t.atlas),
+            ),
+        },
+    ]);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("gi_surfels"),
         layout,
@@ -187,8 +237,19 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             },
             count: None,
         });
-        entries.push(read_only(20));
     }
+    // The materials and the terrain's octree and atlas, on either provider (#2155).
+    entries.extend((20..=25).map(read_only));
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 26,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    });
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_surfels"),
         entries: &entries,

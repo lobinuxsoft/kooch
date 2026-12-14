@@ -140,9 +140,11 @@ pub(super) fn debug_controls(
     }
     if *meshlet_debug_mode == MeshletDebugMode::GiRays {
         ui.label(
-            egui::RichText::new("green = screen · blue = hardware TLAS · grey = sky")
-                .small()
-                .weak(),
+            egui::RichText::new(
+                "green = screen · blue = hardware TLAS · orange = terrain · grey = sky",
+            )
+            .small()
+            .weak(),
         )
         .on_hover_text(
             "Eight fixed rays from each pixel, mixed by where they end. Blue needs the Hardware \

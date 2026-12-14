@@ -80,7 +80,7 @@ pub use material_pass::{
 };
 pub use pool::{
     GlobalMeshPool, GpuGlobalMeshPool, GpuMeshSizes, Holes, MeshBounds, MeshDescriptor, MeshHandle,
-    RegionSize, Span, TerrainPayload,
+    RegionSize, Span, TerrainField, TerrainPayload,
 };
 pub use reject_overlay::{MeshletRejectOverlay, RejectReason};
 pub use render_stage::{MeshletRenderStage, MeshletRenderStageConfig, MeshletRenderStats, ViewId};

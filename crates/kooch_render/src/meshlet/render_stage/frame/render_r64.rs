@@ -261,10 +261,14 @@ impl MeshletRenderStage {
                 dlss_runtime.as_deref(),
                 &self.forward_list,
             );
-            if let (Some(scopes), Some(query)) = (scopes, shade_query) {
+            if let (Some(scopes), Some(query)) = (scopes.as_deref(), shade_query) {
                 scopes.end(&mut encoder, query);
             }
+            let rays_query = scopes.as_deref().map(|s| s.begin("gi rays", &mut encoder));
             self.record_surfel_trace(&mut encoder, view_id);
+            if let (Some(scopes), Some(query)) = (scopes.as_deref(), rays_query) {
+                scopes.end(&mut encoder, query);
+            }
             // 🔴 Kept until the submit below, where it goes in the SAME submission and immediately
             // after this encoder.
             dlss_commands

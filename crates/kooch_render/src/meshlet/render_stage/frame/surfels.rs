@@ -84,13 +84,13 @@ impl MeshletRenderStage {
             self.surfel_rays = None;
         }
         let materials = resources.get::<crate::material::MaterialPipeline>();
-        let rays = match (&self.surfel_rays, &materials) {
-            (Some(scene), Some(materials)) => Some(HardwareRays {
-                tlas: scene.tlas(),
-                materials: materials.pool().buffer(),
-            }),
-            _ => None,
-        };
+        let rays = self
+            .surfel_rays
+            .as_ref()
+            .map(|scene| HardwareRays { tlas: scene.tlas() });
+        let terrain = resources
+            .get::<crate::meshlet::GpuMeshes>()
+            .and_then(|m| m.field().cloned());
         let Some(view) = self.views.get(view_id) else {
             return;
         };
@@ -135,6 +135,8 @@ impl MeshletRenderStage {
                 exposure,
                 sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
                 rays,
+                materials: materials.as_ref().map(|m| m.pool().buffer()),
+                terrain: terrain.as_ref(),
             },
             settings,
         );

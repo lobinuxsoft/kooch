@@ -258,6 +258,7 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, seed: u64, frames: u32, drive
             meshes.ask_region(None);
             meshes.set_moved_list(None);
             meshes.set_payload(None);
+            meshes.set_field(None);
             runtime = fresh(device, shape);
             squeezed = false;
             returned = true;
