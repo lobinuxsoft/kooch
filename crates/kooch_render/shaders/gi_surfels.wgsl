@@ -63,6 +63,9 @@ const SURFEL_CELL_LIMIT: u32 = 256u;
 const SURFEL_NO_KEY: u32 = 0xffffffffu;
 // Set on `surfel_meta.y` when a lower slot already sits where this one does.
 const SURFEL_REDUNDANT: u32 = 0x100u;
+// Mirrors `INSTANCE_PLANET` in kooch_render, and the tint's planet half.
+const SURFEL_PLANET: u32 = 32u;
+const SURFEL_PLANET_MASK: u32 = 0xffff0000u;
 const SURFEL_THIN_HYSTERESIS: f32 = 0.75;
 const SURFEL_THIN_RATE: f32 = 0.1;
 // Frames unseen over which a surfel becomes worth recycling.
@@ -261,13 +264,21 @@ fn row_at(pixel: vec2<u32>) -> u32 {
     return select(SURFEL_NO_KEY, row, row < arrayLength(&instances));
 }
 
-// Pins a newborn to the row drawn under it, in that row's local space.
+// Pins a newborn to the row drawn under it, in that row's local space; on terrain, in its planet's,
+// since the row is handed to another block whenever the LOD moves.
 fn anchor_to(slot: u32, row: u32, world: vec3<f32>, n: vec3<f32>) {
     if row == SURFEL_NO_KEY {
         anchor[slot * 2u] = vec4<u32>(0u, 0u, 0u, SURFEL_NO_KEY);
         return;
     }
     let m = instances[row].transform;
+    if (instances[row].flags & SURFEL_PLANET) != 0u {
+        let turn = linear_of(m);
+        let planet = instances[row].tint & SURFEL_PLANET_MASK;
+        anchor[slot * 2u] = vec4<u32>(bitcast<vec3<u32>>(transpose(turn) * world), row);
+        anchor[slot * 2u + 1u] = vec4<u32>(planet, oct_pack(transpose(turn) * n), 1u, 0u);
+        return;
+    }
     let inv = inverse3(linear_of(m));
     let local = inv * (world - m[3].xyz);
     let local_n = normalize(transpose(linear_of(m)) * n);
@@ -288,6 +299,15 @@ fn anchored(slot: u32, p: vec4<f32>, n: vec3<f32>, out_n: ptr<function, vec3<f32
     }
     let b = anchor[slot * 2u + 1u];
     let inst = instances[a.w];
+    if b.z == 1u {
+        // A row of another planet now: its turn would carry the surfel there.
+        if (inst.flags & SURFEL_PLANET) == 0u || (inst.tint & SURFEL_PLANET_MASK) != b.x {
+            return vec4<f32>(p.xyz, 0.0);
+        }
+        let turn = linear_of(inst.transform);
+        *out_n = normalize(turn * oct_unpack(b.y));
+        return vec4<f32>(turn * bitcast<vec3<f32>>(a.xyz), 1.0);
+    }
     if inst.tint != b.x {
         return vec4<f32>(p.xyz, 0.0);
     }
