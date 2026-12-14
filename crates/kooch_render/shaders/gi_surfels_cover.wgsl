@@ -61,8 +61,6 @@ fn accumulate(fresh: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 struct Gather {
     light: vec3<f32>,
     weight: f32,
-    // The same weights without the newborn fade: weight over it is how settled the light is.
-    reach: f32,
     // The spawn's measure: radial falloff times facing, summed.
     cover: f32,
     // Squared distance to the nearest surfel facing the same way.
@@ -79,7 +77,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
     let base = level_of(world);
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
@@ -118,7 +116,6 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
             let spatial = radial * mix(facing * facing, 1.0, broad) * plane;
             let w = spatial * fade;
-            g.reach = g.reach + spatial;
             if w > 0.0 {
                 g.light = g.light + w * surfel_irradiance(slot, n);
                 g.weight = g.weight + w;
@@ -146,7 +143,7 @@ fn gi_cover(
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0.0, 1e30, vec3<f32>(0.0));
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0));
     var level = 0u;
     if all(pixel < surfels.size.xy) {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
@@ -159,9 +156,9 @@ fn gi_cover(
             g = gather(world, n, true);
             if g.weight > 0.0 {
                 let light = accumulate(g.light / g.weight, world);
-                // Trust is how settled the reaching surfels are, not how many reach: a partial
-                // cover blended toward the sky in moving patches, and newborns read black.
-                out = vec4<f32>(light, saturate(g.weight / max(g.reach, 1e-6)));
+                // Any reach is trusted: a newborn starts from its neighbours' light or the sky's, so
+                // a trust that dropped as one spawned only flashed the sky's brighter fallback.
+                out = vec4<f32>(light, 1.0);
                 history = vec4<f32>(light, distance(world, surfels.eye.xyz));
             }
             level = level_of(world);
@@ -206,8 +203,9 @@ fn gi_cover(
     place[slot] = vec4<f32>(world, radius);
     anchor_to(slot, row_at(pixel), world, n);
     // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
+    // Without neighbours, the sky the shading would show there, never black.
     var seeded = 0u;
-    var e = vec3<f32>(0.0);
+    var e = sky_radiance(n);
     if g.weight > 0.0 {
         e = g.light / g.weight;
         seeded = 2u;
