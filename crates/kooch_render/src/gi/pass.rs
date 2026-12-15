@@ -47,8 +47,6 @@ pub(super) struct SurfelFrame {
     sun: [f32; 4],
     sun_color: [f32; 4],
     hardware: [f32; 4],
-    /// The sky's up at the eye: away from the nearest body's centre, world up without one.
-    up: [f32; 4],
 }
 
 /// Which GI debug view paints over the frame.
@@ -88,13 +86,9 @@ pub struct SurfelView<'a> {
     /// The scene epoch and the floating origin: either moving invalidates every position.
     pub world: (u32, DVec3),
     pub paint: SurfelPaint,
-    /// What a missed ray sees, as `inti_ambient` lights it.
-    pub ambient: kooch_lighting::AmbientLight,
     pub exposure: f32,
     /// The casting sun: where its light travels, and its colour times its intensity.
     pub sun: Option<(Vec3, Vec3)>,
-    /// The body whose ground is nearest the eye: xyz its centre, w its radius.
-    pub body: Option<[f32; 4]>,
     /// What the hardware rays query; `None` on the screen's.
     pub rays: Option<HardwareRays<'a>>,
     /// The materials an off-screen hit is coloured by.
@@ -220,10 +214,9 @@ impl SurfelPass {
         pool.last = Some((view.clip_from_world, view.eye));
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
-        let ambient = view.ambient;
-        let (up, day) = sky_frame(view.body, view.eye, view.sun.map(|(d, _)| d));
-        let sky = ambient.sky_color * ambient.intensity * day;
-        let ground = ambient.ground_color * ambient.intensity * day;
+        // The authored sky lights nothing the GI reaches: only the atmosphere will (#248).
+        let sky = Vec3::ZERO;
+        let ground = Vec3::ZERO;
         queue.write_buffer(
             &pool.uniform,
             0,
@@ -269,7 +262,6 @@ impl SurfelPass {
                     },
                     0.0,
                 ],
-                up: [up.x, up.y, up.z, 0.0],
             }),
         );
         // Every frame rather than cached: the depth, colour and radiance views are replaced on a
@@ -403,20 +395,3 @@ mod bindings;
 mod tests;
 
 use bindings::{bind, buffer, filter_layout, filter_pipeline, layout};
-
-/// Half-width of the dusk band, in the cosine of the sun over the local horizon. Mirrors
-/// `INTI_DUSK` in `inti_pbr.wgsl`.
-const DUSK: f32 = 0.15;
-
-/// The sky's up at `eye` and how much of it is day: a planet's night side gets no sky light.
-fn sky_frame(body: Option<[f32; 4]>, eye: Vec3, sun: Option<Vec3>) -> (Vec3, f32) {
-    let Some(body) = body else {
-        return (Vec3::Y, 1.0);
-    };
-    let up = (eye - Vec3::new(body[0], body[1], body[2])).normalize_or(Vec3::Y);
-    let day = sun.map_or(1.0, |travel| {
-        let t = ((up.dot(-travel) + DUSK) / (2.0 * DUSK)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    });
-    (up, day)
-}

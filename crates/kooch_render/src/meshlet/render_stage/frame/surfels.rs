@@ -130,15 +130,8 @@ impl MeshletRenderStage {
                 frame,
                 world,
                 paint,
-                ambient: resources
-                    .get::<kooch_lighting::AmbientLight>()
-                    .copied()
-                    .unwrap_or_default(),
                 exposure,
                 sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
-                body: resources.get::<kooch_lighting::Bodies>().and_then(|b| {
-                    b.nearest(kooch_ecs::hierarchy::WorldOrigin::get(resources).cell, eye)
-                }),
                 rays,
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),

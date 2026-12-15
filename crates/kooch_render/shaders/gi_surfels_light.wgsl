@@ -80,7 +80,7 @@ fn estimate_step(y_in: vec3<f32>, mean: vec3<f32>, e: ptr<function, Estimate>) -
 const SURFEL_RADIANCE_CAP: f32 = 60000.0;
 
 fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
-    return mix(surfels.ground.rgb, surfels.sky.rgb, dot(dir, surfels.up.xyz) * 0.5 + 0.5);
+    return mix(surfels.ground.rgb, surfels.sky.rgb, dir.y * 0.5 + 0.5);
 }
 
 // xy as uv, z the depth, w the clip w; w negative behind the eye.

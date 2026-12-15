@@ -21,7 +21,7 @@ struct SurfelFrame {
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.
     paint: vec4<f32>,
-    // The sky a missed ray sees, as `inti_ambient`'s: rgb up, then rgb down, intensity folded in.
+    // The sky a missed ray sees: rgb up, then rgb down. Black until the atmosphere lights it (#248).
     sky: vec4<f32>,
     ground: vec4<f32>,
     // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame, z 1 when last
@@ -33,8 +33,6 @@ struct SurfelFrame {
     sun_color: vec4<f32>,
     // y how far a hardware ray looks for a hit (#2152).
     hardware: vec4<f32>,
-    // The sky's up at the eye (#2162): away from the nearest planet's centre.
-    up: vec4<f32>,
 }
 
 // `MeshInstance` in scene.rs, field for field.

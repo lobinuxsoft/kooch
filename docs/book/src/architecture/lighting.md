@@ -160,9 +160,11 @@ just stop being the default answer.
 
 Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
 world up only in a scene without bodies. The same body dims the sky with the sun's height over the
-local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill. The
-GI's missed rays read the same sky, up and daylight taken at the eye. A real sky, the atmosphere
-sampled, replaces both colours (#248).
+local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill.
+
+🔴 **With the GI on, the authored ambient lights nothing.** The surfels' bounce is the ambient; a
+missed ray reads black, and the shading's hemisphere term drops to zero. Only a real sky, the
+atmosphere sampled (#248), adds light from above. The authored colours stay for scenes without GI.
 
 ## Units, and why the defaults are not physical
 
@@ -1788,10 +1790,10 @@ the **ledger**: green while alive plus dead equals the capacity, red if a slot w
 twice, orange beyond the fill if a cell's list overflowed.
 
 **GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
-light wherever one reaches, the sky's ambient where none does, exposed like the frame, without albedo
-or direct light. A newborn starts from its neighbours' light, or the sky's when it has none, so a
-spawn never flashes the brighter sky fallback over a shadowed area. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
-on screen, blue in the hardware rays' TLAS, orange the terrain's SDF, grey the sky. A surface that
+light wherever one reaches, black where none does (no sky lights the GI until the atmosphere),
+exposed like the frame, without albedo or direct light. A newborn starts from its neighbours'
+light, or black when it has none, and fades in. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
+on screen, blue in the hardware rays' TLAS, orange the terrain's SDF where the sun reaches it, dark red where it does not, grey the sky. A surface that
 should be hit and reads grey is missing from both.
 
 ### Short-range occlusion — GTAO (#2162)
