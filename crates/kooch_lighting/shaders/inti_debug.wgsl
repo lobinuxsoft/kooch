@@ -580,7 +580,7 @@ fn inti_debug_view(
     if (mode == INTI_DEBUG_GI) {
         // Exposed like the frame, then a plain Reinhard: without albedo or direct light the GI
         // is judged on its own.
-        let gi = inti_ambient_diffuse(n, frag_coord) * inti_ao_at(frag_coord);
+        let gi = inti_ambient_diffuse(world_position, n, frag_coord) * inti_ao_at(frag_coord);
         let l = dot(gi, INTI_LUMA) * inti.exposure;
         return vec3<f32>(l / (1.0 + l));
     }

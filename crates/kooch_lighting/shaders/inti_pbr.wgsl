@@ -384,6 +384,7 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
 // cover the pixel (#2150) their irradiance replaces the sky's diffuse half; specular keeps the sky,
 // which surfels do not carry. Both are occluded at short range (#2162). ⚠️ `n.y` is world up.
 fn inti_ambient(
+    p: vec3<f32>,
     n: vec3<f32>,
     diffuse_color: vec3<f32>,
     f0: vec3<f32>,
@@ -392,28 +393,56 @@ fn inti_ambient(
     perceptual: f32,
     frag_coord: vec2<f32>,
 ) -> vec3<f32> {
-    let sky = inti_sky_ambient(n);
+    let sky = inti_sky_ambient(p, n);
     // Split-sum specular against a uniform environment: `F0·f_ab.x + f_ab.y` is the exact DFG
     // answer here, not a fudge.
     let specular = f0 * f_ab.x + f_ab.y;
     // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
     // instead stops the halves summing to one.
     let visibility = inti_ao_at(frag_coord);
-    let diffuse = inti_ambient_diffuse(n, frag_coord) * inti_ao_bounce(visibility, diffuse_color);
+    let diffuse = inti_ambient_diffuse(p, n, frag_coord) * inti_ao_bounce(visibility, diffuse_color);
     let occluded = inti_ao_specular(visibility, n_dot_v, perceptual);
     return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular * occluded;
 }
 
-fn inti_sky_ambient(n: vec3<f32>) -> vec3<f32> {
-    let t = n.y * 0.5 + 0.5;
-    return mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
+fn inti_sky_ambient(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let frame = inti_sky_frame(p);
+    let t = dot(n, frame.xyz) * 0.5 + 0.5;
+    return mix(inti.ambient_ground, inti.ambient_sky, t) * (inti.ambient_intensity * frame.w);
+}
+
+// Half-width of the dusk band, in the cosine of the sun over the local horizon. Mirrors `DUSK` in
+// `gi/pass.rs`.
+const INTI_DUSK: f32 = 0.15;
+
+// The sky's up at `p` (away from the nearest planet's centre) and, in w, how much of it is day: a
+// planet's night side gets no sky light. World up and full day without a planet.
+fn inti_sky_frame(p: vec3<f32>) -> vec4<f32> {
+    var up = vec3<f32>(0.0, 1.0, 0.0);
+    var gap = 3.4e38;
+    var found = false;
+    for (var i = 0u; i < min(inti.body_count, {{INTI_MAX_BODIES}}u); i++) {
+        let body = inti.bodies[i];
+        let off = p - body.xyz;
+        let d = length(off) - body.w;
+        if (d < gap && length(off) > 0.0) {
+            gap = d;
+            up = off / length(off);
+            found = true;
+        }
+    }
+    var day = 1.0;
+    if (found && inti.directional_count > 0u) {
+        day = smoothstep(-INTI_DUSK, INTI_DUSK, dot(up, -inti_lights[0].direction));
+    }
+    return vec4<f32>(up, day);
 }
 
 // The ambient's diffuse half on a white surface: the GI surfels' irradiance as far as it is
 // trusted, the sky's for the rest. What the "GI" debug view shows.
-fn inti_ambient_diffuse(n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
+fn inti_ambient_diffuse(p: vec3<f32>, n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
     let gi = inti_gi_at(frag_coord);
-    return mix(inti_sky_ambient(n), gi.rgb, gi.a);
+    return mix(inti_sky_ambient(p, n), gi.rgb, gi.a);
 }
 
 fn inti_gi_at(frag_coord: vec2<f32>) -> vec4<f32> {

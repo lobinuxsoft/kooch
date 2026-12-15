@@ -30,21 +30,29 @@ impl Bodies {
         self.radii.push(radius);
     }
 
-    /// Up to [`MAX_BODIES`] as the shading reads them: xyz the centre from the origin's cell, w the
-    /// radius. Past the cap, the ones whose ground is nearest `eye`.
-    pub(crate) fn packed(&self, origin: I64Vec3, eye: Vec3) -> ([[f32; 4]; MAX_BODIES], u32) {
-        let mut near: Vec<(f64, [f32; 4])> = self
-            .cells
-            .iter()
-            .zip(&self.centres)
-            .zip(&self.radii)
-            .map(|((&cell, &centre), &radius)| {
+    /// The body whose ground is nearest `eye`, as [`Self::packed`] gives it: the ambient's up.
+    pub fn nearest(&self, origin: I64Vec3, eye: Vec3) -> Option<[f32; 4]> {
+        self.spheres(origin, eye)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, sphere)| sphere)
+    }
+
+    /// Each body as the gap from `eye` to its ground, and its sphere from the origin's cell.
+    fn spheres(&self, origin: I64Vec3, eye: Vec3) -> impl Iterator<Item = (f64, [f32; 4])> + '_ {
+        self.cells.iter().zip(&self.centres).zip(&self.radii).map(
+            move |((&cell, &centre), &radius)| {
                 // In integers first, so it stays exact however far both are from zero.
                 let at = (cell - origin).as_dvec3() * CELL + centre;
                 let gap = (at - eye.as_dvec3()).length() - radius;
                 (gap, [at.x as f32, at.y as f32, at.z as f32, radius as f32])
-            })
-            .collect();
+            },
+        )
+    }
+
+    /// Up to [`MAX_BODIES`] as the shading reads them: xyz the centre from the origin's cell, w the
+    /// radius. Past the cap, the ones whose ground is nearest `eye`.
+    pub(crate) fn packed(&self, origin: I64Vec3, eye: Vec3) -> ([[f32; 4]; MAX_BODIES], u32) {
+        let mut near: Vec<(f64, [f32; 4])> = self.spheres(origin, eye).collect();
         if near.len() > MAX_BODIES {
             kooch_core::warn_once!(
                 bodies = near.len(),

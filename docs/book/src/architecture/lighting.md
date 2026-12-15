@@ -158,10 +158,11 @@ The authored values stay useful for a scene with no atmosphere: an
 interior, a space station, a stylised game that wants flat fill. They
 just stop being the default answer.
 
-⚠️ Today it lerps on **world up**, which stops meaning anything on the far
-side of a planet. A known limit of the placeholder, and one the
-atmosphere fixes on its way past: a per-planet atmosphere knows which way
-up is, because up is what it is a sphere around.
+Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
+world up only in a scene without bodies. The same body dims the sky with the sun's height over the
+local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill. The
+GI's missed rays read the same sky, up and daylight taken at the eye. A real sky, the atmosphere
+sampled, replaces both colours (#248).
 
 ## Units, and why the defaults are not physical
 
