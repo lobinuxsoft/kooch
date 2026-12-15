@@ -1800,7 +1800,10 @@ Surfels are centimetres to metres wide, so a crease, a step or the foot of a roc
 screen-space pass fills that scale: Bevy's visibility-bitmask GTAO (from XeGTAO, MIT/Apache),
 ported to world space around the eye. It runs after the GI update and before the shading, over
 the frame's own depth: a five-mip depth chain, the trace (slices × samples per side, Hilbert
-noise), then a 3×3 bilateral denoise. The texture holds occlusion, so a missing one reads open.
+noise turned every frame), a 3×3 bilateral denoise, then a temporal pass that blends about ten
+frames, reprojected through last frame's camera and restarted where the distance to the eye
+changed by more than 2%. It fades out where the radius covers under 1.5–4 pixels: there it samples
+the depth's own steps and draws stripes. The texture holds occlusion, so a missing one reads open.
 
 It darkens **only the ambient**: the diffuse indirect with Jimenez's multibounce (bright albedo
 loses less), the sky's specular with Lagarde's specular occlusion. Direct light already has its
@@ -1809,8 +1812,7 @@ shadows. Each camera keeps its own targets, sized to its render.
 `.rendersettings`, group *Ambient occlusion*: `ao_enabled` (off by default), `ao_radius` in metres,
 `ao_thickness` (how deep a sample still occludes) and `ao_quality` (Low 1×2 … Ultra 9×3). The **AO**
 debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
-first; the **GI** view multiplies it in. Not yet: bent normals, temporal accumulation, half
-resolution.
+first; the **GI** view multiplies it in. Not yet: bent normals, half resolution.
 
 What it does not do yet: nothing stops light leaking through a thin wall (#2153), and rays are not
 yet guided toward where the light comes from (#2156).

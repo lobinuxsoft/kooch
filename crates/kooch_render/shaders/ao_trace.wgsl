@@ -9,10 +9,14 @@
 @group(0) @binding(4) var depth_differences: texture_storage_2d<r32uint, write>;
 @group(0) @binding(5) var point_clamp: sampler;
 
+// The radius on screen, in pixels, over which the occlusion fades in.
+const AO_FADE_PIXELS: vec2<f32> = vec2<f32>(1.5, 4.0);
+
 fn load_noise(pixel_coordinates: vec2<i32>) -> vec2<f32> {
-    let index = textureLoad(hilbert_index_lut, pixel_coordinates % 64, 0).r;
+    // Turned each frame so the temporal pass averages new samples, not the same ones.
+    let index = textureLoad(hilbert_index_lut, pixel_coordinates % 64, 0).r + u32(ao.history.y) * 288u;
     // R2 sequence: extremelearning.com.au/unreasonable-effectiveness-of-quasirandom-sequences
-    return fract(0.5 + f32(index) * vec2<f32>(0.75487766624669276005, 0.5698402909980532659114));
+    return fract(0.5 + f32(index % 4096u) * vec2<f32>(0.75487766624669276005, 0.5698402909980532659114));
 }
 
 // Depth differences to the four neighbours, which the denoise reads to keep object edges.
@@ -166,6 +170,8 @@ fn ao_trace(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
     var visibility = 1.0 - f32(occluded_sample_count) / max(slice_count * 2.0 * samples_per_slice_side, 1.0);
     visibility = clamp(visibility, 0.03, 1.0);
+    // A radius under a few pixels samples the depth's own quantisation steps: stripes, not occlusion.
+    let fade = smoothstep(AO_FADE_PIXELS.x, AO_FADE_PIXELS.y, sample_scale * ao.size.x);
 
-    textureStore(occlusion_out, pixel_coordinates, vec4<f32>(1.0 - visibility, 0.0, 0.0, 0.0));
+    textureStore(occlusion_out, pixel_coordinates, vec4<f32>((1.0 - visibility) * fade, 0.0, 0.0, 0.0));
 }

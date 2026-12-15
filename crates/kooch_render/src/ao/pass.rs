@@ -1,4 +1,5 @@
-//! The occlusion's three compute passes: depth mips, the visibility-bitmask trace, the denoise.
+//! The occlusion's compute passes: depth mips, the visibility-bitmask trace, the denoise, the
+//! temporal accumulation.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
@@ -10,6 +11,7 @@ const COMMON: &str = include_str!("../../shaders/ao_common.wgsl");
 const DEPTH: &str = include_str!("../../shaders/ao_depth.wgsl");
 const TRACE: &str = include_str!("../../shaders/ao_trace.wgsl");
 const DENOISE: &str = include_str!("../../shaders/ao_denoise.wgsl");
+const TEMPORAL: &str = include_str!("../../shaders/ao_temporal.wgsl");
 const HILBERT_WIDTH: u16 = 64;
 
 /// Mirrors `AoFrame` in `ao_common.wgsl`.
@@ -23,13 +25,17 @@ struct AoFrame {
     up: [f32; 4],
     size: [f32; 4],
     tune: [f32; 4],
+    last_clip: [[f32; 4]; 4],
+    last_eye: [f32; 4],
+    history: [f32; 4],
 }
 
 pub struct AoPass {
     depth: wgpu::ComputePipeline,
     trace: wgpu::ComputePipeline,
     denoise: wgpu::ComputePipeline,
-    layouts: [wgpu::BindGroupLayout; 3],
+    temporal: wgpu::ComputePipeline,
+    layouts: [wgpu::BindGroupLayout; 4],
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     hilbert: wgpu::TextureView,
@@ -162,17 +168,18 @@ impl AoPass {
         let mut depth_entries = vec![texture(0, wgpu::TextureSampleType::Depth)];
         depth_entries.extend((1..=DEPTH_MIPS).map(|b| storage(b, r32)));
         depth_entries.push(sampler(6));
-        let trace_entries = [
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
+        let frame = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
             },
+            count: None,
+        };
+        let trace_entries = [
+            frame,
             texture(1, float),
             texture(2, wgpu::TextureSampleType::Uint),
             storage(3, r32),
@@ -185,17 +192,30 @@ impl AoPass {
             storage(2, r32),
             sampler(3),
         ];
-        let layouts =
-            [&depth_entries[..], &trace_entries[..], &denoise_entries[..]].map(|entries| {
-                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("ao"),
-                    entries,
-                })
-            });
+        let temporal_entries = [
+            frame,
+            texture(1, float),
+            texture(2, float),
+            texture(3, float),
+            storage(4, wgpu::TextureFormat::Rg32Float),
+        ];
+        let layouts = [
+            &depth_entries[..],
+            &trace_entries[..],
+            &denoise_entries[..],
+            &temporal_entries[..],
+        ]
+        .map(|entries| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ao"),
+                entries,
+            })
+        });
         Self {
             depth: pipeline(device, &layouts[0], DEPTH, "ao_depth"),
             trace: pipeline(device, &layouts[1], TRACE, "ao_trace"),
             denoise: pipeline(device, &layouts[2], DENOISE, "ao_denoise"),
+            temporal: pipeline(device, &layouts[3], TEMPORAL, "ao_temporal"),
             layouts,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("ao_frame"),
@@ -211,7 +231,7 @@ impl AoPass {
         }
     }
 
-    /// Records the three passes over `depth`, a reversed-Z depth drawn with `clip_from_world`.
+    /// Records the passes over `depth`, a reversed-Z depth drawn with `clip_from_world`.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
@@ -228,9 +248,12 @@ impl AoPass {
         if targets.as_ref().is_none_or(|t| t.size != size) {
             *targets = Some(AoTargets::new(device, size));
         }
-        let Some(targets) = targets.as_ref() else {
+        let Some(targets) = targets.as_mut() else {
             return;
         };
+        targets.flip ^= 1;
+        targets.frame = targets.frame.wrapping_add(1);
+        let (last_clip, last_eye) = targets.last.unwrap_or((clip_from_world, eye));
         let world_from_clip = clip_from_world.inverse();
         let at = |x: f32, y: f32| {
             let p = world_from_clip * Vec4::new(x, y, 0.5, 1.0);
@@ -254,6 +277,20 @@ impl AoPass {
                 slices as f32,
                 samples as f32,
             ],
+            last_clip: last_clip.to_cols_array_2d(),
+            last_eye: last_eye.extend(0.0).to_array(),
+            history: [
+                f32::from(u8::from(targets.last.is_some())),
+                (targets.frame % 64) as f32,
+                0.0,
+                0.0,
+            ],
+        };
+        targets.last = Some((clip_from_world, eye));
+        let targets = &*targets;
+        let uniform = || wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.uniform.as_entire_binding(),
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
 
@@ -267,10 +304,7 @@ impl AoPass {
         let groups = [
             depth_entries,
             vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
+                uniform(),
                 tex(1, &targets.depth),
                 tex(2, &self.hilbert),
                 tex(3, &targets.noisy),
@@ -280,8 +314,15 @@ impl AoPass {
             vec![
                 tex(0, &targets.noisy),
                 tex(1, &targets.edges),
-                tex(2, &targets.occlusion),
+                tex(2, &targets.denoised),
                 smp(3),
+            ],
+            vec![
+                uniform(),
+                tex(1, &targets.depth),
+                tex(2, &targets.denoised),
+                tex(3, &targets.history[targets.flip ^ 1]),
+                tex(4, &targets.history[targets.flip]),
             ],
         ];
         let groups: Vec<wgpu::BindGroup> = groups
@@ -304,6 +345,7 @@ impl AoPass {
             (&self.depth, 16u32),
             (&self.trace, 8u32),
             (&self.denoise, 8u32),
+            (&self.temporal, 8u32),
         ];
         for ((pipeline, tile), group) in steps.into_iter().zip(&groups) {
             pass.set_pipeline(pipeline);

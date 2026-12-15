@@ -14,6 +14,11 @@ struct AoFrame {
     size: vec4<f32>,
     // x the radius in metres, y the assumed thickness, z slices, w samples per slice side.
     tune: vec4<f32>,
+    // Last frame's camera, which the history is reprojected through.
+    last_clip: mat4x4<f32>,
+    last_eye: vec4<f32>,
+    // x 1 when the history holds last frame, y the frame index that turns the noise.
+    history: vec4<f32>,
 }
 
 const AO_PI: f32 = 3.1415926535897932384626433832795;

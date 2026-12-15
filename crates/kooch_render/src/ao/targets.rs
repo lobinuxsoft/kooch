@@ -10,7 +10,14 @@ pub struct AoTargets {
     pub(super) depth_mips: [wgpu::TextureView; DEPTH_MIPS as usize],
     pub(super) noisy: wgpu::TextureView,
     pub(super) edges: wgpu::TextureView,
-    pub(super) occlusion: wgpu::TextureView,
+    pub(super) denoised: wgpu::TextureView,
+    /// Ping-ponged: r the accumulated occlusion, g the distance it was taken at.
+    pub(super) history: [wgpu::TextureView; 2],
+    /// Which of `history` this frame writes.
+    pub(super) flip: usize,
+    /// Last frame's `clip_from_world` and eye, once there is a history to reproject.
+    pub(super) last: Option<(glam::Mat4, glam::Vec3)>,
+    pub(super) frame: u32,
 }
 
 fn target(
@@ -44,7 +51,7 @@ fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
 impl AoTargets {
     /// The occlusion the shading reads.
     pub fn occlusion(&self) -> &wgpu::TextureView {
-        &self.occlusion
+        &self.history[self.flip]
     }
 
     pub(super) fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
@@ -69,7 +76,19 @@ impl AoTargets {
                 wgpu::TextureFormat::R32Uint,
                 1,
             )),
-            occlusion: view(&target(device, "ao_occlusion", size, r32, 1)),
+            denoised: view(&target(device, "ao_denoised", size, r32, 1)),
+            history: std::array::from_fn(|_| {
+                view(&target(
+                    device,
+                    "ao_history",
+                    size,
+                    wgpu::TextureFormat::Rg32Float,
+                    1,
+                ))
+            }),
+            flip: 0,
+            last: None,
+            frame: 0,
         }
     }
 }
