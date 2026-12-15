@@ -158,10 +158,13 @@ The authored values stay useful for a scene with no atmosphere: an
 interior, a space station, a stylised game that wants flat fill. They
 just stop being the default answer.
 
-⚠️ Today it lerps on **world up**, which stops meaning anything on the far
-side of a planet. A known limit of the placeholder, and one the
-atmosphere fixes on its way past: a per-planet atmosphere knows which way
-up is, because up is what it is a sphere around.
+Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
+world up only in a scene without bodies. The same body dims the sky with the sun's height over the
+local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill.
+
+🔴 **With the GI on, the authored ambient lights nothing.** The surfels' bounce is the ambient; a
+missed ray reads black, and the shading's hemisphere term drops to zero. Only a real sky, the
+atmosphere sampled (#248), adds light from above. The authored colours stay for scenes without GI.
 
 ## Units, and why the defaults are not physical
 
@@ -1787,11 +1790,31 @@ the **ledger**: green while alive plus dead equals the capacity, red if a slot w
 twice, orange beyond the fill if a cell's list overflowed.
 
 **GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
-light wherever one reaches, the sky's ambient where none does, exposed like the frame, without albedo
-or direct light. A newborn starts from its neighbours' light, or the sky's when it has none, so a
-spawn never flashes the brighter sky fallback over a shadowed area. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
-on screen, blue in the hardware rays' TLAS, orange the terrain's SDF, grey the sky. A surface that
+light wherever one reaches, black where none does (no sky lights the GI until the atmosphere),
+exposed like the frame, without albedo or direct light. A newborn starts from its neighbours'
+light, or black when it has none, and fades in. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
+on screen, blue in the hardware rays' TLAS, orange the terrain's SDF where the sun reaches it, dark red where it does not, grey the sky. A surface that
 should be hit and reads grey is missing from both.
+
+### Short-range occlusion — GTAO (#2162)
+
+Surfels are centimetres to metres wide, so a crease, a step or the foot of a rock reads flat. A
+screen-space pass fills that scale: Bevy's visibility-bitmask GTAO (from XeGTAO, MIT/Apache),
+ported to world space around the eye. It runs after the GI update and before the shading, over
+the frame's own depth: a five-mip depth chain, the trace (slices × samples per side, Hilbert
+noise turned every frame), a 3×3 bilateral denoise, then a temporal pass that blends about ten
+frames, reprojected through last frame's camera and restarted where the distance to the eye
+changed by more than 2%. It fades out where the radius covers under 1.5–4 pixels: there it samples
+the depth's own steps and draws stripes. The texture holds occlusion, so a missing one reads open.
+
+It darkens **only the ambient**: the diffuse indirect with Jimenez's multibounce (bright albedo
+loses less), the sky's specular with Lagarde's specular occlusion. Direct light already has its
+shadows. Each camera keeps its own targets, sized to its render.
+
+`.rendersettings`, group *Ambient occlusion*: `ao_enabled` (off by default), `ao_radius` in metres,
+`ao_thickness` (how deep a sample still occludes) and `ao_quality` (Low 1×2 … Ultra 9×3). The **AO**
+debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
+first; the **GI** view multiplies it in. Not yet: bent normals, half resolution.
 
 What it does not do yet: nothing stops light leaking through a thin wall (#2153), and rays are not
 yet guided toward where the light comes from (#2156).

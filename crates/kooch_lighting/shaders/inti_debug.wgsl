@@ -23,6 +23,8 @@ const INTI_DEBUG_LAMP_FACES: u32 = 29u;
 const INTI_DEBUG_LAMP_DEPTH: u32 = 30u;
 // The indirect diffuse the frame receives, in grey (#2155). Named like the pages, not in the range.
 const INTI_DEBUG_GI: u32 = 35u;
+// The short-range occlusion (#2162), white open.
+const INTI_DEBUG_AO: u32 = 37u;
 // Lowest discriminant handled here. Modes below it are resolved by the
 // shading path itself before the surface is even reconstructed.
 const INTI_DEBUG_FIRST: u32 = INTI_DEBUG_NORMALS;
@@ -421,7 +423,8 @@ fn inti_debug_is_view(mode: u32) -> bool {
         || mode == INTI_DEBUG_VIRTUAL_AGE
         || mode == INTI_DEBUG_LAMP_FACES
         || mode == INTI_DEBUG_LAMP_DEPTH
-        || mode == INTI_DEBUG_GI;
+        || mode == INTI_DEBUG_GI
+        || mode == INTI_DEBUG_AO;
 }
 
 /// One lamp's pages taken apart, for `debug_light` only — painting all lamps averages away six
@@ -577,8 +580,12 @@ fn inti_debug_view(
     if (mode == INTI_DEBUG_GI) {
         // Exposed like the frame, then a plain Reinhard: without albedo or direct light the GI
         // is judged on its own.
-        let l = dot(inti_ambient_diffuse(n, frag_coord), INTI_LUMA) * inti.exposure;
+        let gi = inti_ambient_diffuse(world_position, n, frag_coord) * inti_ao_at(frag_coord);
+        let l = dot(gi, INTI_LUMA) * inti.exposure;
         return vec3<f32>(l / (1.0 + l));
+    }
+    if (mode == INTI_DEBUG_AO) {
+        return vec3<f32>(inti_ao_at(frag_coord));
     }
     // A mode the shader does not know. Black rather than a guess: an
     // unimplemented view that renders *something* is one somebody

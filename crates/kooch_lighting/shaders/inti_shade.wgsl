@@ -467,7 +467,8 @@ fn inti_shade(
         radiance -= acc.brightest * (1.0 - shadow);
     }
 
-    radiance += inti_ambient(n, surf.diffuse_color, surf.f0, surf.f_ab, frag_coord);
+    radiance += inti_ambient(
+        surf.world_position, n, surf.diffuse_color, surf.f0, surf.f_ab, surf.n_dot_v, surf.perceptual, frag_coord);
     return radiance;
 }
 

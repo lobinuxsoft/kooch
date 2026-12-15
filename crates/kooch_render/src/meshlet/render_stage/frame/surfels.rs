@@ -130,10 +130,6 @@ impl MeshletRenderStage {
                 frame,
                 world,
                 paint,
-                ambient: resources
-                    .get::<kooch_lighting::AmbientLight>()
-                    .copied()
-                    .unwrap_or_default(),
                 exposure,
                 sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
                 rays,

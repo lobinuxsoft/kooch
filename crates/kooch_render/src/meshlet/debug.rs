@@ -104,6 +104,8 @@ pub enum MeshletDebugMode {
     /// Where a few rays from each pixel end (#2155), over the shaded frame: green on screen, blue
     /// in the hardware rays' TLAS, grey the sky.
     GiRays = 36,
+    /// The short-range occlusion the indirect light gets (#2162): white open, black hidden.
+    AmbientOcclusion = 37,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -181,6 +183,7 @@ impl MeshletDebugMode {
             Self::GiIrradiance,
             Self::GiIndirect,
             Self::GiRays,
+            Self::AmbientOcclusion,
             // The Fsr3* views are deliberately NOT offered any more: the upscaler's bring-up is
             // done and they earned their retirement from the dropdown (the user's words: "ya los
             // podemos sacar porque andan bien").
@@ -270,6 +273,7 @@ impl MeshletDebugMode {
             Self::GiIrradiance => "GI irradiance",
             Self::GiIndirect => "GI",
             Self::GiRays => "GI rays",
+            Self::AmbientOcclusion => "AO",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
             Self::LocalPageFaces => "Lamp shadow pages: faces",

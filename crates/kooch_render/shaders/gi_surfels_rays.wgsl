@@ -52,8 +52,11 @@ fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
     }
     let scene = tlas_hit(origin, dir, surfels.hardware.y);
     let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
-    if terrain_trace(origin, dir, reach, TERRAIN_STEPS).t >= 0.0 {
-        return 3u;
+    let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
+    if ground.t >= 0.0 {
+        let p = origin + dir * ground.t;
+        let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
+        return select(4u, 3u, sunlit);
     }
     return select(0u, 2u, scene.t >= 0.0);
 }

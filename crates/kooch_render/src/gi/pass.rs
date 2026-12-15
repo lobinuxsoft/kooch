@@ -86,8 +86,6 @@ pub struct SurfelView<'a> {
     /// The scene epoch and the floating origin: either moving invalidates every position.
     pub world: (u32, DVec3),
     pub paint: SurfelPaint,
-    /// What a missed ray sees, as `inti_ambient` lights it.
-    pub ambient: kooch_lighting::AmbientLight,
     pub exposure: f32,
     /// The casting sun: where its light travels, and its colour times its intensity.
     pub sun: Option<(Vec3, Vec3)>,
@@ -216,9 +214,9 @@ impl SurfelPass {
         pool.last = Some((view.clip_from_world, view.eye));
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
-        let ambient = view.ambient;
-        let sky = ambient.sky_color * ambient.intensity;
-        let ground = ambient.ground_color * ambient.intensity;
+        // The authored sky lights nothing the GI reaches: only the atmosphere will (#248).
+        let sky = Vec3::ZERO;
+        let ground = Vec3::ZERO;
         queue.write_buffer(
             &pool.uniform,
             0,

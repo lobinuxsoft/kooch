@@ -181,6 +181,17 @@ impl GpuLights {
                     },
                     count: None,
                 },
+                // The short-range occlusion per render pixel (#2162), loaded like the GI.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 16,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         })
     }
@@ -230,7 +241,8 @@ impl GpuLights {
         });
         let dummy_page_atlas = create_dummy_page_atlas(device, wgpu::TextureFormat::Depth32Float);
         let dummy_page_glass = create_dummy_page_atlas(device, wgpu::TextureFormat::R8Unorm);
-        let dummy_gi = create_dummy_gi(device);
+        let dummy_gi = create_dummy(device, "inti_dummy_gi", wgpu::TextureFormat::Rgba16Float);
+        let dummy_ao = create_dummy(device, "inti_dummy_ao", wgpu::TextureFormat::R16Float);
         let clusters = GpuClusters::new(device);
         let bind_group = create_bind_group(
             device,
@@ -252,6 +264,7 @@ impl GpuLights {
                 lamps: &light_buffer,
             },
             &dummy_gi,
+            &dummy_ao,
         );
         Self {
             frame_buffer,
@@ -274,6 +287,8 @@ impl GpuLights {
             dummy_page_glass,
             gi: None,
             dummy_gi,
+            ao: None,
+            dummy_ao,
             shadow_atlas: None,
             shadow_cubes: None,
             clusters,

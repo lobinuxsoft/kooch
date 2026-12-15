@@ -305,6 +305,22 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_field_reach")]
     #[reflect(group = "Global illumination", range = GI_FIELD_REACH_RANGE)]
     pub gi_field_reach: f32,
+    /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
+    #[serde(default)]
+    #[reflect(group = "Ambient occlusion")]
+    pub ao_enabled: bool,
+    /// How far around a pixel occludes it, in metres.
+    #[serde(default = "default_ao_radius")]
+    #[reflect(group = "Ambient occlusion", range = AO_RADIUS_RANGE)]
+    pub ao_radius: f32,
+    /// How thick a surface seen edge-on is assumed to be, in metres: lower lets light past thin ones.
+    #[serde(default = "default_ao_thickness")]
+    #[reflect(group = "Ambient occlusion", range = AO_THICKNESS_RANGE)]
+    pub ao_thickness: f32,
+    /// Slices and samples a pixel: Low 4, Medium 8, High 18, Ultra 54.
+    #[serde(default = "default_ao_quality")]
+    #[reflect(group = "Ambient occlusion", choices = AO_QUALITY_CHOICES)]
+    pub ao_quality: u32,
 }
 
 impl Default for RenderSettings {
@@ -362,6 +378,10 @@ impl Default for RenderSettings {
             gi_ray_provider: default_gi_ray_provider(),
             gi_hardware_reach: default_gi_hardware_reach(),
             gi_field_reach: default_gi_field_reach(),
+            ao_enabled: false,
+            ao_radius: default_ao_radius(),
+            ao_thickness: default_ao_thickness(),
+            ao_quality: default_ao_quality(),
         }
     }
 }
@@ -511,6 +531,7 @@ impl RenderSettings {
         resources.insert(self.temporal());
         resources.insert(self.meshlet_lod());
         resources.insert(self.gi());
+        resources.insert(self.ao());
     }
 
     /// The surfel GI, as the frame wants it.
@@ -555,40 +576,18 @@ pub fn to_ron(settings: &RenderSettings) -> Result<String, ron::Error> {
     ron::ser::to_string_pretty(settings, ron::ser::PrettyConfig::default())
 }
 
+mod ao_choices;
 mod apply;
 mod choices;
+mod environment;
 mod gi_choices;
 
+use ao_choices::*;
 pub use apply::apply_render_settings_system;
 pub use choices::shadow_density_choices;
 use choices::*;
+use environment::*;
 use gi_choices::*;
 
 #[cfg(test)]
 mod tests;
-
-/// `KOOCH_SHADOWS=off`, read once: every shadow off whatever the asset says, to measure what they
-/// cost (#1861).
-fn shadows_off_by_environment() -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OFF.get_or_init(|| {
-        let off = std::env::var("KOOCH_SHADOWS").is_ok_and(|value| value.trim() == "off");
-        if off {
-            tracing::info!(target: "kooch_render::settings", "KOOCH_SHADOWS=off: no light casts a shadow");
-        }
-        off
-    })
-}
-
-/// `KOOCH_SHADOW_SOFTNESS=<n>`, read once: the page shadows' filter footprint instead of the
-/// asset's, to measure what the softness costs (#1861).
-fn softness_from_environment() -> Option<u32> {
-    static SOFTNESS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *SOFTNESS.get_or_init(|| {
-        let softness = std::env::var("KOOCH_SHADOW_SOFTNESS").ok()?.trim().parse().ok();
-        if let Some(value) = softness {
-            tracing::info!(target: "kooch_render::settings", "KOOCH_SHADOW_SOFTNESS={value}: page shadows filter with this footprint");
-        }
-        softness
-    })
-}
