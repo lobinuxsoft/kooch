@@ -1761,15 +1761,27 @@ bounce) and by the sun through a shadow ray, times the material's base colour, s
 texture. The structure holds one BLAS per drawn mesh, built once from its unsimplified (LOD 0)
 meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows rebuilt every frame.
 
-**Terrain rays (#2155).** The terrain is not in the TLAS: a BLAS of its finest meshlets measured
-566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either provider, a
-ray that leaves the screen sphere-traces the SDF blocks the terrain's meshlets are cut from: down the
-planet's octree on the GPU to the leaf that holds each point, then the block's distance in the atlas,
-at that leaf's own LOD. A hit is lit like a TLAS hit, with its shadow ray traced against both, and
-coloured by the terrain's material. Up to 64 steps a ray, within `gi_hardware_reach`.
+**Terrain rays (#2155, #2158).** The terrain is not in the TLAS: a BLAS of its finest meshlets
+measured 566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either
+provider, a ray that leaves the screen sphere-traces the **GI field**: four camera-centred SDF
+cascades of 128³ R16F texels (4 MiB each), each four times as wide as the one inside it, the finest
+`gi_field_reach` metres across (32 by default, 8–256). The terrain fills them from its block atlas,
+only the slab the camera moved into plus one refresh slice a frame, and each march step is one
+filtered read from the finest cascade holding the point. Walking the octree per step cost 15–28 ms of
+GPU while the camera moved. A hit is lit like a TLAS hit, with its shadow ray traced against both, and
+coloured by what the surfels near it learnt. Up to 48 steps a ray, within `gi_hardware_reach`;
+past the outermost cascade a ray sees the sky.
+
+**Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
+the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
+terrain, bounces the albedo its nearby surfels learnt, so a textured or layered material bounces the
+colour it really drew. Where no surfel has seen the surface yet, its material's `base_color` stands
+in. The fragment shading path writes none, and falls back the same way.
 
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
-white dot at a centre and magenta where none reaches yet. **GI irradiance** paints what the ambient
+white dot at a centre, magenta where none reaches yet and grey past the surfels' reach: where a
+surfel would need more than twice the top level's 1.6 km radius to cover its pixels, as a planet seen
+from orbit, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
 receives before the blur, magenta where it falls back to the sky. In both, the bar across the top is
 the **ledger**: green while alive plus dead equals the capacity, red if a slot was lost or handed out
 twice, orange beyond the fill if a cell's list overflowed.

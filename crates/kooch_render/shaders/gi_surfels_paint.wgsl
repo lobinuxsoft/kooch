@@ -1,6 +1,7 @@
 
 // The GI debug views. "GI surfels" (#2149): each pixel blends the colours of the surfels that reach
-// it, as their light blends, with a white dot at a centre and magenta where none reaches.
+// it, as their light blends, with a white dot at a centre, magenta where none reaches and grey past
+// the surfels' reach, which the far layer lights.
 // "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky.
 // "GI rays" (#2155): where a few rays from each pixel end, green on screen, blue in the TLAS, grey
 // the sky, mixed by share; the same directions every frame, so it holds still. The top
@@ -73,6 +74,10 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
     let world = world_at(pixel, depth);
     if surfels.mode.x == 3u {
         paint_block(pixel, rays_color(pixel, world, depth_normal(pixel, world)));
+        return;
+    }
+    if beyond_reach(world) {
+        paint_block(pixel, vec3<f32>(0.35));
         return;
     }
     let g = gather(world, depth_normal(pixel, world), false);

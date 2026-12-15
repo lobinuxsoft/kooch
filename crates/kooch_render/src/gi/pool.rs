@@ -45,6 +45,8 @@ pub struct SurfelPool {
     pub(super) last: Option<(glam::Mat4, glam::Vec3)>,
     /// The multiscale mean estimator's state, 16 bytes a slot.
     pub(super) estimate: wgpu::Buffer,
+    /// What each slot learnt of the albedo under it, rgba8 (#2158).
+    pub(super) albedo: wgpu::Buffer,
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
 }
@@ -124,6 +126,7 @@ impl SurfelPool {
             history: [irradiance_view(device, size), irradiance_view(device, size)],
             last: None,
             estimate: storage(device, "gi_surfel_estimate", slots * 16),
+            albedo: storage(device, "gi_surfel_albedo", slots * 4),
             bound: None,
         }
     }

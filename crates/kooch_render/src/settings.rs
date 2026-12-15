@@ -301,6 +301,10 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_hardware_reach")]
     #[reflect(group = "Global illumination", range = GI_HARDWARE_REACH_RANGE)]
     pub gi_hardware_reach: f32,
+    /// The finest terrain field cascade's side in metres, each coarser one four times wider.
+    #[serde(default = "default_gi_field_reach")]
+    #[reflect(group = "Global illumination", range = GI_FIELD_REACH_RANGE)]
+    pub gi_field_reach: f32,
 }
 
 impl Default for RenderSettings {
@@ -357,6 +361,7 @@ impl Default for RenderSettings {
             gi_ray_reach: default_gi_ray_reach(),
             gi_ray_provider: default_gi_ray_provider(),
             gi_hardware_reach: default_gi_hardware_reach(),
+            gi_field_reach: default_gi_field_reach(),
         }
     }
 }
@@ -520,6 +525,7 @@ impl RenderSettings {
             ray_reach: self.gi_ray_reach,
             ray_provider: self.gi_ray_provider,
             hardware_reach: self.gi_hardware_reach,
+            field_reach: self.gi_field_reach,
         }
     }
 }

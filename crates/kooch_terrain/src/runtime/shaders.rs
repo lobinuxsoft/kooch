@@ -142,19 +142,26 @@ pub(crate) const STATS: Module = Module {
     entries: &["stats_main"],
 };
 
+/// The GI field's fill (#2158): built by `FieldFill`, not by the runtime's pass table.
+pub(crate) const FIELD: Module = Module {
+    name: "terrain_field",
+    parts: &[COMMON, include_str!("../../shaders/field_fill.wgsl")],
+    entries: &["field_fill_main"],
+};
+
 pub(crate) const MODULES: [&Module; 11] = [
     &MARK, &CONTROL, &PLAN, &TOUCH, &ENTER, &JOBS, &ALLOC, &COMMIT, &ABORT, &PLACE, &STATS,
 ];
 
 #[cfg(test)]
 mod tests {
-    use super::MODULES;
+    use super::{FIELD, MODULES};
 
     /// Every module's errors at once: naga stops at a module's first one.
     #[test]
     fn every_module_validates() {
         let mut errors = Vec::new();
-        for module in MODULES {
+        for module in MODULES.into_iter().chain([&FIELD]) {
             let source = module.source();
             let parsed = match naga::front::wgsl::parse_str(&source) {
                 Ok(parsed) => parsed,

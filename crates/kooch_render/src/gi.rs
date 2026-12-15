@@ -3,10 +3,14 @@
 //! (#2149), lit by rays through the depth that read the frame's radiance (#2151), gathered per pixel
 //! into the irradiance the shading's ambient reads (#2150).
 
+mod field;
 mod pass;
 mod pool;
 mod rays;
 
+pub use field::{
+    FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
+};
 pub use pass::{HardwareRays, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
@@ -34,6 +38,8 @@ pub struct GiSettings {
     pub ray_provider: u32,
     /// How far a hardware ray looks for a hit off screen, in metres.
     pub hardware_reach: f32,
+    /// The finest terrain field cascade's side in metres; each coarser one is four times wider.
+    pub field_reach: f32,
 }
 
 /// Hardware rays where the device has them, the screen's otherwise.
@@ -55,6 +61,7 @@ impl Default for GiSettings {
             ray_reach: 10.0,
             ray_provider: RAYS_AUTO,
             hardware_reach: 500.0,
+            field_reach: 32.0,
         }
     }
 }

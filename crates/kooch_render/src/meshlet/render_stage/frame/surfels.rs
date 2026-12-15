@@ -91,6 +91,7 @@ impl MeshletRenderStage {
         let terrain = resources
             .get::<crate::meshlet::GpuMeshes>()
             .and_then(|m| m.field().cloned());
+        let field = resources.get::<crate::gi::GiField>();
         let Some(view) = self.views.get(view_id) else {
             return;
         };
@@ -118,6 +119,7 @@ impl MeshletRenderStage {
                 depth: &view.depth_sample_view,
                 color: &view.color_view,
                 radiance: vbuf64.radiance_view(),
+                albedo: vbuf64.albedo_view(),
                 vbuf: vbuf64.vbuf_view(),
                 visible: view.cull.visible_meshlets_buffer(),
                 instances: self.scene.instance_buffer(),
@@ -137,6 +139,7 @@ impl MeshletRenderStage {
                 rays,
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),
+                field: field.as_deref(),
             },
             settings,
         );

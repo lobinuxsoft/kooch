@@ -248,6 +248,7 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let p = place[slot];
     let n = oct_unpack(m.x);
+    learn_albedo(slot, p.xyz);
     let frame_basis = surfel_basis(n);
     let origin = p.xyz + n * (p.w * 0.25);
     let samples = m.w & 0xffu;

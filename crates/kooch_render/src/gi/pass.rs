@@ -69,6 +69,8 @@ pub struct SurfelView<'a> {
     pub color: &'a wgpu::TextureView,
     /// The frame's linear radiance, which the rays read once the shading has drawn it.
     pub radiance: &'a wgpu::TextureView,
+    /// Each pixel's shaded base colour, which the surfels learn their albedo from (#2158).
+    pub albedo: &'a wgpu::TextureView,
     /// The R64 visibility buffer, its visible meshlets and the scene's instance rows: what a
     /// newborn anchors to, so it rides its mesh as it moves.
     pub vbuf: &'a wgpu::TextureView,
@@ -93,8 +95,10 @@ pub struct SurfelView<'a> {
     pub rays: Option<HardwareRays<'a>>,
     /// The materials an off-screen hit is coloured by.
     pub materials: Option<&'a wgpu::Buffer>,
-    /// The terrain's octree and atlas, which every provider marches off screen (#2155).
+    /// The terrain's planets, which colour a hit on its field (#2158).
     pub terrain: Option<&'a crate::meshlet::TerrainField>,
+    /// The terrain's SDF cascades, which every provider marches off screen (#2158).
+    pub field: Option<&'a super::GiField>,
 }
 
 /// The scene the hardware rays query.
@@ -253,7 +257,11 @@ impl SurfelPass {
                 hardware: [
                     0.0,
                     settings.hardware_reach.clamp(1.0, 10_000.0),
-                    if view.terrain.is_some() { 1.0 } else { 0.0 },
+                    if view.terrain.is_some() && view.field.is_some() {
+                        1.0
+                    } else {
+                        0.0
+                    },
                     0.0,
                 ],
             }),
