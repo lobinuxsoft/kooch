@@ -30,6 +30,7 @@ fn discriminants_match_the_shader() {
             "INTI_DEBUG_VIRTUAL_TILES",
         ),
         (MeshletDebugMode::VirtualPageAge, "INTI_DEBUG_VIRTUAL_AGE"),
+        (MeshletDebugMode::AmbientOcclusion, "INTI_DEBUG_AO"),
         (MeshletDebugMode::LocalPageFaces, "INTI_DEBUG_LAMP_FACES"),
         (MeshletDebugMode::LocalPageDepth, "INTI_DEBUG_LAMP_DEPTH"),
     ] {

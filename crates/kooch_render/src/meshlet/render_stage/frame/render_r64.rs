@@ -216,6 +216,17 @@ impl MeshletRenderStage {
             debug_mode,
             exposure,
         );
+        // The occlusion (#2162) over the same jittered depth, before the shading that reads it.
+        self.record_ao(
+            device,
+            queue,
+            &mut encoder,
+            resources,
+            view_id,
+            view_proj,
+            cam_pos,
+            debug_mode,
+        );
 
         // 3. The SHADING, which samples the atlas the step above just
         //    filled.

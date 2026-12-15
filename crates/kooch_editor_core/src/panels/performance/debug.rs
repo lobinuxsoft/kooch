@@ -138,6 +138,18 @@ pub(super) fn debug_controls(
              No albedo and no direct light, so only the GI is judged.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::AmbientOcclusion {
+        ui.label(
+            egui::RichText::new("short-range occlusion · white open, black hidden")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "What the screen-space occlusion takes from the indirect light: creases, the foot of \
+             a slope, a body's contact with the ground. Never the sun, which the shadows already \
+             occlude. Needs ao_enabled; white everywhere while it is off.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::GiRays {
         ui.label(
             egui::RichText::new(

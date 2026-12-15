@@ -55,6 +55,9 @@ pub struct GpuLights {
     /// The GI irradiance the shading reads (#2150), or a 1×1 zero.
     gi: Option<wgpu::TextureView>,
     dummy_gi: wgpu::TextureView,
+    /// The short-range occlusion per render pixel (#2162); a 1×1 zero, "open", while it is off.
+    ao: Option<wgpu::TextureView>,
+    dummy_ao: wgpu::TextureView,
     /// The cube array currently bound, or `None` while the dummy is.
     shadow_cubes: Option<wgpu::TextureView>,
     /// The froxel grid (#780), owned here: its buffers are bindings in this group and its input is
@@ -140,6 +143,14 @@ impl GpuLights {
         self.rebuild_bind_group(device);
     }
 
+    pub fn bind_ao(&mut self, device: &wgpu::Device, ao: Option<&wgpu::TextureView>) {
+        if self.ao.as_ref() == ao {
+            return;
+        }
+        self.ao = ao.cloned();
+        self.rebuild_bind_group(device);
+    }
+
     /// Rebuilds the bind group in one place, so growth and atlas binding agree on what is bound.
     fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
         self.bind_group = create_bind_group(
@@ -169,6 +180,7 @@ impl GpuLights {
                 lamps: self.page_lamps.as_ref().unwrap_or(&self.light_buffer),
             },
             self.gi.as_ref().unwrap_or(&self.dummy_gi),
+            self.ao.as_ref().unwrap_or(&self.dummy_ao),
         );
     }
 
@@ -439,6 +451,7 @@ fn create_bind_group(
     clusters: &GpuClusters,
     pages: PageBinding<'_>,
     gi: &wgpu::TextureView,
+    ao: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("inti_lights_bg"),
@@ -508,6 +521,10 @@ fn create_bind_group(
                 binding: 15,
                 resource: wgpu::BindingResource::TextureView(gi),
             },
+            wgpu::BindGroupEntry {
+                binding: 16,
+                resource: wgpu::BindingResource::TextureView(ao),
+            },
         ],
     })
 }
@@ -541,11 +558,16 @@ fn create_dummy_page_atlas(
     })
 }
 
-/// A 1×1 zero bound while the GI is off: zero coverage reads as the sky.
-fn create_dummy_gi(device: &wgpu::Device) -> wgpu::TextureView {
+/// A 1×1 zero bound while the GI or the occlusion is off: zero coverage reads as the sky, zero
+/// occlusion as open.
+fn create_dummy(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
-            label: Some("inti_dummy_gi"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: 1,
                 height: 1,
@@ -554,7 +576,7 @@ fn create_dummy_gi(device: &wgpu::Device) -> wgpu::TextureView {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })

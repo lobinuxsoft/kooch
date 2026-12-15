@@ -1,5 +1,6 @@
 //! kooch_render — renderers for kooch.
 
+pub mod ao;
 pub mod camera_stack;
 pub mod contact_shadow;
 pub mod gi;

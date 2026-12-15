@@ -382,12 +382,14 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
 
 // Hemisphere ambient, standing in for IBL (#450) so metals are not black. Where the GI surfels
 // cover the pixel (#2150) their irradiance replaces the sky's diffuse half; specular keeps the sky,
-// which surfels do not carry. ⚠️ `n.y` is world up, meaningless across a planet.
+// which surfels do not carry. Both are occluded at short range (#2162). ⚠️ `n.y` is world up.
 fn inti_ambient(
     n: vec3<f32>,
     diffuse_color: vec3<f32>,
     f0: vec3<f32>,
     f_ab: vec2<f32>,
+    n_dot_v: f32,
+    perceptual: f32,
     frag_coord: vec2<f32>,
 ) -> vec3<f32> {
     let sky = inti_sky_ambient(n);
@@ -396,8 +398,10 @@ fn inti_ambient(
     let specular = f0 * f_ab.x + f_ab.y;
     // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
     // instead stops the halves summing to one.
-    let diffuse = inti_ambient_diffuse(n, frag_coord);
-    return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular;
+    let visibility = inti_ao_at(frag_coord);
+    let diffuse = inti_ambient_diffuse(n, frag_coord) * inti_ao_bounce(visibility, diffuse_color);
+    let occluded = inti_ao_specular(visibility, n_dot_v, perceptual);
+    return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular * occluded;
 }
 
 fn inti_sky_ambient(n: vec3<f32>) -> vec3<f32> {

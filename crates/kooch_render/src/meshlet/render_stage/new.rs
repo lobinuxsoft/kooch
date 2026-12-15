@@ -96,6 +96,8 @@ impl MeshletRenderStage {
             surfel_pass: None,
             surfel_pools: slotmap::SecondaryMap::new(),
             surfel_rays: None,
+            ao_pass: None,
+            ao_targets: slotmap::SecondaryMap::new(),
             lamp_pace: Default::default(),
             page_marking_last: None,
             page_marking_logged: Vec::new(),
@@ -472,6 +474,7 @@ impl MeshletRenderStage {
             return false;
         }
         self.surfel_pools.remove(id);
+        self.ao_targets.remove(id);
         self.views.remove(id).is_some()
     }
 

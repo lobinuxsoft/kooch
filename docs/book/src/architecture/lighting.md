@@ -1793,5 +1793,23 @@ spawn never flashes the brighter sky fallback over a shadowed area. **GI rays** 
 on screen, blue in the hardware rays' TLAS, orange the terrain's SDF, grey the sky. A surface that
 should be hit and reads grey is missing from both.
 
+### Short-range occlusion — GTAO (#2162)
+
+Surfels are centimetres to metres wide, so a crease, a step or the foot of a rock reads flat. A
+screen-space pass fills that scale: Bevy's visibility-bitmask GTAO (from XeGTAO, MIT/Apache),
+ported to world space around the eye. It runs after the GI update and before the shading, over
+the frame's own depth: a five-mip depth chain, the trace (slices × samples per side, Hilbert
+noise), then a 3×3 bilateral denoise. The texture holds occlusion, so a missing one reads open.
+
+It darkens **only the ambient**: the diffuse indirect with Jimenez's multibounce (bright albedo
+loses less), the sky's specular with Lagarde's specular occlusion. Direct light already has its
+shadows. Each camera keeps its own targets, sized to its render.
+
+`.rendersettings`, group *Ambient occlusion*: `ao_enabled` (off by default), `ao_radius` in metres,
+`ao_thickness` (how deep a sample still occludes) and `ao_quality` (Low 1×2 … Ultra 9×3). The **AO**
+debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
+first; the **GI** view multiplies it in. Not yet: bent normals, temporal accumulation, half
+resolution.
+
 What it does not do yet: nothing stops light leaking through a thin wall (#2153), and rays are not
 yet guided toward where the light comes from (#2156).

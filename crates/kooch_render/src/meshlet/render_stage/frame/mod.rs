@@ -1,6 +1,7 @@
 //! Per-frame work for [`MeshletRenderStage`]: resize, GPU mesh cache upkeep, ECS asset sync, and
 //! the cull → vbuf → deferred chain.
 
+mod ao;
 mod assets;
 pub(in crate::meshlet::render_stage) mod kept;
 mod pages;
