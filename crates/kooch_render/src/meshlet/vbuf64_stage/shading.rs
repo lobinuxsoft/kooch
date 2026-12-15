@@ -115,6 +115,7 @@ impl Vbuf64Stage {
                 (Some(s), None) => Some(s.begin(label, encoder)),
                 _ => None,
             };
+            self.albedo.clear(encoder);
             if self.compute_enabled {
                 // At a reduced rate the shading writes the upsample's
                 // own targets; at full rate it writes the screen and the
@@ -139,6 +140,7 @@ impl Vbuf64Stage {
                     depth_sample_view,
                     shade_target,
                     self.upsample.id_view(),
+                    self.albedo.view(),
                     meshlet_bg,
                     cull,
                     scene,
