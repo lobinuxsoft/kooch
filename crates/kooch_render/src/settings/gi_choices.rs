@@ -141,3 +141,14 @@ pub(super) const GI_RAY_REACH_RANGE: kooch_ecs::reflect::FieldRange =
         max: 50.0,
         step: 0.5,
     };
+
+pub(super) fn default_gi_field_reach() -> f32 {
+    crate::gi::GiSettings::default().field_reach
+}
+
+pub(super) const GI_FIELD_REACH_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 8.0,
+        max: 256.0,
+        step: 8.0,
+    };

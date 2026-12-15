@@ -5,6 +5,7 @@
 mod audit;
 mod budget;
 mod buffers;
+mod field_fill;
 mod frame;
 mod groups;
 mod layout;
@@ -20,5 +21,6 @@ mod tables;
 
 #[cfg(test)]
 pub(crate) use audit::Audit;
+pub(crate) use field_fill::FieldFill;
 pub(crate) use frame::Inputs;
 pub(crate) use run::Runtime;

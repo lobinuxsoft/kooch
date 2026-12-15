@@ -5,6 +5,7 @@
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
 mod bodies;
+mod gi_field;
 mod pace;
 mod ray;
 mod stack;
@@ -115,6 +116,8 @@ pub struct PlanetTerrain {
     pub(crate) roster: Roster,
     /// Selection, generation and meshing, all on the GPU (#2076).
     pub(crate) runtime: Option<Runtime>,
+    /// The GI field's fill (#2158), started with the runtime.
+    field_fill: Option<crate::runtime::FieldFill>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
     /// The scene epoch last seen; a new one restarts the runtime at its first size (#2078).
@@ -167,6 +170,9 @@ pub fn sync_planets(resources: &mut Resources) {
     // in it, and a runtime outliving it allocates over a wiped region.
     if (found.is_empty() || renewed) && state.runtime.take().is_some() {
         tracing::debug!(target: "kooch_terrain", renewed, "the runtime and its region are released");
+        // The cascades hold the old tree's ground, and nothing refills them until a runtime runs.
+        state.field_fill = None;
+        resources.remove::<kooch_render::gi::GiField>();
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
@@ -263,6 +269,17 @@ pub fn sync_planets(resources: &mut Resources) {
             renderers: renderers(&placed, &found),
         };
         busy = runtime.frame(&device, &queue, &mut meshes, inputs);
+        if let Some(&eye) = viewers.first() {
+            gi_field::fill(
+                resources,
+                &device,
+                &queue,
+                runtime,
+                &mut state.field_fill,
+                origin.offset(),
+                eye,
+            );
+        }
         meshes.set_moved_list(runtime.moved().cloned());
         meshes.set_payload(Some(runtime.payload().clone()));
         meshes.set_field(Some(runtime.field()));

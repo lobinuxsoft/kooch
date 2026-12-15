@@ -3,11 +3,13 @@
 use super::super::SurfelPool;
 use super::{FILTER, SurfelView};
 
-/// One small buffer and a one-texel atlas, bound where a scene has no terrain or no materials: a
-/// binding holds at least one record.
+/// One small zeroed buffer and a one-texel volume, bound where a scene has no terrain field or no
+/// materials: a binding holds at least one record, and a zeroed field uniform counts no cascades.
+/// The sampler wraps, as the field's cascades are addressed by absolute texel.
 pub(super) struct Blank {
     buffer: wgpu::Buffer,
     atlas: wgpu::TextureView,
+    sampler: wgpu::Sampler,
 }
 
 impl Blank {
@@ -15,8 +17,17 @@ impl Blank {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi_surfels_blank"),
             size: 256,
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gi_field_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
         let atlas = device
             .create_texture(&wgpu::TextureDescriptor {
@@ -34,7 +45,11 @@ impl Blank {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
-        Self { buffer, atlas }
+        Self {
+            buffer,
+            atlas,
+            sampler,
+        }
     }
 }
 
@@ -93,21 +108,32 @@ pub(super) fn bind(
             resource: rays.tlas.as_binding(),
         });
     }
+    entries.extend([
+        wgpu::BindGroupEntry {
+            binding: 30,
+            resource: wgpu::BindingResource::TextureView(view.albedo),
+        },
+        buffer(31, &pool.albedo),
+    ]);
     entries.push(buffer(20, view.materials.unwrap_or(&blank.buffer)));
     let terrain = view.terrain;
     entries.extend([
-        buffer(21, terrain.map_or(&blank.buffer, |t| &t.nodes)),
-        buffer(22, terrain.map_or(&blank.buffer, |t| &t.planets)),
-        buffer(23, terrain.map_or(&blank.buffer, |t| &t.levels)),
-        buffer(24, terrain.map_or(&blank.buffer, |t| &t.held)),
-        buffer(25, terrain.map_or(&blank.buffer, |t| &t.templates)),
+        buffer(21, terrain.map_or(&blank.buffer, |t| &t.planets)),
+        buffer(22, terrain.map_or(&blank.buffer, |t| &t.levels)),
+        buffer(23, terrain.map_or(&blank.buffer, |t| &t.templates)),
+        buffer(24, view.field.map_or(&blank.buffer, |f| f.uniform())),
         wgpu::BindGroupEntry {
-            binding: 26,
-            resource: wgpu::BindingResource::TextureView(
-                terrain.map_or(&blank.atlas, |t| &t.atlas),
-            ),
+            binding: 29,
+            resource: wgpu::BindingResource::Sampler(&blank.sampler),
         },
     ]);
+    for (i, binding) in (25..29).enumerate() {
+        let cascade = view.field.and_then(|f| f.view(i)).unwrap_or(&blank.atlas);
+        entries.push(wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(cascade),
+        });
+    }
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("gi_surfels"),
         layout,
@@ -238,16 +264,44 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             count: None,
         });
     }
-    // The materials and the terrain's octree and atlas, on either provider (#2155).
-    entries.extend((20..=25).map(read_only));
+    // Each pixel's albedo and what the surfels learnt of it (#2158).
     entries.push(wgpu::BindGroupLayoutEntry {
-        binding: 26,
+        binding: 30,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    });
+    entries.push(storage(31));
+    // The materials, the terrain's planets and its field's cascades, on either provider (#2158).
+    entries.extend((20..=23).map(read_only));
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 24,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
+    entries.extend((25..29).map(|binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },
+        count: None,
+    }));
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 29,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     });
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -36,18 +36,12 @@ impl TerrainPayload {
     }
 }
 
-/// The terrain's octree and SDF atlas, which the GI rays march off screen (#2155): the geometry the
-/// meshlets are cut from, so a ray needs no acceleration structure of its own.
+/// The terrain's planets, as the GI rays colour a hit on its field (#2158): which planet's ground
+/// it is and that planet's material.
 #[derive(Clone, Debug)]
 pub struct TerrainField {
-    pub nodes: wgpu::Buffer,
     pub planets: wgpu::Buffer,
     pub levels: wgpu::Buffer,
-    /// Each planet's roots: `Held.roots` is their brood.
-    pub held: wgpu::Buffer,
     /// The instance rows the terrain's rows copy, for their material.
     pub templates: wgpu::Buffer,
-    pub atlas: wgpu::TextureView,
-    /// Tiles along x and y; a slot is laid out x fastest.
-    pub tiles: [u32; 2],
 }

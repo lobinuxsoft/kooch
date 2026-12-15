@@ -121,6 +121,10 @@ const STATE_RAYS: u32 = 7u;
 // Last frame's gathered irradiance and this frame's, rgb the light and a its distance from the eye.
 @group(0) @binding(17) var history_in: texture_2d<f32>;
 @group(0) @binding(18) var history_out: texture_storage_2d<rgba16float, write>;
+// Each pixel's shaded base colour this frame, alpha 0 where none was written (#2158).
+@group(0) @binding(30) var albedo_tex: texture_2d<f32>;
+// What each slot learnt of the albedo under it, `pack4x8unorm`, alpha 0 while it knows nothing.
+@group(0) @binding(31) var<storage, read_write> surfel_albedo: array<u32>;
 
 fn capacity() -> u32 {
     return surfels.size.w;
@@ -193,6 +197,12 @@ fn level_continuous(p: vec3<f32>) -> f32 {
     let dist = distance(p, surfels.eye.xyz);
     let want = surfels.tune.x * surfels.eye.w * dist * (1.0 + dist / SURFEL_GROWTH);
     return log2(max(want / SURFEL_MIN_RADIUS, 1.0));
+}
+
+// Past here a surfel would need more than twice the top level's radius to cover its pixels: no
+// count of them covers the view, so the far layer lights it (#2153) and none spawn (#2158).
+fn beyond_reach(p: vec3<f32>) -> bool {
+    return level_continuous(p) >= f32(SURFEL_LEVELS);
 }
 
 fn level_of(p: vec3<f32>) -> u32 {
@@ -269,6 +279,7 @@ fn row_at(pixel: vec2<u32>) -> u32 {
 fn anchor_to(slot: u32, row: u32, world: vec3<f32>, n: vec3<f32>) {
     if row == SURFEL_NO_KEY {
         anchor[slot * 2u] = vec4<u32>(0u, 0u, 0u, SURFEL_NO_KEY);
+        anchor[slot * 2u + 1u] = vec4<u32>(0u);
         return;
     }
     let m = instances[row].transform;
@@ -376,7 +387,8 @@ fn recycle_odds(p: vec4<f32>, m: vec4<u32>, alive: u32) -> f32 {
 }
 
 // Per alive surfel: recycled to the dead stack, or resized to its level, moved to the next list and
-// counted into the cells it touches.
+// counted into the cells it touches. Past the surfels' reach a slot only holds the pool back from
+// the near field, so it goes back at once; a spawn rewrites every buffer the slot owns.
 @compute @workgroup_size(SURFEL_GROUP)
 fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let alive = u32(atomicLoad(&state[STATE_COUNT]));
@@ -390,8 +402,12 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let held = anchored(slot, p, n, &n);
     p = vec4<f32>(held.xyz, p.w);
     m.x = oct_pack(n);
-    if held.w == 0.0 || hash01(slot * 7919u + surfels.life.x * 104729u) < recycle_odds(p, m, alive) {
+    let odds = recycle_odds(p, m, alive);
+    if held.w == 0.0 || beyond_reach(p.xyz) || hash01(slot * 7919u + surfels.life.x * 104729u) < odds {
         surfel_meta[slot] = vec4<u32>(0u);
+        surfel_albedo[slot] = 0u;
+        anchor[slot * 2u] = vec4<u32>(0u, 0u, 0u, SURFEL_NO_KEY);
+        anchor[slot * 2u + 1u] = vec4<u32>(0u);
         let top = atomicAdd(&state[STATE_DEAD], 1);
         if top >= 0 && u32(top) < capacity() {
             lists[dead_base() + u32(top)] = slot;
