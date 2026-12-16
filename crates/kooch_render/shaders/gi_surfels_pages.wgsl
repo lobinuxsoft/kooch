@@ -24,6 +24,20 @@ fn gi_page_read(p: vec3<f32>, basis: mat3x3<f32>) -> vec3<f32> {
     let side = gi_pages.space.z;
     let page_texels = gi_pages.pool.w;
     var level = sun_level(sun_reach(p, gi_pages.eye.xyz), base, side);
+    // As inti: jump by `cs_lod_offsets`' hint to the first readable level; the walk stays for stale
+    // hints. Without it every march step climbed the empty fine levels (#2169).
+    let floor_cell = sun_cell(p, gi_pages.eye.xyz, basis, base, side, level);
+    let floor_page = gi_pages.views.x * gi_pages.views.y
+        + gi_pages.space.w * gi_pages.space.x
+        + level * side * side
+        + floor_cell.y * side
+        + floor_cell.x;
+    if floor_page < gi_pages.pool.x {
+        let hint = gi_page_slots[floor_page * PAGE_READ + PAGE_LOD];
+        if hint != PAGE_NO_LOD && level + hint < gi_pages.chain.x {
+            level = level + hint;
+        }
+    }
     for (; level < gi_pages.chain.x; level = level + 1u) {
         let along = dot(p - gi_pages.eye.xyz, basis[2])
             + sun_drift(gi_pages.eye.xyz, basis, base, side, level);
