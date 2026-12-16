@@ -1,6 +1,6 @@
 // Temporal accumulation of the occlusion (#2162): last frame's result, reprojected through last
-// frame's camera, blended with this one's. A texel whose distance changed is a new surface, so it
-// starts over instead of ghosting.
+// frame's camera, clamped to this frame's neighbourhood and blended with this one's. A texel whose
+// distance changed is a new surface, so it starts over instead of ghosting.
 
 @group(0) @binding(0) var<uniform> ao: AoFrame;
 @group(0) @binding(1) var depth_mips: texture_2d<f32>;
@@ -14,7 +14,7 @@ const AO_TEMPORAL_BLEND: f32 = 0.1;
 // How far, as a fraction of the distance, a reprojected texel may move and stay the same surface.
 const AO_TEMPORAL_TOLERANCE: f32 = 0.02;
 
-fn ao_reprojected(world: vec3<f32>, now: f32) -> f32 {
+fn ao_reprojected(world: vec3<f32>, now: f32, span: vec2<f32>) -> f32 {
     if !(ao.history.x > 0.5) {
         return now;
     }
@@ -32,7 +32,21 @@ fn ao_reprojected(world: vec3<f32>, now: f32) -> f32 {
     if !(abs(past.g - expected) < AO_TEMPORAL_TOLERANCE * expected + 0.01) {
         return now;
     }
-    return mix(past.r, now, AO_TEMPORAL_BLEND);
+    return mix(clamp(past.r, span.x, span.y), now, AO_TEMPORAL_BLEND);
+}
+
+// This frame's occlusion range around `pixel`: a static floor keeps its distance when the occluder
+// over it leaves, so only the neighbourhood tells its history went stale (#2168).
+fn ao_span(pixel: vec2<i32>) -> vec2<f32> {
+    let last = vec2<i32>(ao.size.xy) - 1;
+    var span = vec2<f32>(1.0, 0.0);
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let v = textureLoad(current, clamp(pixel + vec2<i32>(x, y), vec2<i32>(0), last), 0).r;
+            span = vec2<f32>(min(span.x, v), max(span.y, v));
+        }
+    }
+    return span;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -48,6 +62,6 @@ fn ao_temporal(@builtin(global_invocation_id) global_id: vec3<u32>) {
     }
     let rel = ao_position(ao, (vec2<f32>(pixel) + 0.5) * ao.size.zw, depth);
     let now = textureLoad(current, pixel, 0).r;
-    let blended = ao_reprojected(rel + ao.eye.xyz, now);
+    let blended = ao_reprojected(rel + ao.eye.xyz, now, ao_span(pixel));
     textureStore(history_out, pixel, vec4<f32>(blended, length(rel), 0.0, 0.0));
 }
