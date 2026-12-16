@@ -696,7 +696,8 @@ branch on a single `u32`. `Off` is the production path.
 
 Both viewports share one mode. The Edit View has its own picker in the
 bottom-right corner (lit while a view other than `Off` is on), and with the
-pointer over either viewport the function keys switch it (#2165):
+pointer over either viewport, or while it has the input (Play with the
+cursor captured), the function keys switch it (#2165):
 
 | Key | View | Key | View |
 |---|---|---|---|

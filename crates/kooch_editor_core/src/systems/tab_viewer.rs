@@ -286,6 +286,7 @@ impl<'a> TabViewer for EditorTabViewer<'a> {
                 crate::shortcuts::debug_view(
                     ui,
                     viewport,
+                    *self.input_owner == crate::input_focus::InputOwner::Game,
                     self.meshlet_debug_mode,
                     self.meshlet_debug_caps,
                 );
@@ -313,6 +314,7 @@ impl<'a> TabViewer for EditorTabViewer<'a> {
                 crate::shortcuts::debug_view(
                     ui,
                     viewport,
+                    *self.input_owner == crate::input_focus::InputOwner::ViewCamera,
                     self.meshlet_debug_mode,
                     self.meshlet_debug_caps,
                 );

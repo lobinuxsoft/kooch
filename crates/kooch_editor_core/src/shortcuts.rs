@@ -212,15 +212,16 @@ pub(crate) const DEBUG_KEYS: [(egui::Key, MeshletDebugMode); 10] = [
 ];
 const DEBUG_CYCLE: egui::Key = egui::Key::F12;
 
-/// Switches the debug view on a function key, heard only over `viewport` and never while a field
-/// is being typed in.
+/// Switches the debug view on a function key, heard over `viewport` or while its panel `owns` the
+/// input — in Play the captured cursor is over nothing — and never while a field is typed in.
 pub(crate) fn debug_view(
     ui: &egui::Ui,
     viewport: egui::Rect,
+    owns: bool,
     mode: &mut MeshletDebugMode,
     caps: MeshletDebugCaps,
 ) {
-    if ui.ctx().text_edit_focused() || !ui.rect_contains_pointer(viewport) {
+    if ui.ctx().text_edit_focused() || !(owns || ui.rect_contains_pointer(viewport)) {
         return;
     }
     let offered = MeshletDebugMode::all_available_with_caps(&caps);
