@@ -282,6 +282,13 @@ impl<'a> TabViewer for EditorTabViewer<'a> {
                 self.clipboard_has_entities,
             ),
             EditorTab::Game => {
+                let viewport = ui.available_rect_before_wrap();
+                crate::shortcuts::debug_view(
+                    ui,
+                    viewport,
+                    self.meshlet_debug_mode,
+                    self.meshlet_debug_caps,
+                );
                 *self.game_clicked |= draw_game_content(
                     ui,
                     self.game_texture_id,
@@ -301,27 +308,42 @@ impl<'a> TabViewer for EditorTabViewer<'a> {
                     self.hud_visibility,
                 )
             }
-            EditorTab::View => draw_view_content(
-                ui,
-                *self.input_owner == crate::input_focus::InputOwner::ViewCamera,
-                self.viewport_texture_id,
-                self.viewport_request,
-                self.viewport_input,
-                self.editor_camera_controller,
-                self.handle_mode,
-                self.handle_offers,
-                self.rotation_display_mode,
-                self.snap_settings,
-                self.selection_has_transform,
-                self.gizmo_visibility,
-                self.gizmo_groups,
-                self.physics_debug,
-                self.actions,
-                self.editor_camera_rotation,
-                self.element_mode,
-                self.editing_a_block,
-                self.editing_a_spline,
-            ),
+            EditorTab::View => {
+                let viewport = ui.available_rect_before_wrap();
+                crate::shortcuts::debug_view(
+                    ui,
+                    viewport,
+                    self.meshlet_debug_mode,
+                    self.meshlet_debug_caps,
+                );
+                draw_view_content(
+                    ui,
+                    *self.input_owner == crate::input_focus::InputOwner::ViewCamera,
+                    self.viewport_texture_id,
+                    self.viewport_request,
+                    self.viewport_input,
+                    self.editor_camera_controller,
+                    self.handle_mode,
+                    self.handle_offers,
+                    self.rotation_display_mode,
+                    self.snap_settings,
+                    self.selection_has_transform,
+                    self.gizmo_visibility,
+                    self.gizmo_groups,
+                    self.physics_debug,
+                    self.actions,
+                    self.editor_camera_rotation,
+                    self.element_mode,
+                    self.editing_a_block,
+                    self.editing_a_spline,
+                );
+                crate::panels::view::debug_picker::draw(
+                    ui,
+                    viewport,
+                    self.meshlet_debug_mode,
+                    self.meshlet_debug_caps,
+                );
+            }
             EditorTab::Console => {
                 crate::panels::console::draw_console(ui, focused, self.log_buffer, self.console)
             }

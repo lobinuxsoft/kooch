@@ -1,6 +1,7 @@
 //! The editing chords, and who gets to hear them.
 
 use kooch_ecs::entity::Entity;
+use kooch_render::meshlet::{MeshletDebugCaps, MeshletDebugMode};
 
 use crate::actions::EditorAction;
 use crate::history::Document;
@@ -193,6 +194,58 @@ fn pressed(chord: EditChord, input: &egui::InputState) -> bool {
         }
         _ => command && input.key_pressed(chord.key()),
     }
+}
+
+/// The debug views a function key picks while the pointer is over a viewport (#2165); F12 walks
+/// every view the device offers.
+pub(crate) const DEBUG_KEYS: [(egui::Key, MeshletDebugMode); 10] = [
+    (egui::Key::F1, MeshletDebugMode::Off),
+    (egui::Key::F2, MeshletDebugMode::WireframeOver),
+    (egui::Key::F3, MeshletDebugMode::Surfels),
+    (egui::Key::F4, MeshletDebugMode::GiIrradiance),
+    (egui::Key::F5, MeshletDebugMode::GiIndirect),
+    (egui::Key::F6, MeshletDebugMode::GiRays),
+    (egui::Key::F7, MeshletDebugMode::GiSurfelAge),
+    (egui::Key::F8, MeshletDebugMode::AmbientOcclusion),
+    (egui::Key::F9, MeshletDebugMode::VirtualPages),
+    (egui::Key::F10, MeshletDebugMode::Normals),
+];
+const DEBUG_CYCLE: egui::Key = egui::Key::F12;
+
+/// Switches the debug view on a function key, heard only over `viewport` and never while a field
+/// is being typed in.
+pub(crate) fn debug_view(
+    ui: &egui::Ui,
+    viewport: egui::Rect,
+    mode: &mut MeshletDebugMode,
+    caps: MeshletDebugCaps,
+) {
+    if ui.ctx().text_edit_focused() || !ui.rect_contains_pointer(viewport) {
+        return;
+    }
+    let offered = MeshletDebugMode::all_available_with_caps(&caps);
+    let picked = ui.input(|i| {
+        if i.key_pressed(DEBUG_CYCLE) {
+            let at = offered.iter().position(|m| m == mode).map_or(0, |p| p + 1);
+            return offered.get(at % offered.len().max(1)).copied();
+        }
+        DEBUG_KEYS
+            .iter()
+            .find(|(key, _)| i.key_pressed(*key))
+            .map(|(_, m)| *m)
+            .filter(|m| offered.contains(m))
+    });
+    if let Some(picked) = picked {
+        *mode = picked;
+    }
+}
+
+/// The key that picks `mode`, for the selector's hover text.
+pub(crate) fn debug_key(mode: MeshletDebugMode) -> Option<&'static str> {
+    DEBUG_KEYS
+        .iter()
+        .find(|(_, m)| *m == mode)
+        .map(|(key, _)| key.name())
 }
 
 #[cfg(test)]

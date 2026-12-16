@@ -434,7 +434,8 @@ this" look identical in a shaded frame and have different fixes.
 
 - **Shadow cascades** — Bevy's flat per-cascade hue, dimmed by
   `inti_sample_cascade`, *the same call the shading pass makes*. Magenta:
-  nothing casts. Black: inside no cascade volume.
+  nothing casts. Black: inside no cascade volume. Retired from the selector
+  with the VSM pages (#2165).
 - **Contact shadows** — red: the march hit on its first step, which is
   the surface occluding itself. Green: a real occluder. Blue: the ray was
   under two pixels long. Grey: marched and found nothing.
