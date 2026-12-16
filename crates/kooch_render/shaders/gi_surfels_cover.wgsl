@@ -141,6 +141,8 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
 }
 
 var<workgroup> spawn_key: array<atomic<u32>, 4>;
+// The tile's covered light, summed down to [0], for the pixels no surfel reaches yet (#2168).
+var<workgroup> tile_lit: array<vec4<f32>, 256>;
 
 @compute @workgroup_size(16, 16, 1)
 fn gi_cover(
@@ -159,12 +161,15 @@ fn gi_cover(
     var n = vec3<f32>(0.0, 1.0, 0.0);
     var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
-    if all(pixel < surfels.size.xy) {
+    let inside = all(pixel < surfels.size.xy);
+    var reached = false;
+    var out = vec4<f32>(0.0);
+    var history = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    if inside {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
-        var out = vec4<f32>(0.0);
-        var history = vec4<f32>(0.0, 0.0, 0.0, -1.0);
         // Reversed-Z: zero is the sky, which neither reads nor spawns.
         if depth > 0.0 && !beyond_reach(world_at(pixel, depth)) {
+            reached = true;
             world = world_at(pixel, depth);
             n = depth_normal(pixel, world);
             g = gather(world, n, true);
@@ -185,10 +190,27 @@ fn gi_cover(
                 atomicMin(&spawn_key[subtile], key);
             }
         }
+    }
+    tile_lit[lane] = select(vec4<f32>(0.0), vec4<f32>(out.rgb, 1.0), out.a > 0.0);
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {
+        if lane < s {
+            tile_lit[lane] = tile_lit[lane + s] + tile_lit[lane];
+        }
+        workgroupBarrier();
+    }
+    let tile = tile_lit[0];
+    // Uncovered floor takes its tile's light: the sky is far brighter than a shadow, so falling
+    // back to it painted a bright trail wherever the camera revealed ground (#2168).
+    if reached && out.a == 0.0 && tile.w > 0.0 {
+        let fill = tile.rgb / tile.w;
+        out = vec4<f32>(fill, 1.0);
+        history = vec4<f32>(fill, distance(world, surfels.eye.xyz));
+    }
+    if inside {
         textureStore(irradiance_out, vec2<i32>(pixel), out);
         textureStore(history_out, vec2<i32>(pixel), history);
     }
-    workgroupBarrier();
     if key == SURFEL_NO_KEY || key != atomicLoad(&spawn_key[subtile]) {
         return;
     }
@@ -223,12 +245,15 @@ fn gi_cover(
         radial[depth_base(slot) + i] = vec4<f32>(0.0);
     }
     // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
-    // Without neighbours, the sky the shading would show there, never black.
+    // Without neighbours, the tile's light; the sky only when the whole tile is uncovered.
     var seeded = 0u;
     var e = sky_radiance(n);
     if g.weight > 0.0 {
         e = g.light / g.weight;
         seeded = 2u;
+    } else if tile.w > 0.0 {
+        e = tile.rgb / tile.w;
+        seeded = 1u;
     }
     let base = slot * 3u;
     sh[base] = sh_pack(vec4<f32>(e.r, 0.5 * e.r * n));

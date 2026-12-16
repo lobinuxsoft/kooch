@@ -1792,12 +1792,14 @@ in. The fragment shading path writes none, and falls back the same way.
 white dot at a centre, magenta where none reaches yet and grey past the surfels' reach: where a
 surfel would need more than twice the top level's 1.6 km radius to cover its pixels, as a planet seen
 from orbit, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
-receives before the blur, magenta where it falls back to the sky. In both, the bar across the top is
+receives before the blur, magenta where it falls back to the sky. A pixel no surfel reaches takes
+the mean light of the covered pixels in its 16×16 tile, and a surfel born there starts from it; only
+a tile with none falls back to the sky, which in a shadow is far brighter (#2168). In both, the bar across the top is
 the **ledger**: green while alive plus dead equals the capacity, red if a slot was lost or handed out
 twice, orange beyond the fill if a cell's list overflowed.
 
 **GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
-light wherever one reaches, the sky's ambient where none does, exposed like the frame, without albedo
+light wherever one reaches, its tile's or else the sky's ambient where none does, exposed like the frame, without albedo
 or direct light. A newborn starts from its neighbours' light, or the sky's when it has none, and
 fades in. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: blue
 in the hardware rays' TLAS, orange the terrain's SDF where the sun reaches it, dark red where it does not, grey the sky. A surface that
