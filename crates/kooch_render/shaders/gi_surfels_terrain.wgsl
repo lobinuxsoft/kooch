@@ -195,9 +195,28 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
     return miss;
 }
 
-// The sun on `p`, as far as the terrain is concerned.
+// The sun on `p`: the planet's bulk, the shadow pages, else the terrain march.
 fn terrain_sunlit(p: vec3<f32>) -> bool {
+    if !planet_sunlit(p) {
+        return false;
+    }
+    // The screen's own shadow first, which sees every caster; the march where no page covers.
+    let paged = gi_page_sun(p);
+    if paged >= 0.0 {
+        return paged > 0.5;
+    }
     return terrain_trace(p, -surfels.sun.xyz, surfels.hardware.y, TERRAIN_SHADOW_STEPS).t < 0.0;
+}
+
+// Whether the planet's bulk, which no march reaches, hides the sun: the line toward it passes
+// through the body. Without it a night-side face turned down at the sun was lit (#2166).
+fn planet_sunlit(p: vec3<f32>) -> bool {
+    if !(surfels.body.w > 0.0) {
+        return true;
+    }
+    let oc = p - surfels.body.xyz;
+    let b = dot(oc, -surfels.sun.xyz);
+    return b >= 0.0 || dot(oc, oc) - b * b > surfels.body.w * surfels.body.w;
 }
 
 // Whether the sun reaches a terrain hit: the surface faces it and no terrain on the way blocks it.
@@ -242,16 +261,6 @@ fn drawn_pixel(p: vec3<f32>) -> vec2<i32> {
     return vec2<i32>(pixel);
 }
 
-// The shading's own radiance when `p` is the surface drawn under it.
-fn drawn_at(p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
-    let pixel = drawn_pixel(p);
-    if pixel.x < 0 {
-        return vec4<f32>(0.0);
-    }
-    let depth = textureLoad(depth_tex, pixel, 0);
-    return vec4<f32>(radiance_at(world_at(vec2<u32>(pixel), depth), dir), 1.0);
-}
-
 // The colour drawn under surfel `slot` this frame, blended into what it learnt: an off-screen hit
 // near it then bounces what the material really drew, not its flat base colour (#2158).
 fn learn_albedo(slot: u32, p: vec3<f32>) {
@@ -268,13 +277,10 @@ fn learn_albedo(slot: u32, p: vec3<f32>) {
     surfel_albedo[slot] = pack4x8unorm(vec4<f32>(rgb, 1.0));
 }
 
-// An off-screen hit, lit by the surfels there (the bounce) and the sun when `sunlit` says it
-// reaches, times the albedo those surfels learnt, else `albedo`, the material's own.
+// A ray's hit, lit by the surfels there (the bounce) and the sun when `sunlit` says it reaches,
+// times the albedo those surfels learnt, else `albedo`, the material's own. Never the drawn frame:
+// a hit's light must not change as it enters or leaves the screen (#2166).
 fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, sunlit: bool) -> vec3<f32> {
-    let drawn = drawn_at(p, dir);
-    if drawn.w > 0.0 {
-        return drawn.rgb;
-    }
     var n = n_in;
     // A degenerate normal reads as facing the ray, like a back face.
     if !(dot(n, dir) < 0.0) {

@@ -437,12 +437,6 @@ impl Vbuf64Stage {
         self.shading_rate
     }
 
-    /// The frame's linear radiance, cleared by the raster and drawn by the shading: what the GI's
-    /// rays read after it (#2151).
-    pub(crate) fn radiance_view(&self) -> &wgpu::TextureView {
-        self.tonemap.hdr_view()
-    }
-
     /// Each pixel's shaded base colour this frame, alpha 0 where none was written.
     pub(crate) fn albedo_view(&self) -> &wgpu::TextureView {
         self.albedo.view()

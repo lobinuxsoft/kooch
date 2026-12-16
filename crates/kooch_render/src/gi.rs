@@ -1,7 +1,7 @@
 //! Global illumination by surfels, after EA SEED's GIBS (#450) as Wicked Engine builds it: a pool
 //! kept in a world-space grid of cascaded levels and spawned from the visibility buffer's depth
-//! (#2149), lit by rays through the depth that read the frame's radiance (#2151), gathered per pixel
-//! into the irradiance the shading's ambient reads (#2150).
+//! (#2149), lit by world rays from every surfel after webgiya, guided and occluded by each surfel's
+//! radial depth (#2166), gathered per pixel into the irradiance the shading's ambient reads (#2150).
 
 mod field;
 mod pass;
@@ -11,7 +11,7 @@ mod rays;
 pub use field::{
     FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
 };
-pub use pass::{HardwareRays, SurfelPaint, SurfelPass, SurfelView};
+pub use pass::{HardwareRays, SurfelPages, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
 
@@ -32,8 +32,6 @@ pub struct GiSettings {
     pub rays: u32,
     /// Rays all surfels may shoot a frame beyond `rays`, spent where their light disagrees.
     pub ray_budget: u32,
-    /// How far a ray marches through the depth, in metres, before it reads the sky.
-    pub ray_reach: f32,
     /// Which rays: [`RAYS_AUTO`], [`RAYS_SCREEN`] or [`RAYS_HARDWARE`].
     pub ray_provider: u32,
     /// How far a hardware ray looks for a hit off screen, in metres.
@@ -42,9 +40,9 @@ pub struct GiSettings {
     pub field_reach: f32,
 }
 
-/// Hardware rays where the device has them, the screen's otherwise.
+/// Hardware rays where the device has them, the terrain field's only otherwise.
 pub const RAYS_AUTO: u32 = 0;
-/// Rays marched through the depth buffer only; off screen they read the sky.
+/// Rays against the terrain's field only: meshes are invisible to them.
 pub const RAYS_SCREEN: u32 = 1;
 /// Hardware ray queries for what leaves the screen (#2152); the screen's without the feature.
 pub const RAYS_HARDWARE: u32 = 2;
@@ -58,7 +56,6 @@ impl Default for GiSettings {
             surfel_spacing: 0.5,
             rays: 4,
             ray_budget: 131_072,
-            ray_reach: 10.0,
             ray_provider: RAYS_AUTO,
             hardware_reach: 500.0,
             field_reach: 32.0,

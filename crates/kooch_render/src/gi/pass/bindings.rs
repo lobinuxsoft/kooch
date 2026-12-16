@@ -9,6 +9,8 @@ use super::{FILTER, SurfelView};
 pub(super) struct Blank {
     buffer: wgpu::Buffer,
     atlas: wgpu::TextureView,
+    /// Bound for the shadow pages while a camera has none.
+    pages: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
 
@@ -45,9 +47,29 @@ impl Blank {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
+        let pages = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("gi_surfels_blank_pages"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
         Self {
             buffer,
             atlas,
+            pages,
             sampler,
         }
     }
@@ -77,10 +99,7 @@ pub(super) fn bind(
             binding: 9,
             resource: wgpu::BindingResource::TextureView(view.color),
         },
-        wgpu::BindGroupEntry {
-            binding: 10,
-            resource: wgpu::BindingResource::TextureView(view.radiance),
-        },
+        buffer(10, &pool.guiding),
         wgpu::BindGroupEntry {
             binding: 11,
             resource: wgpu::BindingResource::TextureView(&pool.raw),
@@ -114,6 +133,7 @@ pub(super) fn bind(
             resource: wgpu::BindingResource::TextureView(view.albedo),
         },
         buffer(31, &pool.albedo),
+        buffer(32, &pool.radial),
     ]);
     entries.push(buffer(20, view.materials.unwrap_or(&blank.buffer)));
     let terrain = view.terrain;
@@ -125,6 +145,24 @@ pub(super) fn bind(
         wgpu::BindGroupEntry {
             binding: 29,
             resource: wgpu::BindingResource::Sampler(&blank.sampler),
+        },
+    ]);
+    let pages = view.pages;
+    entries.extend([
+        wgpu::BindGroupEntry {
+            binding: 33,
+            resource: pages.map_or(blank.buffer.as_entire_binding(), |p| {
+                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: p.uniform,
+                    offset: p.span.0,
+                    size: std::num::NonZeroU64::new(p.span.1),
+                })
+            }),
+        },
+        buffer(34, pages.map_or(&blank.buffer, |p| p.slots)),
+        wgpu::BindGroupEntry {
+            binding: 35,
+            resource: wgpu::BindingResource::TextureView(pages.map_or(&blank.pages, |p| p.atlas)),
         },
     ]);
     for (i, binding) in (25..29).enumerate() {
@@ -199,16 +237,7 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             },
             count: None,
         },
-        wgpu::BindGroupLayoutEntry {
-            binding: 10,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
+        storage(10),
         wgpu::BindGroupLayoutEntry {
             binding: 11,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -276,6 +305,8 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
         count: None,
     });
     entries.push(storage(31));
+    // webgiya's radial depth (#2166).
+    entries.push(storage(32));
     // The materials, the terrain's planets and its field's cascades, on either provider (#2158).
     entries.extend((20..=23).map(read_only));
     entries.push(wgpu::BindGroupLayoutEntry {
@@ -304,6 +335,30 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     });
+    // The sun's shadow pages, so a hit is shadowed as the screen is (#2166).
+    entries.extend([
+        wgpu::BindGroupLayoutEntry {
+            binding: 33,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        read_only(34),
+        wgpu::BindGroupLayoutEntry {
+            binding: 35,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        },
+    ]);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_surfels"),
         entries: &entries,

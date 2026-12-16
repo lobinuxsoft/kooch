@@ -694,6 +694,28 @@ sentinel, so pixels no meshlet covered keep the sky.
 `MeshletDebugMode` is a `Resource` the editor sets per frame; the shaders
 branch on a single `u32`. `Off` is the production path.
 
+Both viewports share one mode. The Edit View has its own picker in the
+bottom-right corner (lit while a view other than `Off` is on), and with the
+pointer over either viewport, or while it has the input (Play with the
+cursor captured), the function keys switch it (#2165):
+
+| Key | View | Key | View |
+|---|---|---|---|
+| F1 | Off | F6 | GI rays |
+| F2 | Wireframe over | F7 | GI surfel age |
+| F3 | GI surfels | F8 | AO |
+| F4 | GI irradiance | F9 | Virtual shadow pages |
+| F5 | GI | F10 | Normals |
+| F12 | the next view | | |
+
+The keys are silent while a text field has focus. The table lives in
+`kooch_editor_core::shortcuts::DEBUG_KEYS`.
+
+**Retired from the selector**, discriminants kept so the shaders stay in step:
+`HiZRejected` (the R64 cull runs no Hi-Z test), `ShadowCascades`,
+`PointShadowFactor` and `PointCubeFaces` (the VSM pages replaced both
+mechanisms), and the `Fsr3*` stages.
+
 | Mode | Shows |
 |---|---|
 | `MeshletIds` / `InstanceIds` | Cluster boundaries; per-entity coverage |

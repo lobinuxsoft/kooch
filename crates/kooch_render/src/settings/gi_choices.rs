@@ -60,7 +60,7 @@ pub(super) const GI_RAY_PROVIDER_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &
         value: crate::gi::RAYS_AUTO as i64,
     },
     kooch_ecs::reflect::FieldChoice {
-        label: "Screen",
+        label: "Terrain field only",
         value: crate::gi::RAYS_SCREEN as i64,
     },
     kooch_ecs::reflect::FieldChoice {
@@ -111,10 +111,6 @@ pub(super) fn default_gi_rays() -> u32 {
     crate::gi::GiSettings::default().rays
 }
 
-pub(super) fn default_gi_ray_reach() -> f32 {
-    crate::gi::GiSettings::default().ray_reach
-}
-
 /// 🔴 Serialised into user projects, so append-only.
 pub(super) const GI_RAYS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     kooch_ecs::reflect::FieldChoice {
@@ -134,13 +130,6 @@ pub(super) const GI_RAYS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
         value: 8,
     },
 ];
-
-pub(super) const GI_RAY_REACH_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 1.0,
-        max: 50.0,
-        step: 0.5,
-    };
 
 pub(super) fn default_gi_field_reach() -> f32 {
     crate::gi::GiSettings::default().field_reach

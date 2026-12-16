@@ -7,10 +7,14 @@ use super::{GiSettings, SURFELS_RANGE, SurfelPool};
 
 const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_depth.wgsl"),
+    include_str!("../../shaders/gi_surfels_guide.wgsl"),
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
+    include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
 );
 /// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
@@ -18,10 +22,14 @@ const SOURCE: &str = concat!(
 const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_enable.wgsl"),
     include_str!("../../shaders/gi_surfels.wgsl"),
+    include_str!("../../shaders/gi_surfels_depth.wgsl"),
+    include_str!("../../shaders/gi_surfels_guide.wgsl"),
     include_str!("../../shaders/gi_surfels_cover.wgsl"),
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
+    include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
@@ -47,6 +55,10 @@ pub(super) struct SurfelFrame {
     sun: [f32; 4],
     sun_color: [f32; 4],
     hardware: [f32; 4],
+    /// The sky's up at the eye: away from the nearest body's centre, world up without one.
+    up: [f32; 4],
+    /// The nearest body: xyz its centre, w its radius, 0 without one.
+    body: [f32; 4],
 }
 
 /// Which GI debug view paints over the frame.
@@ -57,6 +69,8 @@ pub enum SurfelPaint {
     Surfels = 1,
     /// What the shading's ambient reads.
     Irradiance = 2,
+    /// Each surface by how far its surfels are through their fade-in: red newborn, green settled.
+    Age = 4,
     /// Where each pixel's rays end: screen, TLAS or sky.
     Rays = 3,
 }
@@ -67,8 +81,6 @@ pub struct SurfelView<'a> {
     pub depth: &'a wgpu::TextureView,
     /// The frame's final colour, which the debug view paints over.
     pub color: &'a wgpu::TextureView,
-    /// The frame's linear radiance, which the rays read once the shading has drawn it.
-    pub radiance: &'a wgpu::TextureView,
     /// Each pixel's shaded base colour, which the surfels learn their albedo from (#2158).
     pub albedo: &'a wgpu::TextureView,
     /// The R64 visibility buffer, its visible meshlets and the scene's instance rows: what a
@@ -86,9 +98,13 @@ pub struct SurfelView<'a> {
     /// The scene epoch and the floating origin: either moving invalidates every position.
     pub world: (u32, DVec3),
     pub paint: SurfelPaint,
+    /// What a missed ray sees, as `inti_ambient` lights it.
+    pub ambient: kooch_lighting::AmbientLight,
     pub exposure: f32,
     /// The casting sun: where its light travels, and its colour times its intensity.
     pub sun: Option<(Vec3, Vec3)>,
+    /// The body whose ground is nearest the eye: xyz its centre, w its radius.
+    pub body: Option<[f32; 4]>,
     /// What the hardware rays query; `None` on the screen's.
     pub rays: Option<HardwareRays<'a>>,
     /// The materials an off-screen hit is coloured by.
@@ -97,6 +113,18 @@ pub struct SurfelView<'a> {
     pub terrain: Option<&'a crate::meshlet::TerrainField>,
     /// The terrain's SDF cascades, which every provider marches off screen (#2158).
     pub field: Option<&'a super::GiField>,
+    /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
+    pub pages: Option<SurfelPages<'a>>,
+}
+
+/// The virtual shadow map's sun pages, as the shading binds them.
+#[derive(Clone, Copy)]
+pub struct SurfelPages<'a> {
+    pub uniform: &'a wgpu::Buffer,
+    /// This camera's slice of `uniform`, `(0, 0)` for the whole buffer.
+    pub span: (u64, u64),
+    pub slots: &'a wgpu::Buffer,
+    pub atlas: &'a wgpu::TextureView,
 }
 
 /// The scene the hardware rays query.
@@ -214,9 +242,10 @@ impl SurfelPass {
         pool.last = Some((view.clip_from_world, view.eye));
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
-        // The authored sky lights nothing the GI reaches: only the atmosphere will (#248).
-        let sky = Vec3::ZERO;
-        let ground = Vec3::ZERO;
+        let ambient = view.ambient;
+        let up = sky_up(view.body, view.eye);
+        let sky = ambient.sky_color * ambient.intensity;
+        let ground = ambient.ground_color * ambient.intensity;
         queue.write_buffer(
             &pool.uniform,
             0,
@@ -231,7 +260,7 @@ impl SurfelPass {
                 tune: [
                     pixels,
                     view.exposure,
-                    settings.ray_reach.clamp(0.5, 200.0),
+                    0.0,
                     settings.surfel_spacing.clamp(0.05, 1.0),
                 ],
                 paint: [
@@ -260,11 +289,13 @@ impl SurfelPass {
                     } else {
                         0.0
                     },
-                    0.0,
+                    if view.pages.is_some() { 1.0 } else { 0.0 },
                 ],
+                up: [up.x, up.y, up.z, 0.0],
+                body: view.body.unwrap_or([0.0; 4]),
             }),
         );
-        // Every frame rather than cached: the depth, colour and radiance views are replaced on a
+        // Every frame rather than cached: the depth and colour views are replaced on a
         // resize, and a bind group kept across one reads the dropped texture.
         let bound = bind(device, &self.layout, pool, view, &self.blank);
         let slots = capacity.div_ceil(GROUP);
@@ -340,8 +371,7 @@ impl SurfelPass {
         })
     }
 
-    /// The rays, after the shading: 🔴 the raster clears the radiance they read, so before the
-    /// shading every hit read black.
+    /// The rays, after the shading, which is when the albedo the surfels learn is drawn (#2158).
     pub fn record_trace(&self, encoder: &mut wgpu::CommandEncoder, pool: &SurfelPool) {
         let Some(bound) = pool.bound.as_ref() else {
             return;
@@ -395,3 +425,11 @@ mod bindings;
 mod tests;
 
 use bindings::{bind, buffer, filter_layout, filter_pipeline, layout};
+
+/// The sky's up at `eye`: away from the nearest body's centre, world up without one. The night
+/// side keeps the authored ambient, as `inti_sky_frame`, until an atmosphere replaces it (#248).
+fn sky_up(body: Option<[f32; 4]>, eye: Vec3) -> Vec3 {
+    body.map_or(Vec3::Y, |b| {
+        (eye - Vec3::new(b[0], b[1], b[2])).normalize_or(Vec3::Y)
+    })
+}

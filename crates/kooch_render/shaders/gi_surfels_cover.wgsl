@@ -70,6 +70,8 @@ struct Gather {
     // The albedo the surfels learnt, weighted like the light, and the weight of those that did.
     albedo: vec3<f32>,
     known: f32,
+    // How far its surfels are through their fade-in, weighted like the light: the age view.
+    settled: f32,
 }
 
 fn surfel_color(slot: u32) -> vec3<f32> {
@@ -80,7 +82,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
@@ -109,20 +111,26 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             if mark {
                 surfel_meta[slot].z = surfels.life.x;
             }
-            var radial = 1.0 - d2 / r2;
-            radial = radial * radial;
-            g.cover = g.cover + facing * radial;
+            var falloff = 1.0 - d2 / r2;
+            falloff = falloff * falloff;
+            g.cover = g.cover + facing * falloff;
             if facing > 0.5 {
                 g.nearest = min(g.nearest, d2);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
             let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
-            let spatial = radial * mix(facing * facing, 1.0, broad) * plane;
-            let w = spatial * fade;
+            let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
+            var w = spatial * fade;
+            // webgiya's radial occlusion: what the surfel's rays found nearer than here is a wall.
+            let dist = sqrt(d2);
+            if w > 0.0 && dist > 1e-4 {
+                w = w * radial_visibility(slot, d / dist, sn, dist, true);
+            }
             if w > 0.0 {
                 g.light = g.light + w * surfel_irradiance(slot, n);
                 g.weight = g.weight + w;
                 g.tint = g.tint + w * surfel_color(slot);
+                g.settled = g.settled + w * saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES);
                 let albedo = unpack4x8unorm(surfel_albedo[slot]);
                 g.albedo = g.albedo + (w * albedo.a) * albedo.rgb;
                 g.known = g.known + w * albedo.a;
@@ -149,7 +157,7 @@ fn gi_cover(
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
     if all(pixel < surfels.size.xy) {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
@@ -210,6 +218,10 @@ fn gi_cover(
     anchor_to(slot, row_at(pixel), world, n);
     // Learnt after the shading, by the rays this same frame.
     surfel_albedo[slot] = 0u;
+    slg_clear(slot);
+    for (var i = 0u; i < DEPTH_TEXELS * DEPTH_TEXELS; i = i + 1u) {
+        radial[depth_base(slot) + i] = vec4<f32>(0.0);
+    }
     // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
     // Without neighbours, the sky the shading would show there, never black.
     var seeded = 0u;

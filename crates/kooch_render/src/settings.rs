@@ -288,12 +288,8 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_ray_budget")]
     #[reflect(group = "Global illumination", choices = GI_RAY_BUDGET_CHOICES)]
     pub gi_ray_budget: u32,
-    /// How far a ray marches through the depth, in metres, before it reads the sky.
-    #[serde(default = "default_gi_ray_reach")]
-    #[reflect(group = "Global illumination", range = GI_RAY_REACH_RANGE)]
-    pub gi_ray_reach: f32,
     /// Where the surfels' rays find their hits: Auto takes hardware ray queries when the GPU has
-    /// them; Screen marches the depth only, and what leaves the screen reads the sky.
+    /// them; Terrain field only marches the terrain, so meshes neither bounce nor shadow the GI.
     #[serde(default = "default_gi_ray_provider")]
     #[reflect(group = "Global illumination", choices = GI_RAY_PROVIDER_CHOICES)]
     pub gi_ray_provider: u32,
@@ -374,7 +370,6 @@ impl Default for RenderSettings {
             gi_surfel_spacing: default_gi_surfel_spacing(),
             gi_rays: default_gi_rays(),
             gi_ray_budget: default_gi_ray_budget(),
-            gi_ray_reach: default_gi_ray_reach(),
             gi_ray_provider: default_gi_ray_provider(),
             gi_hardware_reach: default_gi_hardware_reach(),
             gi_field_reach: default_gi_field_reach(),
@@ -543,7 +538,6 @@ impl RenderSettings {
             surfel_spacing: self.gi_surfel_spacing,
             rays: self.gi_rays,
             ray_budget: self.gi_ray_budget,
-            ray_reach: self.gi_ray_reach,
             ray_provider: self.gi_ray_provider,
             hardware_reach: self.gi_hardware_reach,
             field_reach: self.gi_field_reach,

@@ -1,8 +1,7 @@
 
-// Hardware rays (#2152), after Wicked's surfel ray path: the screen's march first, which sees the
-// frame's real textures and lights; what leaves the screen asks the scene's acceleration structure.
-// An off-screen hit is lit by the surfels there (the bounce) and the sun through a shadow ray, times
-// the material's base colour.
+// Hardware rays (#2152, #2166): the scene's acceleration structure and the terrain's field, the
+// nearer wins, as webgiya's BVH. A hit is lit by the surfels there (the bounce) and the sun through a
+// shadow ray, times the albedo the surfels learnt there or the material's base colour.
 
 @group(0) @binding(19) var scene_bvh: acceleration_structure<vertex_return>;
 
@@ -45,11 +44,9 @@ fn tlas_hit(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> TlasHit {
     return TlasHit(hit.t, hit.instance_custom_data, normalize(cross(b - a, c - a)));
 }
 
-// Where a ray ends, for the "GI rays" view: 1 on screen, 2 in the TLAS, 3 the terrain, 0 the sky.
+// Where a ray ends, for the "GI rays" view: 2 in the TLAS, 3 the sunlit terrain, 4 the terrain in
+// shadow, 0 the sky.
 fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
-    if screen_trace(origin, dir).w >= 0.0 {
-        return 1u;
-    }
     let scene = tlas_hit(origin, dir, surfels.hardware.y);
     let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
     let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
@@ -61,21 +58,18 @@ fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
     return select(0u, 2u, scene.t >= 0.0);
 }
 
-fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
-    let screen = screen_trace(origin, dir);
-    if screen.w >= 0.0 {
-        return screen.rgb;
-    }
+// The light a ray brings back, and in w how far it went, negative on a miss.
+fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let scene = tlas_hit(origin, dir, surfels.hardware.y);
     let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
     let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
     if ground.t >= 0.0 {
         let p = origin + dir * ground.t;
         let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
-        return hit_light(p, ground.n, dir, terrain_albedo(ground.planet), sunlit);
+        return vec4<f32>(hit_light(p, ground.n, dir, terrain_albedo(ground.planet), sunlit), ground.t);
     }
     if scene.t < 0.0 {
-        return sky_radiance(dir);
+        return vec4<f32>(sky_radiance(dir), -1.0);
     }
     let p = origin + dir * scene.t;
     var face = scene.n;
@@ -84,5 +78,5 @@ fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     }
     let lift = p + face * SURFEL_SHADOW_BIAS;
     let sunlit = sun_visible(lift) && terrain_sunlit(lift);
-    return hit_light(p, scene.n, dir, base_color(scene.row), sunlit);
+    return vec4<f32>(hit_light(p, scene.n, dir, base_color(scene.row), sunlit), scene.t);
 }

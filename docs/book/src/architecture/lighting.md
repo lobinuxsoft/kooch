@@ -159,12 +159,10 @@ interior, a space station, a stylised game that wants flat fill. They
 just stop being the default answer.
 
 Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
-world up only in a scene without bodies. The same body dims the sky with the sun's height over the
-local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill.
-
-🔴 **With the GI on, the authored ambient lights nothing.** The surfels' bounce is the ambient; a
-missed ray reads black, and the shading's hemisphere term drops to zero. Only a real sky, the
-atmosphere sampled (#248), adds light from above. The authored colours stay for scenes without GI.
+world up only in a scene without bodies. The night side keeps the authored ambient: shade is never
+black. The GI's missed rays read the same sky, up taken at the eye, so a surfel no light reaches
+takes the ambient's colour rather than black (#2166). A real sky, the atmosphere sampled, replaces
+both colours (#248).
 
 ## Units, and why the defaults are not physical
 
@@ -436,7 +434,8 @@ this" look identical in a shaded frame and have different fixes.
 
 - **Shadow cascades** — Bevy's flat per-cascade hue, dimmed by
   `inti_sample_cascade`, *the same call the shading pass makes*. Magenta:
-  nothing casts. Black: inside no cascade volume.
+  nothing casts. Black: inside no cascade volume. Retired from the selector
+  with the VSM pages (#2165).
 - **Contact shadows** — red: the march hit on its first step, which is
   the surface occluding itself. Green: a real occluder. Blue: the ray was
   under two pixels long. Grey: marched and found nothing.
@@ -1733,19 +1732,28 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
    in three passes, strides 2, 4 and 8, each tap kept only while it lies on the centre's plane
    (reversed-Z is linear across a plane in screen space). That is what the shading's ambient reads.
-4. **Rays** — after the shading, each surfel the camera sees shoots `gi_rays` rays over its
-   hemisphere, marched through the depth up to `gi_ray_reach` metres. A hit reads the radiance the
-   shading just drew there, which already carries the surfels' last bounce, so bounces add up over
-   frames; a miss reads the sky. Not before the shading: the raster clears that radiance. The
-   surfel keeps the radiance's mean and its mean times the direction (SH L1), averaged by Kajiya's
-   multiscale mean estimator as Wicked runs it: a short mean and its deviation clamp fireflies at 8σ,
-   and the long mean catches up only as fast as the two disagree beyond the noise, so a dark, noisy
-   surfel keeps a long history while a lighting change still comes through. A surfel whose light
-   disagrees, or a newborn, draws extra rays from the frame's `gi_ray_budget` (Wicked's ray boost),
-   up to 64 near the camera and 8 at 100 m. A frame's rays also lean on the settled surfels of the
-   same cell facing the same way, up to half (GIBS's irradiance sharing), which smooths young blotches
-   at the cost of a blur about two surfels wide. It also marks itself redundant when a lower slot sits closer than ¾ of
-   the spacing, which is how a camera backing away sheds the surplus.
+4. **Rays** — after the shading, every alive surfel, on screen or not, shoots `gi_rays` rays into
+   the world (webgiya, MIT, github.com/jure/webgiya, #2166). Nothing reads the drawn frame: a hit is
+   lit by the sun and by the surfels at that point (the bounce), times the albedo
+   they learnt there, so bounces add up over frames; a miss reads the sky. Whether the sun reaches a
+   hit asks, in order: the planet's bulk (a night-side face never sees it), the camera's virtual
+   shadow pages (the same shadow the screen draws, any caster at any distance), and only where no
+   page covers the way, the TLAS and terrain march within `gi_hardware_reach`. A hit's light no longer
+   changes as it enters or leaves the screen, which is what made the light jump. Rays are **guided**:
+   an 8×8 grid of lobes over each surfel's hemisphere learns where its light comes from, and once a
+   surfel has 16 frames, nine rays in ten follow it, each divided by the mixed pdf so the average
+   stays unbiased. The other lobe is uniform, not webgiya's cosine, because the light is kept as SH
+   L1 over the uniform hemisphere and a cosine pdf would weigh a grazing ray without bound. Each ray
+   also teaches the surfel a 4×4 **radial depth** (four moments per direction, out to two radii),
+   and the gather multiplies each surfel's weight by how visible the pixel is from it (a moment
+   shadow map): light no longer leaks through a wall. The surfel keeps the radiance's mean and its
+   mean times the direction, averaged by Kajiya's multiscale mean estimator as Wicked runs it: a
+   short mean and its deviation clamp fireflies at 8σ, and the long mean catches up only as fast as
+   the two disagree beyond the noise. A surfel whose light disagrees, or a newborn, draws extra rays
+   from the frame's `gi_ray_budget` (Wicked's ray boost), up to 64 near the camera and 8 at 100 m.
+   It also marks itself redundant when a lower slot sits closer than ¾ of the spacing, which is how
+   a camera backing away sheds the surplus. Neighbours no longer share light (GIBS's irradiance
+   sharing blurred young blotches into each other).
 
 Alive and dead slots are index lists under atomic counters: no slot links to another. A scene change,
 a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
@@ -1753,27 +1761,26 @@ a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
 surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
 denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
-disagrees; clears dark and far noise faster, costs more), `gi_ray_reach`, `gi_ray_provider` and
-`gi_hardware_reach`.
+disagrees; clears dark and far noise faster, costs more), `gi_ray_provider` and `gi_hardware_reach`.
+The guiding lobes and radial depth add 544 bytes a surfel.
 
 **Hardware rays (#2152).** With `gi_ray_provider` on Auto or Hardware and a Vulkan GPU that has ray
-queries with vertex return, a ray first marches the screen as above: what it hits there is lit by the
-frame's real textures and lights. Only a ray that leaves the screen asks the scene's acceleration
-structure, up to `gi_hardware_reach` metres. An off-screen hit is lit by the surfels at that point (the
-bounce) and by the sun through a shadow ray, times the material's base colour, since a ray reaches no
-texture. The structure holds one BLAS per drawn mesh, built once from its unsimplified (LOD 0)
+queries with vertex return, rays ask the scene's acceleration structure, up to `gi_hardware_reach`
+metres; the nearer of it and the terrain's field wins. A mesh hit takes the albedo its surfels
+learnt, else its material's base colour, since a ray reaches no texture. The structure holds one BLAS per drawn mesh, built once from its unsimplified (LOD 0)
 meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows rebuilt every frame.
 
 **Terrain rays (#2155, #2158).** The terrain is not in the TLAS: a BLAS of its finest meshlets
 measured 566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either
-provider, a ray that leaves the screen sphere-traces the **GI field**: four camera-centred SDF
+provider, a ray sphere-traces the **GI field**: four camera-centred SDF
 cascades of 128³ R16F texels (4 MiB each), each four times as wide as the one inside it, the finest
 `gi_field_reach` metres across (32 by default, 8–256). The terrain fills them from its block atlas,
 only the slab the camera moved into plus one refresh slice a frame, and each march step is one
 filtered read from the finest cascade holding the point. Walking the octree per step cost 15–28 ms of
 GPU while the camera moved. A hit is lit like a TLAS hit, with its shadow ray traced against both, and
 coloured by what the surfels near it learnt. Up to 48 steps a ray, within `gi_hardware_reach`;
-past the outermost cascade a ray sees the sky.
+past the outermost cascade a ray sees the sky. With `gi_ray_provider` on *Terrain field only*, or
+without hardware rays, the field is all a ray sees: meshes neither bounce nor shadow the GI.
 
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
@@ -1790,10 +1797,10 @@ the **ledger**: green while alive plus dead equals the capacity, red if a slot w
 twice, orange beyond the fill if a cell's list overflowed.
 
 **GI** shows in grey the indirect diffuse the final frame receives on a white surface: the surfels'
-light wherever one reaches, black where none does (no sky lights the GI until the atmosphere),
-exposed like the frame, without albedo or direct light. A newborn starts from its neighbours'
-light, or black when it has none, and fades in. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: green
-on screen, blue in the hardware rays' TLAS, orange the terrain's SDF where the sun reaches it, dark red where it does not, grey the sky. A surface that
+light wherever one reaches, the sky's ambient where none does, exposed like the frame, without albedo
+or direct light. A newborn starts from its neighbours' light, or the sky's when it has none, and
+fades in. **GI rays** shoots eight fixed rays from each pixel and mixes where they end: blue
+in the hardware rays' TLAS, orange the terrain's SDF where the sun reaches it, dark red where it does not, grey the sky. A surface that
 should be hit and reads grey is missing from both.
 
 ### Short-range occlusion — GTAO (#2162)
@@ -1816,5 +1823,19 @@ shadows. Each camera keeps its own targets, sized to its render.
 debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
 first; the **GI** view multiplies it in. Not yet: bent normals, half resolution.
 
-What it does not do yet: nothing stops light leaking through a thin wall (#2153), and rays are not
-yet guided toward where the light comes from (#2156).
+What it does not do yet: half resolution and bent normals.
+
+### What was tried, and the references kept
+
+- **The whole of webgiya** (#2166's second attempt): its camera-centred grid, coverage spawn and age
+  economy assume a small static scene. On `earth_test` the pool filled, far terrain got none and
+  surfels spawned at random; this pool, its 16 levels, spacing spawn and denoiser stayed, and only
+  its light was ported.
+- **World probes** (DDGI after RTXGI and Wicked, #2166's first attempt): 33–36 ms of GPU and 25 FPS
+  on `earth_test`, with near-black shadows. Removed; the measurements stay in #2166.
+- References: [webgiya](https://github.com/jure/webgiya) (Jure Triglav, MIT, the source of the
+  rays), [W298/SurfelGI](https://github.com/W298/SurfelGI) and
+  [ahopness/SurfelGI](https://github.com/ahopness/SurfelGI) (other open surfel GI implementations),
+  EA SEED's GIBS talks (SIGGRAPH 2021, and 2024's update), and
+  [Wicked Engine](https://github.com/turanszkij/WickedEngine)'s surfel GI (MIT), which this pool
+  follows.

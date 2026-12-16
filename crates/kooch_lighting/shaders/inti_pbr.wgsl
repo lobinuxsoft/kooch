@@ -407,20 +407,15 @@ fn inti_ambient(
 
 fn inti_sky_ambient(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let frame = inti_sky_frame(p);
-    let t = dot(n, frame.xyz) * 0.5 + 0.5;
-    return mix(inti.ambient_ground, inti.ambient_sky, t) * (inti.ambient_intensity * frame.w);
+    let t = dot(n, frame) * 0.5 + 0.5;
+    return mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
 }
 
-// Half-width of the dusk band, in the cosine of the sun over the local horizon. Mirrors `DUSK` in
-// `gi/pass.rs`.
-const INTI_DUSK: f32 = 0.15;
-
-// The sky's up at `p` (away from the nearest planet's centre) and, in w, how much of it is day: a
-// planet's night side gets no sky light. World up and full day without a planet.
-fn inti_sky_frame(p: vec3<f32>) -> vec4<f32> {
+// The sky's up at `p`: away from the nearest planet's centre, world up without one. The night side
+// keeps the authored ambient, so shade is never black until an atmosphere replaces it (#248).
+fn inti_sky_frame(p: vec3<f32>) -> vec3<f32> {
     var up = vec3<f32>(0.0, 1.0, 0.0);
     var gap = 3.4e38;
-    var found = false;
     for (var i = 0u; i < min(inti.body_count, {{INTI_MAX_BODIES}}u); i++) {
         let body = inti.bodies[i];
         let off = p - body.xyz;
@@ -428,14 +423,9 @@ fn inti_sky_frame(p: vec3<f32>) -> vec4<f32> {
         if (d < gap && length(off) > 0.0) {
             gap = d;
             up = off / length(off);
-            found = true;
         }
     }
-    var day = 1.0;
-    if (found && inti.directional_count > 0u) {
-        day = smoothstep(-INTI_DUSK, INTI_DUSK, dot(up, -inti_lights[0].direction));
-    }
-    return vec4<f32>(up, day);
+    return up;
 }
 
 // The ambient's diffuse half on a white surface: the GI surfels' irradiance as far as it is

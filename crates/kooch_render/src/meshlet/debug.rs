@@ -106,6 +106,9 @@ pub enum MeshletDebugMode {
     GiRays = 36,
     /// The short-range occlusion the indirect light gets (#2162): white open, black hidden.
     AmbientOcclusion = 37,
+    /// Each surface by how far its GI surfels are through their fade-in (#2166): red newborn,
+    /// green settled, magenta uncovered.
+    GiSurfelAge = 38,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -160,17 +163,10 @@ impl MeshletDebugMode {
             Self::OnlyRoots,
             Self::FrustumRejected,
             Self::BackfaceRejected,
-            // Falls back to a no-op overlay on the R64 atomic path because
-            // `cs_cull_scene_pool_atomic` doesn't run a Hi-Z occlusion test — the cull writes only
-            // frustum / backface / lod reasons.
-            Self::HiZRejected,
             Self::Normals,
-            Self::ShadowCascades,
             Self::ContactShadows,
             Self::SingleLight,
             Self::LightsPerPixel,
-            Self::PointShadowFactor,
-            Self::PointCubeFaces,
             Self::VirtualPages,
             Self::VirtualPageTiles,
             Self::VirtualPageAge,
@@ -183,10 +179,11 @@ impl MeshletDebugMode {
             Self::GiIrradiance,
             Self::GiIndirect,
             Self::GiRays,
+            Self::GiSurfelAge,
             Self::AmbientOcclusion,
-            // The Fsr3* views are deliberately NOT offered any more: the upscaler's bring-up is
-            // done and they earned their retirement from the dropdown (the user's words: "ya los
-            // podemos sacar porque andan bien").
+            // Retired from the dropdown, discriminants kept for the shaders: the Fsr3* views (the
+            // upscaler's bring-up is done), Hi-Z Rejected (the R64 cull runs no Hi-Z test), and the
+            // cascade and cube-map views (#2165: the VSM pages replaced both).
         ]
     }
 
@@ -273,6 +270,7 @@ impl MeshletDebugMode {
             Self::GiIrradiance => "GI irradiance",
             Self::GiIndirect => "GI",
             Self::GiRays => "GI rays",
+            Self::GiSurfelAge => "GI surfel age",
             Self::AmbientOcclusion => "AO",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
@@ -319,7 +317,11 @@ impl MeshletDebugMode {
     pub const fn overlays(self) -> bool {
         matches!(
             self,
-            Self::WireframeOver | Self::Surfels | Self::GiIrradiance | Self::GiRays
+            Self::WireframeOver
+                | Self::Surfels
+                | Self::GiIrradiance
+                | Self::GiRays
+                | Self::GiSurfelAge
         )
     }
 

@@ -1,6 +1,7 @@
 //! View panel — viewport image + handle-mode toolbar overlay.
 
 mod commands_overlay;
+pub(crate) mod debug_picker;
 
 use crate::editor_camera::EditorCameraController;
 use crate::editor_camera::input::{HandleModeRequest, ViewportInputDelta, collect_viewport_input};

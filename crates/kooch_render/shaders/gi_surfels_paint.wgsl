@@ -21,7 +21,7 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
 }
 
 const PAINT_RAYS: u32 = 8u;
-// By `ray_kind`: sky, screen, TLAS, sunlit terrain, terrain in shadow.
+// By `ray_kind`: sky, unused, TLAS, sunlit terrain, terrain in shadow.
 const RAY_COLORS: array<vec3<f32>, 5> = array<vec3<f32>, 5>(
     vec3<f32>(0.15),
     vec3<f32>(0.1, 0.8, 0.2),
@@ -88,7 +88,11 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         paint_block(pixel, rgb);
         return;
     }
-    if surfels.mode.x == 2u {
+    if surfels.mode.x == 4u {
+        // Red newborn, green once through its fade-in (#2166).
+        let settled = g.settled / g.weight;
+        rgb = mix(vec3<f32>(1.0, 0.1, 0.05), vec3<f32>(0.1, 0.9, 0.2), settled);
+    } else if surfels.mode.x == 2u {
         // What the ambient adds to a white surface, through a plain Reinhard.
         let c = g.light / g.weight * surfels.tune.y;
         rgb = mix(rgb, c / (vec3<f32>(1.0) + c), saturate(g.weight));
