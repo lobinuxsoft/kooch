@@ -30,6 +30,13 @@ impl Bodies {
         self.radii.push(radius);
     }
 
+    /// The body whose ground is nearest `eye`, as [`Self::packed`] gives it: the ambient's up.
+    pub fn nearest(&self, origin: I64Vec3, eye: Vec3) -> Option<[f32; 4]> {
+        self.spheres(origin, eye)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, sphere)| sphere)
+    }
+
     /// Each body as the gap from `eye` to its ground, and its sphere from the origin's cell.
     fn spheres(&self, origin: I64Vec3, eye: Vec3) -> impl Iterator<Item = (f64, [f32; 4])> + '_ {
         self.cells.iter().zip(&self.centres).zip(&self.radii).map(

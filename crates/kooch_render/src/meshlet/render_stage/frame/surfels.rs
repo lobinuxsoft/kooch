@@ -118,7 +118,6 @@ impl MeshletRenderStage {
             &SurfelView {
                 depth: &view.depth_sample_view,
                 color: &view.color_view,
-                radiance: vbuf64.radiance_view(),
                 albedo: vbuf64.albedo_view(),
                 vbuf: vbuf64.vbuf_view(),
                 visible: view.cull.visible_meshlets_buffer(),
@@ -130,8 +129,15 @@ impl MeshletRenderStage {
                 frame,
                 world,
                 paint,
+                ambient: resources
+                    .get::<kooch_lighting::AmbientLight>()
+                    .copied()
+                    .unwrap_or_default(),
                 exposure,
                 sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
+                body: resources.get::<kooch_lighting::Bodies>().and_then(|b| {
+                    b.nearest(kooch_ecs::hierarchy::WorldOrigin::get(resources).cell, eye)
+                }),
                 rays,
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),
@@ -152,7 +158,7 @@ impl MeshletRenderStage {
         }
     }
 
-    /// The surfels' rays, once the shading has drawn the radiance they read.
+    /// The surfels' rays, once the shading has drawn the albedo they learn (#2158).
     pub(super) fn record_surfel_trace(&self, encoder: &mut wgpu::CommandEncoder, view_id: ViewId) {
         if let (Some(pass), Some(pool)) =
             (self.surfel_pass.as_ref(), self.surfel_pools.get(view_id))

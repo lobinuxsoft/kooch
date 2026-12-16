@@ -1,11 +1,9 @@
+// The surfels' light (#2150, #2166), its rays after webgiya (MIT, github.com/jure/webgiya): every
+// alive surfel, on screen or not, shoots rays into the world, guided toward where its light came
+// from. A hit is lit by the sun and the surfels there, so bounces add up over frames; a miss reads
+// the sky. Nothing reads the drawn frame, which made the light jump as the view moved. The average
+// is kept as the radiance's mean and its mean times the direction: SH L1 over the hemisphere.
 
-// The surfels' light (#2150, #2151): each surfel the camera sees shoots a few rays over its
-// hemisphere through the depth buffer after the shading; a hit reads the radiance just drawn there,
-// which already carries the surfels' last bounce, so bounces add up over frames. A miss reads the
-// sky. The average is kept as the radiance's mean and its mean times the direction, which is SH L1
-// under uniform sampling.
-
-const SURFEL_STEPS: u32 = 12u;
 const SURFEL_SAMPLES_CAP: u32 = 50u;
 // The short window of the multiscale mean estimator; its variance runs at half of it.
 const SURFEL_SHORT_BLEND: f32 = 0.1;
@@ -16,10 +14,11 @@ const SURFEL_RAYS_NEAR: f32 = 64.0;
 const SURFEL_RAYS_FAR: f32 = 8.0;
 const SURFEL_RAY_FAR: f32 = 100.0;
 const SURFEL_LUMA: vec3<f32> = vec3<f32>(0.299, 0.587, 0.114);
-// Irradiance sharing (GIBS, SIGGRAPH 2021): a frame's few rays lean on the settled neighbours of the
-// same cell, up to this share, which turns early blotches into a smooth field at a small spatial blur.
-const SURFEL_SHARE: f32 = 0.5;
-const SURFEL_SHARE_REACH: f32 = 2.0;
+// webgiya's guiding: nine rays in ten follow the lobes, once a surfel has 16 frames of them.
+const SURFEL_GUIDE_MAX: f32 = 0.9;
+const SURFEL_GUIDE_RAMP: f32 = 16.0;
+// The radial depth's ceiling, in radii: past it a ray only says "open".
+const SURFEL_DEPTH_REACH: f32 = 2.0;
 
 // Kajiya's multiscale mean estimator, as Wicked runs it per surfel: a short mean and its deviation
 // clamp fireflies at 8σ, and the long mean catches up only as fast as the two disagree beyond the
@@ -80,7 +79,7 @@ fn estimate_step(y_in: vec3<f32>, mean: vec3<f32>, e: ptr<function, Estimate>) -
 const SURFEL_RADIANCE_CAP: f32 = 60000.0;
 
 fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
-    return mix(surfels.ground.rgb, surfels.sky.rgb, dir.y * 0.5 + 0.5);
+    return mix(surfels.ground.rgb, surfels.sky.rgb, dot(dir, surfels.up.xyz) * 0.5 + 0.5);
 }
 
 // xy as uv, z the depth, w the clip w; w negative behind the eye.
@@ -95,50 +94,6 @@ fn clip_uv(m: mat4x4<f32>, world: vec3<f32>) -> vec4<f32> {
 
 fn in_frame(uv: vec4<f32>) -> bool {
     return uv.w > 0.0 && all(uv.xy >= vec2<f32>(0.0)) && all(uv.xy < vec2<f32>(1.0));
-}
-
-// The radiance drawn at `world`, or the sky along `dir` when it is off screen.
-fn radiance_at(world: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
-    let uv = clip_uv(surfels.clip_from_world, world);
-    if !in_frame(uv) {
-        return sky_radiance(dir);
-    }
-    let dims = vec2<f32>(textureDimensions(radiance_tex));
-    let l = textureLoad(radiance_tex, vec2<u32>(uv.xy * dims), 0).rgb;
-    // NaN fails every comparison, so it lands here too.
-    if !all(l >= vec3<f32>(0.0)) {
-        return vec3<f32>(0.0);
-    }
-    return min(l, vec3<f32>(SURFEL_RADIANCE_CAP));
-}
-
-// Steps squared in distance, dense near the surfel where contact matters. w the hit distance, or
-// -1 when the ray left the screen or the reach and the rgb is the sky.
-fn screen_trace(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
-    let reach = surfels.tune.z;
-    var last = 0.0;
-    for (var k = 1u; k <= SURFEL_STEPS; k = k + 1u) {
-        let f = f32(k) / f32(SURFEL_STEPS);
-        let t = reach * f * f;
-        let p = origin + dir * t;
-        let uv = clip_uv(surfels.clip_from_world, p);
-        if !in_frame(uv) {
-            return vec4<f32>(sky_radiance(dir), -1.0);
-        }
-        let pixel = min(vec2<u32>(uv.xy * vec2<f32>(surfels.size.xy)), surfels.size.xy - vec2<u32>(1u));
-        let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
-        if depth > 0.0 {
-            let surface = world_at(pixel, depth);
-            let behind = distance(p, surfels.eye.xyz) - distance(surface, surfels.eye.xyz);
-            // Thick enough to not slip between two steps, thin enough to pass behind an object.
-            let thickness = max(2.0 * (t - last), 0.02 * distance(surface, surfels.eye.xyz));
-            if behind > 0.0 && behind < thickness {
-                return vec4<f32>(radiance_at(surface, dir), t);
-            }
-        }
-        last = t;
-    }
-    return vec4<f32>(sky_radiance(dir), -1.0);
 }
 
 // Duff et al.'s branchless basis around `n`.
@@ -183,42 +138,6 @@ fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
     return false;
 }
 
-struct Shared {
-    r: vec4<f32>,
-    g: vec4<f32>,
-    b: vec4<f32>,
-    weight: f32,
-}
-
-// The settled neighbours' light in `slot`'s cell, weighted by facing and distance.
-fn shared_light(slot: u32, p: vec4<f32>, n: vec3<f32>) -> Shared {
-    var out = Shared(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), 0.0);
-    let level = level_of_radius(p.w);
-    let reach = p.w * SURFEL_SHARE_REACH;
-    let k = cell_index(cell_of(p.xyz, level), level);
-    let first = cell_first(k);
-    let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
-    for (var i = first; i < last; i = i + 1u) {
-        let other = items[i];
-        if other == slot || (surfel_meta[other].w & 0xffu) < 2u {
-            continue;
-        }
-        let d = p.xyz - place[other].xyz;
-        let facing = dot(n, oct_unpack(surfel_meta[other].x));
-        let radial = 1.0 - dot(d, d) / (reach * reach);
-        if !(facing > 0.0) || !(radial > 0.0) {
-            continue;
-        }
-        let w = facing * facing * radial * radial;
-        let base = other * 3u;
-        out.r = out.r + w * sh_unpack(sh[base]);
-        out.g = out.g + w * sh_unpack(sh[base + 1u]);
-        out.b = out.b + w * sh_unpack(sh[base + 2u]);
-        out.weight = out.weight + w;
-    }
-    return out;
-}
-
 // The base rays plus what the budget still has for a surfel that disagrees or is newborn.
 fn ray_count(p: vec4<f32>, inconsistency: f32, samples: u32) -> u32 {
     let base = max(surfels.mode.y, 1u);
@@ -234,7 +153,28 @@ fn ray_count(p: vec4<f32>, inconsistency: f32, samples: u32) -> u32 {
     return base + select(0u, extra, u32(spent) + extra <= surfels.mode.w);
 }
 
-// Per surfel in the next list the camera saw this frame, newborns included.
+struct TracedRay {
+    dir: vec3<f32>,
+    light: vec3<f32>,
+    // Its weight toward the uniform hemisphere the SH averages over: 1 unguided, at most 10.
+    weight: f32,
+}
+
+fn traced_ray(slot: u32, frame_basis: mat3x3<f32>, origin: vec3<f32>, k: u32, mass: f32, guide: f32, reach: f32) -> TracedRay {
+    let h = surfel_hash(slot * 9781u + surfels.life.x * 6271u + k * 26699u);
+    let h2 = surfel_hash(h);
+    let h3 = surfel_hash(h2);
+    let u = vec4<f32>(f32(h >> 8u), f32(h2 >> 8u), f32(h3 >> 8u), f32(surfel_hash(h3) >> 8u)) / 16777216.0;
+    let s = slg_sample(slot, mass, guide, u);
+    let dir = frame_basis * s.dir;
+    let pdf = guide * slg_pdf(slot, s.uv, mass) + (1.0 - guide) / (2.0 * SURFEL_PI);
+    let hit = ray_light(origin, dir);
+    slg_learn(slot, s.uv, dot(SURFEL_LUMA, hit.rgb));
+    depth_learn(slot, s.uv, select(reach, min(hit.w, reach), hit.w >= 0.0));
+    return TracedRay(dir, hit.rgb, 1.0 / (2.0 * SURFEL_PI * max(pdf, 1e-4)));
+}
+
+// Per surfel in the next list, seen or not: one off screen keeps its light current (webgiya).
 @compute @workgroup_size(SURFEL_GROUP)
 fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= u32(atomicLoad(&state[STATE_NEXT])) {
@@ -242,47 +182,35 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let slot = lists[surfels.life.w + id.x];
     let m = surfel_meta[slot];
-    // Only what the camera sees this frame: the rest keeps its history until it is seen again.
-    if m.z != surfels.life.x {
-        return;
-    }
     let p = place[slot];
     let n = oct_unpack(m.x);
-    learn_albedo(slot, p.xyz);
+    // Only a surfel the camera sees has a drawn colour under it.
+    if m.z == surfels.life.x {
+        learn_albedo(slot, p.xyz);
+    }
     let frame_basis = surfel_basis(n);
     let origin = p.xyz + n * (p.w * 0.25);
     let samples = m.w & 0xffu;
     var est = estimate_load(slot);
     let rays = ray_count(p, est.inconsistency, samples);
+    let mass = slg_mass(slot);
+    let guide = select(0.0, SURFEL_GUIDE_MAX * saturate(f32(samples) / SURFEL_GUIDE_RAMP), mass > 1e-6);
     var mean = vec3<f32>(0.0);
     var r = vec3<f32>(0.0);
     var g = vec3<f32>(0.0);
     var b = vec3<f32>(0.0);
     for (var k = 0u; k < rays; k = k + 1u) {
-        let h = surfel_hash(slot * 9781u + surfels.life.x * 6271u + k * 26699u);
-        let u = vec2<f32>(f32(h >> 8u), f32(surfel_hash(h) >> 8u)) / 16777216.0;
-        // Uniform over the hemisphere: the weights below are then plain means.
-        let ring = sqrt(max(1.0 - u.x * u.x, 0.0));
-        let phi = 6.2831853 * u.y;
-        let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
-        let l = ray_light(origin, dir);
+        let ray = traced_ray(slot, frame_basis, origin, k, mass, guide, p.w * SURFEL_DEPTH_REACH);
+        let l = ray.light * ray.weight;
         mean = mean + l;
-        r = r + l.r * dir;
-        g = g + l.g * dir;
-        b = b + l.b * dir;
+        r = r + l.r * ray.dir;
+        g = g + l.g * ray.dir;
+        b = b + l.b * ray.dir;
     }
     let inv = 1.0 / f32(rays);
-    var fresh_r = vec4<f32>(mean.r * inv, r * inv);
-    var fresh_g = vec4<f32>(mean.g * inv, g * inv);
-    var fresh_b = vec4<f32>(mean.b * inv, b * inv);
-    let near = shared_light(slot, p, n);
-    if near.weight > 0.0 {
-        let share = SURFEL_SHARE * near.weight / (near.weight + 1.0);
-        let inv_w = 1.0 / near.weight;
-        fresh_r = mix(fresh_r, near.r * inv_w, share);
-        fresh_g = mix(fresh_g, near.g * inv_w, share);
-        fresh_b = mix(fresh_b, near.b * inv_w, share);
-    }
+    let fresh_r = vec4<f32>(mean.r * inv, r * inv);
+    let fresh_g = vec4<f32>(mean.g * inv, g * inv);
+    let fresh_b = vec4<f32>(mean.b * inv, b * inv);
     let base = slot * 3u;
     let old_r = sh_unpack(sh[base]);
     let old_g = sh_unpack(sh[base + 1u]);

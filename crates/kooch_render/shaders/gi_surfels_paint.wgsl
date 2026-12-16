@@ -21,7 +21,7 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
 }
 
 const PAINT_RAYS: u32 = 8u;
-// By `ray_kind`: sky, screen, TLAS, sunlit terrain, terrain in shadow.
+// By `ray_kind`: sky, unused, TLAS, sunlit terrain, terrain in shadow.
 const RAY_COLORS: array<vec3<f32>, 5> = array<vec3<f32>, 5>(
     vec3<f32>(0.15),
     vec3<f32>(0.1, 0.8, 0.2),

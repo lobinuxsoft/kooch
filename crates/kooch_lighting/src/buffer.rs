@@ -305,12 +305,7 @@ impl GpuLights {
             .and_then(|d| d.0)
             .and_then(|entity| light_frame.lights().slot_of(entity));
 
-        let mut ambient = resources.get::<AmbientLight>().copied().unwrap_or_default();
-        // With the GI on, the authored sky lights nothing: the surfels' bounce is the ambient, and
-        // only a real sky (the atmosphere, #248) adds to it. A frame late, as `bind_gi` lands.
-        if self.gi.is_some() {
-            ambient.intensity = 0.0;
-        }
+        let ambient = resources.get::<AmbientLight>().copied().unwrap_or_default();
         let exposure = resources.get::<Exposure>().copied().unwrap_or_default();
         let mut frame = IntiFrame::new(&ambient, &exposure, camera.position, self.light_count)
             .with_optional_shadows(shadows)

@@ -16,12 +16,12 @@ struct SurfelFrame {
     size: vec4<u32>,
     // x the frame, y the cell lists' capacity, z this frame's alive list, w the next frame's.
     life: vec4<u32>,
-    // x the radius in pixels, y the exposure, z how far a ray marches in metres, w the spawn gap
+    // x the radius in pixels, y the exposure, z unused, w the spawn gap
     // near the camera, as a fraction of the radius.
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.
     paint: vec4<f32>,
-    // The sky a missed ray sees: rgb up, then rgb down. Black until the atmosphere lights it (#248).
+    // The sky a missed ray sees, as `inti_ambient`'s: rgb up, then rgb down, intensity folded in.
     sky: vec4<f32>,
     ground: vec4<f32>,
     // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame, z 1 when last
@@ -33,6 +33,8 @@ struct SurfelFrame {
     sun_color: vec4<f32>,
     // y how far a hardware ray looks for a hit (#2152).
     hardware: vec4<f32>,
+    // The sky's up at the eye (#2162): away from the nearest planet's centre.
+    up: vec4<f32>,
 }
 
 // `MeshInstance` in scene.rs, field for field.
@@ -106,8 +108,8 @@ const STATE_RAYS: u32 = 7u;
 @group(0) @binding(7) var<storage, read_write> sh: array<vec2<u32>>;
 @group(0) @binding(8) var depth_tex: texture_depth_2d;
 @group(0) @binding(9) var color_out: texture_storage_2d<rgba8unorm, write>;
-// This frame's linear radiance: the rays run after the shading, since the raster clears it.
-@group(0) @binding(10) var radiance_tex: texture_2d<f32>;
+// webgiya's guiding lobes, `SLG_FLOATS` a slot (#2166).
+@group(0) @binding(10) var<storage, read_write> guiding: array<f32>;
 // What the shading's ambient reads: irradiance over π, alpha the cover.
 @group(0) @binding(11) var irradiance_out: texture_storage_2d<rgba16float, write>;
 // Two entries a slot, what keeps a surfel on the mesh it spawned on as Wicked's primitive does:
@@ -125,6 +127,8 @@ const STATE_RAYS: u32 = 7u;
 @group(0) @binding(30) var albedo_tex: texture_2d<f32>;
 // What each slot learnt of the albedo under it, `pack4x8unorm`, alpha 0 while it knows nothing.
 @group(0) @binding(31) var<storage, read_write> surfel_albedo: array<u32>;
+// webgiya's radial depth, `DEPTH_TEXELS`² moments a slot, against leaks (#2166).
+@group(0) @binding(32) var<storage, read_write> radial: array<vec4<f32>>;
 
 fn capacity() -> u32 {
     return surfels.size.w;

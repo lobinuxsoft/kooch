@@ -47,6 +47,9 @@ pub struct SurfelPool {
     pub(super) estimate: wgpu::Buffer,
     /// What each slot learnt of the albedo under it, rgba8 (#2158).
     pub(super) albedo: wgpu::Buffer,
+    /// webgiya's guiding lobes, 72 f32 a slot, and radial depth, 16 moments a slot (#2166).
+    pub(super) guiding: wgpu::Buffer,
+    pub(super) radial: wgpu::Buffer,
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
 }
@@ -127,6 +130,8 @@ impl SurfelPool {
             last: None,
             estimate: storage(device, "gi_surfel_estimate", slots * 16),
             albedo: storage(device, "gi_surfel_albedo", slots * 4),
+            guiding: storage(device, "gi_surfel_guiding", slots * 72 * 4),
+            radial: storage(device, "gi_surfel_radial", slots * 16 * 16),
             bound: None,
         }
     }

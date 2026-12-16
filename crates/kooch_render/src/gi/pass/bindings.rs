@@ -77,10 +77,7 @@ pub(super) fn bind(
             binding: 9,
             resource: wgpu::BindingResource::TextureView(view.color),
         },
-        wgpu::BindGroupEntry {
-            binding: 10,
-            resource: wgpu::BindingResource::TextureView(view.radiance),
-        },
+        buffer(10, &pool.guiding),
         wgpu::BindGroupEntry {
             binding: 11,
             resource: wgpu::BindingResource::TextureView(&pool.raw),
@@ -114,6 +111,7 @@ pub(super) fn bind(
             resource: wgpu::BindingResource::TextureView(view.albedo),
         },
         buffer(31, &pool.albedo),
+        buffer(32, &pool.radial),
     ]);
     entries.push(buffer(20, view.materials.unwrap_or(&blank.buffer)));
     let terrain = view.terrain;
@@ -199,16 +197,7 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             },
             count: None,
         },
-        wgpu::BindGroupLayoutEntry {
-            binding: 10,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
+        storage(10),
         wgpu::BindGroupLayoutEntry {
             binding: 11,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -276,6 +265,8 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
         count: None,
     });
     entries.push(storage(31));
+    // webgiya's radial depth (#2166).
+    entries.push(storage(32));
     // The materials, the terrain's planets and its field's cascades, on either provider (#2158).
     entries.extend((20..=23).map(read_only));
     entries.push(wgpu::BindGroupLayoutEntry {
