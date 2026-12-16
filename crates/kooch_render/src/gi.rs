@@ -11,7 +11,7 @@ mod rays;
 pub use field::{
     FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
 };
-pub use pass::{HardwareRays, SurfelPaint, SurfelPass, SurfelView};
+pub use pass::{HardwareRays, SurfelPages, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
 

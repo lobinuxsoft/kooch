@@ -106,6 +106,9 @@ pub enum MeshletDebugMode {
     GiRays = 36,
     /// The short-range occlusion the indirect light gets (#2162): white open, black hidden.
     AmbientOcclusion = 37,
+    /// Each surface by how far its GI surfels are through their fade-in (#2166): red newborn,
+    /// green settled, magenta uncovered.
+    GiSurfelAge = 38,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -183,6 +186,7 @@ impl MeshletDebugMode {
             Self::GiIrradiance,
             Self::GiIndirect,
             Self::GiRays,
+            Self::GiSurfelAge,
             Self::AmbientOcclusion,
             // The Fsr3* views are deliberately NOT offered any more: the upscaler's bring-up is
             // done and they earned their retirement from the dropdown (the user's words: "ya los
@@ -273,6 +277,7 @@ impl MeshletDebugMode {
             Self::GiIrradiance => "GI irradiance",
             Self::GiIndirect => "GI",
             Self::GiRays => "GI rays",
+            Self::GiSurfelAge => "GI surfel age",
             Self::AmbientOcclusion => "AO",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
@@ -319,7 +324,11 @@ impl MeshletDebugMode {
     pub const fn overlays(self) -> bool {
         matches!(
             self,
-            Self::WireframeOver | Self::Surfels | Self::GiIrradiance | Self::GiRays
+            Self::WireframeOver
+                | Self::Surfels
+                | Self::GiIrradiance
+                | Self::GiRays
+                | Self::GiSurfelAge
         )
     }
 

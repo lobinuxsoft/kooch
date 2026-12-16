@@ -159,9 +159,8 @@ interior, a space station, a stylised game that wants flat fill. They
 just stop being the default answer.
 
 Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
-world up only in a scene without bodies. The same body dims the sky with the sun's height over the
-local horizon, through a dusk band of ±0.15 in its cosine, so the night side gets no sky fill. The
-GI's missed rays read the same sky, up and daylight taken at the eye, so a surfel no light reaches
+world up only in a scene without bodies. The night side keeps the authored ambient: shade is never
+black. The GI's missed rays read the same sky, up taken at the eye, so a surfel no light reaches
 takes the ambient's colour rather than black (#2166). A real sky, the atmosphere sampled, replaces
 both colours (#248).
 
@@ -1734,8 +1733,11 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    (reversed-Z is linear across a plane in screen space). That is what the shading's ambient reads.
 4. **Rays** — after the shading, every alive surfel, on screen or not, shoots `gi_rays` rays into
    the world (webgiya, MIT, github.com/jure/webgiya, #2166). Nothing reads the drawn frame: a hit is
-   lit by the sun through a shadow ray and by the surfels at that point (the bounce), times the albedo
-   they learnt there, so bounces add up over frames; a miss reads the sky. A hit's light no longer
+   lit by the sun and by the surfels at that point (the bounce), times the albedo
+   they learnt there, so bounces add up over frames; a miss reads the sky. Whether the sun reaches a
+   hit asks, in order: the planet's bulk (a night-side face never sees it), the camera's virtual
+   shadow pages (the same shadow the screen draws, any caster at any distance), and only where no
+   page covers the way, the TLAS and terrain march within `gi_hardware_reach`. A hit's light no longer
    changes as it enters or leaves the screen, which is what made the light jump. Rays are **guided**:
    an 8×8 grid of lobes over each surfel's hemisphere learns where its light comes from, and once a
    surfel has 16 frames, nine rays in ten follow it, each divided by the mixed pdf so the average

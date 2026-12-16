@@ -31,10 +31,12 @@ struct SurfelFrame {
     // times its intensity.
     sun: vec4<f32>,
     sun_color: vec4<f32>,
-    // y how far a hardware ray looks for a hit (#2152).
+    // y how far a hardware ray looks for a hit (#2152), w 1 when the sun's shadow pages are bound.
     hardware: vec4<f32>,
     // The sky's up at the eye (#2162): away from the nearest planet's centre.
     up: vec4<f32>,
+    // The nearest body: xyz its centre, w its radius, 0 without one.
+    body: vec4<f32>,
 }
 
 // `MeshInstance` in scene.rs, field for field.

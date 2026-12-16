@@ -138,6 +138,18 @@ pub(super) fn debug_controls(
              No albedo and no direct light, so only the GI is judged.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiSurfelAge {
+        ui.label(
+            egui::RichText::new("red = newborn surfel · green = settled · magenta = uncovered")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "Each surface by how far the GI surfels covering it are through their 64-frame \
+             fade-in. Where the light darkens and brightens under a still sun, red here means the \
+             change comes from surfels being born.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::AmbientOcclusion {
         ui.label(
             egui::RichText::new("short-range occlusion · white open, black hidden")

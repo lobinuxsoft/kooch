@@ -195,9 +195,28 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
     return miss;
 }
 
-// The sun on `p`, as far as the terrain is concerned.
+// The sun on `p`: the planet's bulk, the shadow pages, else the terrain march.
 fn terrain_sunlit(p: vec3<f32>) -> bool {
+    if !planet_sunlit(p) {
+        return false;
+    }
+    // The screen's own shadow first, which sees every caster; the march where no page covers.
+    let paged = gi_page_sun(p);
+    if paged >= 0.0 {
+        return paged > 0.5;
+    }
     return terrain_trace(p, -surfels.sun.xyz, surfels.hardware.y, TERRAIN_SHADOW_STEPS).t < 0.0;
+}
+
+// Whether the planet's bulk, which no march reaches, hides the sun: the line toward it passes
+// through the body. Without it a night-side face turned down at the sun was lit (#2166).
+fn planet_sunlit(p: vec3<f32>) -> bool {
+    if !(surfels.body.w > 0.0) {
+        return true;
+    }
+    let oc = p - surfels.body.xyz;
+    let b = dot(oc, -surfels.sun.xyz);
+    return b >= 0.0 || dot(oc, oc) - b * b > surfels.body.w * surfels.body.w;
 }
 
 // Whether the sun reaches a terrain hit: the surface faces it and no terrain on the way blocks it.

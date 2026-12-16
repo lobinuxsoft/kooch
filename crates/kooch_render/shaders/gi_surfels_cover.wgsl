@@ -70,6 +70,8 @@ struct Gather {
     // The albedo the surfels learnt, weighted like the light, and the weight of those that did.
     albedo: vec3<f32>,
     known: f32,
+    // How far its surfels are through their fade-in, weighted like the light: the age view.
+    settled: f32,
 }
 
 fn surfel_color(slot: u32) -> vec3<f32> {
@@ -80,7 +82,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
@@ -128,6 +130,7 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
                 g.light = g.light + w * surfel_irradiance(slot, n);
                 g.weight = g.weight + w;
                 g.tint = g.tint + w * surfel_color(slot);
+                g.settled = g.settled + w * saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES);
                 let albedo = unpack4x8unorm(surfel_albedo[slot]);
                 g.albedo = g.albedo + (w * albedo.a) * albedo.rgb;
                 g.known = g.known + w * albedo.a;
@@ -154,7 +157,7 @@ fn gi_cover(
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
     if all(pixel < surfels.size.xy) {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);

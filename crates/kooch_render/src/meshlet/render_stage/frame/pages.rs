@@ -15,8 +15,8 @@ use super::super::stage::MeshletRenderStage;
 
 /// What the project's render settings say about virtual shadow maps.
 #[derive(Copy, Clone, Debug, PartialEq)]
-struct PageSettings {
-    enabled: bool,
+pub(super) struct PageSettings {
+    pub(super) enabled: bool,
     paint: bool,
     density: u32,
     pool: PoolConfig,
@@ -113,7 +113,7 @@ fn read_epoch(resources: &Resources) -> u32 {
     epoch
 }
 
-fn page_settings(resources: &Resources) -> PageSettings {
+pub(super) fn page_settings(resources: &Resources) -> PageSettings {
     // 🔴 `ShadowSettings`, not `RenderSettings`, and `unwrap_or_default` rather than an early
     // return. Both halves of that were the bug.
     let shadows = resources

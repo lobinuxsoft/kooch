@@ -17,6 +17,7 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
         MeshletDebugMode::Surfels => SurfelPaint::Surfels,
         MeshletDebugMode::GiIrradiance => SurfelPaint::Irradiance,
         MeshletDebugMode::GiRays => SurfelPaint::Rays,
+        MeshletDebugMode::GiSurfelAge => SurfelPaint::Age,
         _ => SurfelPaint::Off,
     }
 }
@@ -92,6 +93,18 @@ impl MeshletRenderStage {
             .get::<crate::meshlet::GpuMeshes>()
             .and_then(|m| m.field().cloned());
         let field = resources.get::<crate::gi::GiField>();
+        // What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
+        let pages = match (&self.page_raster, &self.page_marker) {
+            (Some(raster), Some(marker)) if super::pages::page_settings(resources).enabled => {
+                Some(crate::gi::SurfelPages {
+                    uniform: raster.uniform_buffer(),
+                    span: raster.uniform_span(super::pages::page_view_index(view_id)),
+                    slots: marker.pool().slots(),
+                    atlas: raster.atlas(),
+                })
+            }
+            _ => None,
+        };
         let Some(view) = self.views.get(view_id) else {
             return;
         };
@@ -142,6 +155,7 @@ impl MeshletRenderStage {
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),
                 field: field.as_deref(),
+                pages,
             },
             settings,
         );

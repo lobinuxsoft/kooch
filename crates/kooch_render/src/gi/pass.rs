@@ -13,6 +13,8 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
+    include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
 );
 /// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
@@ -26,6 +28,8 @@ const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
+    include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
@@ -53,6 +57,8 @@ pub(super) struct SurfelFrame {
     hardware: [f32; 4],
     /// The sky's up at the eye: away from the nearest body's centre, world up without one.
     up: [f32; 4],
+    /// The nearest body: xyz its centre, w its radius, 0 without one.
+    body: [f32; 4],
 }
 
 /// Which GI debug view paints over the frame.
@@ -63,6 +69,8 @@ pub enum SurfelPaint {
     Surfels = 1,
     /// What the shading's ambient reads.
     Irradiance = 2,
+    /// Each surface by how far its surfels are through their fade-in: red newborn, green settled.
+    Age = 4,
     /// Where each pixel's rays end: screen, TLAS or sky.
     Rays = 3,
 }
@@ -105,6 +113,18 @@ pub struct SurfelView<'a> {
     pub terrain: Option<&'a crate::meshlet::TerrainField>,
     /// The terrain's SDF cascades, which every provider marches off screen (#2158).
     pub field: Option<&'a super::GiField>,
+    /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
+    pub pages: Option<SurfelPages<'a>>,
+}
+
+/// The virtual shadow map's sun pages, as the shading binds them.
+#[derive(Clone, Copy)]
+pub struct SurfelPages<'a> {
+    pub uniform: &'a wgpu::Buffer,
+    /// This camera's slice of `uniform`, `(0, 0)` for the whole buffer.
+    pub span: (u64, u64),
+    pub slots: &'a wgpu::Buffer,
+    pub atlas: &'a wgpu::TextureView,
 }
 
 /// The scene the hardware rays query.
@@ -223,9 +243,9 @@ impl SurfelPass {
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
         let ambient = view.ambient;
-        let (up, day) = sky_frame(view.body, view.eye, view.sun.map(|(d, _)| d));
-        let sky = ambient.sky_color * ambient.intensity * day;
-        let ground = ambient.ground_color * ambient.intensity * day;
+        let up = sky_up(view.body, view.eye);
+        let sky = ambient.sky_color * ambient.intensity;
+        let ground = ambient.ground_color * ambient.intensity;
         queue.write_buffer(
             &pool.uniform,
             0,
@@ -269,9 +289,10 @@ impl SurfelPass {
                     } else {
                         0.0
                     },
-                    0.0,
+                    if view.pages.is_some() { 1.0 } else { 0.0 },
                 ],
                 up: [up.x, up.y, up.z, 0.0],
+                body: view.body.unwrap_or([0.0; 4]),
             }),
         );
         // Every frame rather than cached: the depth and colour views are replaced on a
@@ -405,19 +426,10 @@ mod tests;
 
 use bindings::{bind, buffer, filter_layout, filter_pipeline, layout};
 
-/// Half-width of the dusk band, in the cosine of the sun over the local horizon. Mirrors
-/// `INTI_DUSK` in `inti_pbr.wgsl`.
-const DUSK: f32 = 0.15;
-
-/// The sky's up at `eye` and how much of it is day: a planet's night side gets no sky light.
-fn sky_frame(body: Option<[f32; 4]>, eye: Vec3, sun: Option<Vec3>) -> (Vec3, f32) {
-    let Some(body) = body else {
-        return (Vec3::Y, 1.0);
-    };
-    let up = (eye - Vec3::new(body[0], body[1], body[2])).normalize_or(Vec3::Y);
-    let day = sun.map_or(1.0, |travel| {
-        let t = ((up.dot(-travel) + DUSK) / (2.0 * DUSK)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    });
-    (up, day)
+/// The sky's up at `eye`: away from the nearest body's centre, world up without one. The night
+/// side keeps the authored ambient, as `inti_sky_frame`, until an atmosphere replaces it (#248).
+fn sky_up(body: Option<[f32; 4]>, eye: Vec3) -> Vec3 {
+    body.map_or(Vec3::Y, |b| {
+        (eye - Vec3::new(b[0], b[1], b[2])).normalize_or(Vec3::Y)
+    })
 }

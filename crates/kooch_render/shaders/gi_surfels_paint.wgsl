@@ -88,7 +88,11 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         paint_block(pixel, rgb);
         return;
     }
-    if surfels.mode.x == 2u {
+    if surfels.mode.x == 4u {
+        // Red newborn, green once through its fade-in (#2166).
+        let settled = g.settled / g.weight;
+        rgb = mix(vec3<f32>(1.0, 0.1, 0.05), vec3<f32>(0.1, 0.9, 0.2), settled);
+    } else if surfels.mode.x == 2u {
         // What the ambient adds to a white surface, through a plain Reinhard.
         let c = g.light / g.weight * surfels.tune.y;
         rgb = mix(rgb, c / (vec3<f32>(1.0) + c), saturate(g.weight));
