@@ -85,13 +85,15 @@ impl FrameCap {
         if self.budget.is_zero() {
             return None;
         }
-        // A frame that overran owes time it can never repay, and catching up would spend the next
-        // frames in a burst — exactly the uneven gap the cap exists to remove. Restart instead.
+        // An overrun starts the next frame at once and restarts the cadence from it (#814): sleeping
+        // a whole budget after it added 8.3 ms to every frame over 8.3, and catching up would burst.
         let next = match self.next {
-            Some(next) if next.checked_add(self.budget).is_some_and(|due| due > now) => next,
-            _ => now,
+            None => now.checked_add(self.budget)?,
+            Some(next) => match next.checked_add(self.budget).filter(|due| *due > now) {
+                Some(due) => due,
+                None => now,
+            },
         };
-        let next = next.checked_add(self.budget)?;
         self.next = Some(next);
         Some(next)
     }

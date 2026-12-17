@@ -111,7 +111,8 @@ fn a_cap_paces_evenly() {
     assert_eq!(second - first, budget);
 }
 
-/// An overrun owes time it can never repay, and catching up would spend the next frames in a burst.
+/// An overrun starts the next frame at once: sleeping after it made every slow frame a budget
+/// slower (#814). The cadence then restarts from there, so nothing is caught up in a burst.
 #[test]
 fn an_overrun_restarts_the_cap() {
     let mut cap = FrameCap::new(100.0);
@@ -119,8 +120,10 @@ fn an_overrun_restarts_the_cap() {
     let first = cap.deadline(start).unwrap();
 
     let late = first + Duration::from_millis(50);
+    assert_eq!(cap.deadline(late).unwrap(), late);
+    let after = late + Duration::from_millis(4);
     assert_eq!(
-        cap.deadline(late).unwrap(),
+        cap.deadline(after).unwrap(),
         late + Duration::from_millis(10)
     );
 }
