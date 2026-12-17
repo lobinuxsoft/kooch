@@ -2,6 +2,7 @@
 //! per-pixel gather and spawn (#2149, #2150), the rays (#2151), and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::{GiSettings, SURFELS_RANGE, SurfelPool};
 
@@ -308,7 +309,7 @@ impl SurfelPass {
             pass.set_bind_group(0, &bound, &[]);
             if reset {
                 pass.set_pipeline(&self.reset);
-                pass.dispatch_workgroups(slots.max(cells), 1, 1);
+                pass.dispatch_counted(slots.max(cells), 1, 1);
             }
             // Every list is bounded by the capacity, so a dispatch over it with the count checked
             // in the shader needs no indirect arguments.
@@ -319,10 +320,10 @@ impl SurfelPass {
                 (&self.bin, slots),
             ] {
                 pass.set_pipeline(pipeline);
-                pass.dispatch_workgroups(groups, 1, 1);
+                pass.dispatch_counted(groups, 1, 1);
             }
             pass.set_pipeline(&self.cover);
-            pass.dispatch_workgroups(grid.0, grid.1, 1);
+            pass.dispatch_counted(grid.0, grid.1, 1);
             let filters = [
                 self.bind_filter(device, pool, view, 0, (&pool.raw, &pool.irradiance)),
                 self.bind_filter(device, pool, view, 1, (&pool.irradiance, &pool.across)),
@@ -331,7 +332,7 @@ impl SurfelPass {
             pass.set_pipeline(&self.filter);
             for bound in &filters {
                 pass.set_bind_group(0, bound, &[]);
-                pass.dispatch_workgroups(
+                pass.dispatch_counted(
                     view.render_size.0.div_ceil(8),
                     view.render_size.1.div_ceil(8),
                     1,
@@ -382,7 +383,7 @@ impl SurfelPass {
         });
         pass.set_bind_group(0, bound, &[]);
         pass.set_pipeline(&self.trace);
-        pass.dispatch_workgroups(pool.capacity.div_ceil(GROUP), 1, 1);
+        pass.dispatch_counted(pool.capacity.div_ceil(GROUP), 1, 1);
     }
 
     /// The debug view over the frame's final colour, after the shading and any upscaler cut.
@@ -397,7 +398,7 @@ impl SurfelPass {
         pass.set_bind_group(0, bound, &[]);
         pass.set_pipeline(&self.paint);
         let grid = grid_of(pool.render_size());
-        pass.dispatch_workgroups(grid.0, grid.1, 1);
+        pass.dispatch_counted(grid.0, grid.1, 1);
     }
 }
 

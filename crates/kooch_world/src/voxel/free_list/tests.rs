@@ -7,6 +7,7 @@ use crate::voxel::{
 };
 use glam::Vec3;
 use kooch_core::Aabb;
+use kooch_core::gpu::count::CountedCompute as _;
 use std::collections::HashSet;
 
 fn unit_bounds() -> Aabb {
@@ -65,7 +66,7 @@ fn dispatch(
         });
         cpass.set_pipeline(pipeline);
         cpass.set_bind_group(0, bg, &[]);
-        cpass.dispatch_workgroups(workgroups, 1, 1);
+        cpass.dispatch_counted(workgroups, 1, 1);
     }
     queue.submit(std::iter::once(encoder.finish()));
 }

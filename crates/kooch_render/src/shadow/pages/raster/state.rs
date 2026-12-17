@@ -1,6 +1,7 @@
 //! What a frame writes before it draws: generations, moved casters, uniforms and bind groups.
 
 use super::*;
+use kooch_core::gpu::count::CountedCompute as _;
 
 impl PageRasterizer {
     /// The sun's `tan(angular radius)` and the widest penumbra in metres, carried in `bias.zw`
@@ -347,13 +348,13 @@ impl PageRasterizer {
         pass.set_bind_group(0, &bind_group, &offset);
         let (x, y) =
             kooch_core::gpu::tiled_workgroups(self.compact_threads(device, lamps.len() as u32), 64);
-        pass.dispatch_workgroups(x, y, 1);
+        pass.dispatch_counted(x, y, 1);
         pass.set_pipeline(&self.expand_args_pass);
-        pass.dispatch_workgroups(self.buckets().div_ceil(64), 1, 1);
+        pass.dispatch_counted(self.buckets().div_ceil(64), 1, 1);
         // Without a pair list this only fixes the vertex count, which is
         // exactly the half worth asserting on without a scene.
         pass.set_pipeline(&self.draw_args_pass);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
 
     pub(super) fn compact_bind_group(

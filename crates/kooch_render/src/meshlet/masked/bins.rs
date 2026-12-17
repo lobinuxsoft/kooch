@@ -4,6 +4,7 @@ use super::{MASKED_BINS, MaskedRaster};
 use crate::material::MaterialPipeline;
 use crate::meshlet::dispatcher::MeshletCull;
 use crate::meshlet::scene::MeshletScene;
+use kooch_core::gpu::count::{CountedCompute as _, CountedRender as _};
 
 /// A bin's `BinArgs`: the instanced draw, then the mesh grid and count (#2134).
 const ARGS_BYTES: u64 = 32;
@@ -112,7 +113,7 @@ impl MaskedRaster {
             pass.set_bind_group(0, &group, &[]);
             pass.set_bind_group(1, &dispatch, &[]);
             pass.set_pipeline(&self.layouts.prepare);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("masked_bins"),
@@ -120,11 +121,11 @@ impl MaskedRaster {
         });
         pass.set_bind_group(0, &group, &[]);
         pass.set_pipeline(&self.layouts.count);
-        pass.dispatch_workgroups_indirect(&bins.dispatch, 0);
+        pass.dispatch_indirect_counted(&bins.dispatch, 0);
         pass.set_pipeline(&self.layouts.offsets);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
         pass.set_pipeline(&self.layouts.scatter);
-        pass.dispatch_workgroups_indirect(&bins.dispatch, 0);
+        pass.dispatch_indirect_counted(&bins.dispatch, 0);
     }
 
     /// One indirect draw per bin, into the pass the opaque raster just drew in. `vbuf64` is the
@@ -208,8 +209,8 @@ impl MaskedRaster {
             pass.set_bind_group(4, &group, &[]);
             let args = bin as u64 * ARGS_BYTES;
             match mesh {
-                Some(_) => pass.draw_mesh_tasks_indirect(&bins.args, args + 16),
-                None => pass.draw_indirect(&bins.args, args),
+                Some(_) => pass.draw_tasks_indirect_counted(&bins.args, args + 16),
+                None => pass.draw_indirect_counted(&bins.args, args),
             }
         }
     }

@@ -1,6 +1,7 @@
 use crate::meshlet::cull::CullParams;
 use crate::meshlet::pool::GpuGlobalMeshPool;
 use crate::meshlet::scene::{MeshletScene, SceneCullParams};
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_core::gpu::tiled_workgroups;
 
 use super::super::MeshletCull;
@@ -130,7 +131,7 @@ impl MeshletCull {
             pass.set_bind_group(1, &pool_bg, &[]);
             pass.set_bind_group(2, &scene_with_hi_z_bg, &[]);
             pass.set_bind_group(3, &group_err_bg, &[]);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -142,7 +143,7 @@ impl MeshletCull {
             pass.set_bind_group(1, &pool_bg, &[]);
             pass.set_bind_group(2, &scene_with_hi_z_bg, &[]);
             pass.set_bind_group(3, &group_err_bg, &[]);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
 
         // Mirror visible_count → indirect_args.instance_count so the pass-A raster has a draw count
@@ -271,7 +272,7 @@ impl MeshletCull {
             pass.set_bind_group(1, &pool_bg, &[]);
             pass.set_bind_group(2, &scene_with_hi_z_bg, &[]);
             pass.set_bind_group(3, &group_err_bg, &[]);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
 
         // Final mirror: visible_count now reflects pass A + pass B

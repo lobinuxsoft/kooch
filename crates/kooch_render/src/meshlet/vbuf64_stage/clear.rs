@@ -2,6 +2,7 @@
 //! it (#481).
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedCompute as _;
 use wgpu::util::DeviceExt;
 
 const SHADER_SOURCE: &str = include_str!("../../../shaders/meshlet_clear_vbuf64.wgsl");
@@ -138,6 +139,6 @@ impl Vbuf64Clear {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
-        pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
+        pass.dispatch_counted(size.0.div_ceil(8), size.1.div_ceil(8), 1);
     }
 }

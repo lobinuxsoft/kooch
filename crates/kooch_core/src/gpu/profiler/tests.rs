@@ -1,6 +1,7 @@
 //! End-to-end: a scope opened on an encoder has to come back out as a puffin scope on the `GPU`
 //! thread.
 
+use crate::gpu::count::CountedCompute as _;
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -277,7 +278,7 @@ fn a_pass_scope_is_timed() {
             pass.set_pipeline(&pipeline);
             for _ in 0..2 {
                 let query = scopes.begin_in("shader a", &mut pass, Some(&parent));
-                pass.dispatch_workgroups(64, 64, 1);
+                pass.dispatch_counted(64, 64, 1);
                 scopes.end_in(&mut pass, query);
             }
         }

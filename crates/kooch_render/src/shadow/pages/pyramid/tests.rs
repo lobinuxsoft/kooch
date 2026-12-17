@@ -1,5 +1,6 @@
 use super::*;
 use crate::shadow::pages::pool::{PAGE_READ, PAGE_WORK};
+use kooch_core::gpu::count::CountedCompute as _;
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let adapter = kooch_core::gpu::test_adapter()?;
@@ -422,7 +423,7 @@ fn the_pyramid_never_misses_a_page() {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups((rects.len() as u32).div_ceil(64), 1, 1);
+        pass.dispatch_counted((rects.len() as u32).div_ceil(64), 1, 1);
     }
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

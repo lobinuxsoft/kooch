@@ -3,6 +3,7 @@
 //! first.
 
 use super::{LOD_LEVELS, SparseGrid};
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// WGSL source of the downsample cascade pass.
 pub const DOWNSAMPLE_WGSL: &str = include_str!("../../shaders/sparse_downsample.wgsl");
@@ -93,7 +94,7 @@ impl DownsamplePass {
         });
         pass.set_pipeline(&self.pipelines[cascade_idx as usize]);
         pass.set_bind_group(0, &bg, &[]);
-        pass.dispatch_workgroups_indirect(grid.populate_indirect_args_buffer(0), 0);
+        pass.dispatch_indirect_counted(grid.populate_indirect_args_buffer(0), 0);
     }
 
     fn create_bg(

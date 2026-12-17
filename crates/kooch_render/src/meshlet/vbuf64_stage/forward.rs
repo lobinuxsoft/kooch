@@ -12,6 +12,7 @@ mod mesh;
 
 use crate::meshlet::vbuf64_stage::shader_cache::BLENDED;
 use bytemuck::bytes_of;
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::contact_shadow::ContactShadowUbo;
 use crate::material::MaterialPipeline;
@@ -387,7 +388,7 @@ impl SortedPass {
             if mesh_layout.is_some() {
                 mesh::draw_run(&mut pass, &run.range);
             } else {
-                pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
+                pass.draw_counted(0..MESHLET_TRIANGLES * 3, run.range.clone());
             }
         }
     }

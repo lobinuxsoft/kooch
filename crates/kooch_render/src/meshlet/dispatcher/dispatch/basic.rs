@@ -1,5 +1,6 @@
 use crate::meshlet::cull::CullParams;
 use crate::meshlet::gpu_meshlet::GpuMeshletMesh;
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_core::gpu::tiled_workgroups;
 
 use super::super::MeshletCull;
@@ -38,7 +39,7 @@ impl MeshletCull {
             pass.set_pipeline(&pipelines.pipeline);
             pass.set_bind_group(0, &cull_bg, &[params]);
             let (groups_x, groups_y) = tiled_workgroups(mesh.meshlet_count, 64);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
 
         self.mirror_count_to_indirect_args(encoder);
@@ -94,7 +95,7 @@ impl MeshletCull {
             pass.set_bind_group(0, &cull_bg, &[params]);
             pass.set_bind_group(1, &hi_z_bg, &[]);
             let (groups_x, groups_y) = tiled_workgroups(mesh.meshlet_count, 64);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
 
         self.mirror_count_to_indirect_args(encoder);

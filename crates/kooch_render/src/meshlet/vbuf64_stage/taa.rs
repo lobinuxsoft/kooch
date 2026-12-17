@@ -23,6 +23,7 @@
 //! meanings apart, against eight to duplicate the colour.
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::meshlet::deferred::HDR_COLOR_FORMAT;
 
@@ -340,7 +341,7 @@ impl Taa {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
         }
 
         state.index = target;

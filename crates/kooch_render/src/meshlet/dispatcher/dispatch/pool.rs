@@ -1,6 +1,7 @@
 use crate::meshlet::cull::CullParams;
 use crate::meshlet::pool::GpuGlobalMeshPool;
 use crate::meshlet::scene::{MeshletScene, SceneCullParams};
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_core::gpu::tiled_workgroups;
 
 use super::super::MeshletCull;
@@ -50,7 +51,7 @@ impl MeshletCull {
             pass.set_bind_group(1, &binds.pool, &[]);
             pass.set_bind_group(2, &binds.scene, &[]);
             let (groups_x, groups_y) = tiled_workgroups(total_threads, 64);
-            pass.dispatch_workgroups(groups_x, groups_y, 1);
+            pass.dispatch_counted(groups_x, groups_y, 1);
         }
 
         self.mirror_count_to_indirect_args(encoder);

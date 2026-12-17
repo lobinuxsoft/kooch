@@ -5,6 +5,7 @@
 //! not a second implementation of it. What differs is the frame around it: one primitive
 //! rasterised, one key light, and none of Inti, the shadow pages or the visibility buffer.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::hash::{Hash, Hasher};
 
 use glam::Vec3;
@@ -394,7 +395,7 @@ impl ShaderPreview {
             pass.set_bind_group(4, &texture_bg, &[]);
             pass.set_vertex_buffer(0, self.mesh.vertices.slice(..));
             pass.set_index_buffer(self.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.mesh.count, 0, 0..1);
+            pass.draw_indexed_counted(0..self.mesh.count, 0, 0..1);
         }
         queue.submit(Some(encoder.finish()));
     }

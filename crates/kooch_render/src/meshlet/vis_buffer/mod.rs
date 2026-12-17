@@ -2,6 +2,7 @@
 
 mod scene;
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
@@ -228,7 +229,7 @@ impl MeshletVisRasterizer {
         pass.set_bind_group(0, &self.camera_bg, &[]);
         pass.set_bind_group(1, meshlet_bg, &[]);
         pass.set_bind_group(2, &visible_bg, &[]);
-        pass.draw_indirect(cull.indirect_args_buffer(), 0);
+        pass.draw_indirect_counted(cull.indirect_args_buffer(), 0);
     }
 }
 

@@ -1,3 +1,4 @@
+use kooch_core::gpu::count::CountedRender as _;
 use std::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
@@ -251,6 +252,6 @@ impl MeshGizmoRenderer {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..indices.len() as u32, 0, 0..1);
+        pass.draw_indexed_counted(0..indices.len() as u32, 0, 0..1);
     }
 }

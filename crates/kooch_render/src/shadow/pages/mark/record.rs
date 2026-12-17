@@ -219,38 +219,38 @@ impl PageMarker {
             );
             pass.set_pipeline(&self.clear);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(span_x, span_y, 1);
+            pass.dispatch_counted(span_x, span_y, 1);
             if reap.is_some() {
                 pass.set_pipeline(&self.reap);
-                pass.dispatch_workgroups(span_x, span_y, 1);
+                pass.dispatch_counted(span_x, span_y, 1);
             }
             pass.set_pipeline(&self.pipeline);
             let threads = (viewport.0.div_ceil(rate), viewport.1.div_ceil(rate));
-            pass.dispatch_workgroups(threads.0.div_ceil(GROUP), threads.1.div_ceil(GROUP), 1);
+            pass.dispatch_counted(threads.0.div_ceil(GROUP), threads.1.div_ceil(GROUP), 1);
             // Olsson §III (#952): the same marking over OCCUPIED FROXELS rather than pixels — 199
             // of them against 163 864 covered pixels in `many_lights`.
             if self.cluster {
                 pass.set_pipeline(&self.froxel_mark);
-                pass.dispatch_workgroups(OCCUPANCY_MAX.div_ceil(GROUP * GROUP), 1, 1);
+                pass.dispatch_counted(OCCUPANCY_MAX.div_ceil(GROUP * GROUP), 1, 1);
             }
             // The seat passes (#942), in an order that is the algorithm: rank the demand, clear
             // what the plan does not fund, seat what it does. Dispatch boundaries are the barriers
             // between them.
             pass.set_pipeline(&self.plan);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
             pass.set_pipeline(&self.preempt);
-            pass.dispatch_workgroups(span_x, span_y, 1);
+            pass.dispatch_counted(span_x, span_y, 1);
             // After every release of the frame, so what they freed is seated this frame.
             pass.set_pipeline(&self.gather);
-            pass.dispatch_workgroups(self.pool.config().total().div_ceil(GROUP * GROUP), 1, 1);
+            pass.dispatch_counted(self.pool.config().total().div_ceil(GROUP * GROUP), 1, 1);
             pass.set_pipeline(&self.adopt);
-            pass.dispatch_workgroups(span_x, span_y, 1);
+            pass.dispatch_counted(span_x, span_y, 1);
             pass.set_pipeline(&self.bias);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
             // After the marking has filled the bitmap; one group covers
             // `OCCUPANCY_WORDS`.
             pass.set_pipeline(&self.census);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
         // Kept for `record_paint`, which runs after the shading and needs
         // every one of these bindings — the depth, the view uniform and

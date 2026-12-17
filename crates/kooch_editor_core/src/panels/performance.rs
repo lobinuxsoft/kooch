@@ -207,18 +207,18 @@ pub(crate) fn draw_performance_content(
                         );
                         metric_with_tooltip(
                             ui,
-                            "Draw calls / frame",
+                            "Draws / frame",
                             &perf_stats.draw_calls.to_string(),
-                            // #492 audit: explain why the empty-scene floor
-                            // is non-zero so the artist doesn't read it as
-                            // a leak.
-                            "Editor base passes (sky + viewport blit + egui paint = 3) \
-                         plus the meshlet stage's per-frame draw count \
-                         (0 = empty scene, 4 = R64 atomic vbuf path, \
-                         6 = R32 + Hi-Z 2-pass path). \
-                         MeshRenderer.visible = false drops the entity at sync \
-                         time, so an invisible mesh never reaches the cull \
-                         pipeline and never bumps this number.",
+                            "Draws this process recorded last frame, counted where each is \
+                             recorded (#2174). An indirect draw counts once: the GPU sizes it. \
+                             egui's own paint is not counted.",
+                        );
+                        metric_with_tooltip(
+                            ui,
+                            "Dispatches / frame",
+                            &perf_stats.dispatches.to_string(),
+                            "Compute dispatches this process recorded last frame. In a \
+                             GPU-driven frame most of the work is here, not in draws.",
                         );
                     });
                 },

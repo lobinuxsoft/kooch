@@ -1,6 +1,7 @@
 //! Compute shading over the visibility buffer (#824) — the tile's light list, read once.
 
 use bytemuck::bytes_of;
+use kooch_core::gpu::count::CountedCompute as _;
 
 use crate::contact_shadow::ContactShadowUbo;
 use crate::material::{MaterialPipeline, MaterialTexturePool};
@@ -517,7 +518,7 @@ impl ComputeShading {
             let query =
                 scopes.map(|s| s.begin_in(crate::meshlet::shader_scope(shader), &mut pass, parent));
             // Only the tiles this material covers (#1157).
-            pass.dispatch_workgroups_indirect(&binned.args, u64::from(slot) * 12);
+            pass.dispatch_indirect_counted(&binned.args, u64::from(slot) * 12);
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end_in(&mut pass, query);
             }

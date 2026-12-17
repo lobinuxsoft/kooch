@@ -3,6 +3,7 @@
 //! [`LOD_LEVELS`](super::LOD_LEVELS).
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::{LOD_COUNT, LOD_LEVELS, METRICS_BUFFER_SIZE, POOL_TEXTURE_FORMAT, SparseGrid};
 
@@ -184,7 +185,7 @@ impl MetricsPass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
 }
 

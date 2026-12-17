@@ -1,0 +1,10 @@
+# Every draw and dispatch goes through `kooch_core::gpu::count`, or the HUD's count lies (#2174).
+disallowed-methods = [
+  { path = "wgpu::ComputePass::dispatch_workgroups", reason = "use CountedCompute::dispatch_counted (#2174)" },
+  { path = "wgpu::ComputePass::dispatch_workgroups_indirect", reason = "use CountedCompute::dispatch_indirect_counted (#2174)" },
+  { path = "wgpu::RenderPass::draw", reason = "use CountedRender::draw_counted (#2174)" },
+  { path = "wgpu::RenderPass::draw_indexed", reason = "use CountedRender::draw_indexed_counted (#2174)" },
+  { path = "wgpu::RenderPass::draw_indirect", reason = "use CountedRender::draw_indirect_counted (#2174)" },
+  { path = "wgpu::RenderPass::draw_mesh_tasks", reason = "use CountedRender::draw_tasks_counted (#2174)" },
+  { path = "wgpu::RenderPass::draw_mesh_tasks_indirect", reason = "use CountedRender::draw_tasks_indirect_counted (#2174)" },
+]

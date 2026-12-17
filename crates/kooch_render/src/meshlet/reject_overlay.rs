@@ -1,5 +1,6 @@
 //! Reject-reason debug overlay (#454.4).
 
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_core::gpu::tiled_workgroups;
 
 use std::num::NonZeroU64;
@@ -221,7 +222,7 @@ impl MeshletRejectOverlay {
         pass.set_bind_group(1, &pool_bg, &[]);
         pass.set_bind_group(2, &scene_bg, &[]);
         pass.set_bind_group(3, &debug_bg, &[]);
-        pass.dispatch_workgroups(groups_x, groups_y, 1);
+        pass.dispatch_counted(groups_x, groups_y, 1);
     }
 }
 

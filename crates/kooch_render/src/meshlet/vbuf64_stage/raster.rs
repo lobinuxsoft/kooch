@@ -1,5 +1,6 @@
 //! Atomic R64 visibility-buffer rasterizer (#493).
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::num::NonZeroU64;
 
 use bytemuck::bytes_of;
@@ -342,7 +343,7 @@ impl Vbuf64Rasterizer {
                 .as_ref()
                 .is_some_and(|m| m.draw(device, &self.kept, &mut pass, cull));
         if !meshed {
-            pass.draw_indirect(cull.indirect_args_buffer(), 0);
+            pass.draw_indirect_counted(cull.indirect_args_buffer(), 0);
         }
         if let Some(masked) = masked {
             masked.draw(

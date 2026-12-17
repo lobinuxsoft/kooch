@@ -1,6 +1,7 @@
 //! The pass between HDR radiance and the image (#732 phase 1).
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::meshlet::deferred::{DEFERRED_COLOR_FORMAT, HDR_COLOR_FORMAT};
 
@@ -186,7 +187,7 @@ impl Tonemap {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

@@ -1,6 +1,7 @@
 //! What the page transform does to a triangle: winding, slope, coverage, texel size, the table's layout.
 
 use super::*;
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// Which way a light-facing triangle winds after the page transform.
 const WINDING: &str = r#"
@@ -98,7 +99,7 @@ fn a_light_facing_triangle_is_the_front_face() {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
     queue.submit([encoder.finish()]);
 
@@ -210,7 +211,7 @@ fn a_tilt_gradient_is_directional() {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
     queue.submit([encoder.finish()]);
 

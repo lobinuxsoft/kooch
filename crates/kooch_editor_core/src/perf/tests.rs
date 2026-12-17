@@ -11,6 +11,7 @@ fn default_is_all_zeroed_with_none_gpu_ms() {
     assert_eq!(s.gpu_frame_ms, None);
     assert_eq!(s.vram_tracked_bytes, 0);
     assert_eq!(s.draw_calls, 0);
+    assert_eq!(s.dispatches, 0);
     assert_eq!(s.remote, None, "local mode reports no remote cost");
     assert_eq!(s.breakdown, FrameBreakdown::default());
 }

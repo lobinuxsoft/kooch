@@ -9,6 +9,7 @@
 //! compute.dispatch(&device, &queue, &buf_a, &buf_b, &buf_out, 1024);
 //! ```
 
+use crate::gpu::count::CountedCompute as _;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, Buffer, CommandEncoderDescriptor, ComputePassDescriptor, ComputePipeline,
@@ -126,7 +127,7 @@ impl VectorAddCompute {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(count.div_ceil(WORKGROUP_SIZE), 1, 1);
+            pass.dispatch_counted(count.div_ceil(WORKGROUP_SIZE), 1, 1);
         }
 
         queue.submit(std::iter::once(encoder.finish()));

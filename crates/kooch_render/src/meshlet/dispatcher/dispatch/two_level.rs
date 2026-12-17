@@ -1,6 +1,7 @@
 use crate::meshlet::cull::CullParams;
 use crate::meshlet::pool::GpuGlobalMeshPool;
 use crate::meshlet::scene::{MeshletScene, SceneCullParams};
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_core::gpu::tiled_workgroups;
 
 use super::super::MeshletCull;
@@ -76,7 +77,7 @@ impl MeshletCull {
             self.dispatch_gated(&mut pass, tiled_workgroups(scene_params.instance_count, 64));
 
             pass.set_pipeline(&pipelines.pipeline_cull_expand_args);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
 
         encoder.copy_buffer_to_buffer(
@@ -98,10 +99,10 @@ impl MeshletCull {
             // it. That is the property the whole change turns on: a CPU-side count would need a
             // readback, and a readback in the hot path is a frame of latency.
             pass.set_pipeline(&pipelines.pipeline_lod_group_max_err_chunked);
-            pass.dispatch_workgroups_indirect(&self.chunk_args, 0);
+            pass.dispatch_indirect_counted(&self.chunk_args, 0);
 
             pass.set_pipeline(&pipelines.pipeline_cull_scene_pool_atomic_chunked);
-            pass.dispatch_workgroups_indirect(&self.chunk_args, 0);
+            pass.dispatch_indirect_counted(&self.chunk_args, 0);
         }
 
         self.mirror_count_to_indirect_args(encoder);

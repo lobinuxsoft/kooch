@@ -14,6 +14,7 @@
 //! wgpu inserts the barrier between passes, so nothing here has to.
 
 use super::buffers::ClusterBuffers;
+use kooch_core::gpu::count::{CountedCompute as _, CountedRender as _};
 
 const COMMON: &str = include_str!("../../shaders/cluster_common.wgsl");
 const Z_SLICE: &str = include_str!("../../shaders/cluster_z_slice.wgsl");
@@ -211,9 +212,9 @@ impl ClusterPasses {
             });
             pass.set_bind_group(0, build_bg, &[]);
             pass.set_pipeline(&self.z_slice);
-            pass.dispatch_workgroups(lights.div_ceil(Z_SLICE_GROUP), 1, 1);
+            pass.dispatch_counted(lights.div_ceil(Z_SLICE_GROUP), 1, 1);
             pass.set_pipeline(&self.finalize);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
 
         self.rasterize(encoder, buffers, raster_bg, &self.count, "cluster: count");
@@ -225,12 +226,12 @@ impl ClusterPasses {
             });
             pass.set_bind_group(0, build_bg, &[]);
             pass.set_pipeline(&self.allocate_local);
-            pass.dispatch_workgroups(cells.div_ceil(ALLOCATE_BLOCK), 1, 1);
+            pass.dispatch_counted(cells.div_ceil(ALLOCATE_BLOCK), 1, 1);
             // One workgroup on purpose: carrying each block's total into
             // the next is sequential, and a second dispatch is what
             // guarantees the first one finished.
             pass.set_pipeline(&self.allocate_global);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
 
         self.rasterize(
@@ -275,7 +276,7 @@ impl ClusterPasses {
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
-        pass.draw_indirect(&buffers.draw, 0);
+        pass.draw_indirect_counted(&buffers.draw, 0);
     }
 }
 

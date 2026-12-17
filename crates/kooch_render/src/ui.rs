@@ -1,6 +1,7 @@
 //! Drawing the UI over the finished frame (#96): instanced draws of [`UiQuad`]s, one per stretch
 //! of plain or same-shader quads, after the post-process, into the image that is presented.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::ops::Range;
 
 use kooch_ecs::{UiCurve, UiDrawList, UiMask, UiMirror, UiQuad};
@@ -405,7 +406,7 @@ fn draw_quads(pass: &mut wgpu::RenderPass<'_>, quads: &[UiQuad], range: Range<u3
             .find(|&next| (quads[next as usize].curve != 0) != curved)
             .unwrap_or(range.end);
         let vertices = if curved { CURVED_VERTICES } else { 4 };
-        pass.draw(0..vertices, at..end);
+        pass.draw_counted(0..vertices, at..end);
         at = end;
     }
 }

@@ -282,7 +282,10 @@ fn info_card(ui: &mut egui::Ui, perf: &crate::perf::EditorPerfStats, requested: 
         let mp = requested.0 as f64 * requested.1 as f64 / 1.0e6;
         for line in [
             format!("Size: {} × {} ({mp:.1}MP)", requested.0, requested.1),
-            format!("Draw Calls: {}", perf.draw_calls),
+            format!(
+                "Draws: {}  Dispatches: {}",
+                perf.draw_calls, perf.dispatches
+            ),
             format!("VRAM: {} MB", perf.vram_tracked_bytes / (1024 * 1024)),
             format!("RAM: {} MB", perf.ram_rss_mb),
         ] {

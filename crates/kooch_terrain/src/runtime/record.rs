@@ -7,6 +7,7 @@ use super::layout::{
     A_PLAN, A_TOUCH, A_WRITE, F_EDIT, F_PLACE, F_REPUBLISH, Frame,
 };
 use super::passes::Pass;
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// Every runtime entry point, in the order `Step` names them.
 pub(crate) const STEPS: [&str; 27] = [
@@ -111,15 +112,15 @@ pub(crate) struct Recording<'a> {
 
 fn dispatch(pass: &mut wgpu::ComputePass, args: &wgpu::Buffer, run: Run) {
     match run {
-        Run::Once => pass.dispatch_workgroups(1, 1, 1),
+        Run::Once => pass.dispatch_counted(1, 1, 1),
         Run::Over(n) => {
             let groups = n.div_ceil(64);
             if groups > 0 {
                 let x = groups.min(65535);
-                pass.dispatch_workgroups(x, groups.div_ceil(x), 1);
+                pass.dispatch_counted(x, groups.div_ceil(x), 1);
             }
         }
-        Run::From(slot) => pass.dispatch_workgroups_indirect(args, slot * 16),
+        Run::From(slot) => pass.dispatch_indirect_counted(args, slot * 16),
     }
 }
 

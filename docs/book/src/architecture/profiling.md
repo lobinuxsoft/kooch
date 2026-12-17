@@ -562,3 +562,11 @@ empty flamegraph with nothing to blame.
 They are `[patch.crates-io]` rather than plain git dependencies so the
 whole graph resolves to one copy, and pinned by `rev` rather than branch.
 **Remove the section when the releases land.**
+
+## Draws and dispatches (#2174)
+
+The Game view's card and the Performance panel show **Draws** and **Dispatches**: what this process
+recorded last frame, counted at each call through `kooch_core::gpu::count` (`CountedRender`,
+`CountedCompute`). The raw `wgpu` calls are banned in `clippy.toml`, so a new pass cannot skip the
+count. An indirect draw or dispatch counts once, because the GPU decides its size. egui's own paint
+is not counted. The figure used to be a constant 7.

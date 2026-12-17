@@ -1,6 +1,7 @@
 //! The page table's shader functions, run on the GPU: octaves, faces, spots, floors.
 
 use super::*;
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// The octave a page asks for, run through the SHADER'S OWN arithmetic.
 const OCTAVE: &str = r#"
@@ -157,7 +158,7 @@ fn run_page_table_shader(
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
     queue.submit([encoder.finish()]);
     read_words(device, queue, &buffer)

@@ -1,5 +1,6 @@
 use super::super::{HI_Z_FORMAT, WORKGROUP_SIZE, mip_size};
 use super::types::HiZ;
+use kooch_core::gpu::count::CountedCompute as _;
 
 impl HiZ {
     /// Test-only path: per-mip downsample from an R32Float source.
@@ -31,7 +32,7 @@ impl HiZ {
             });
             pass.set_pipeline(&self.copy_r32_pipeline);
             pass.set_bind_group(2, &copy_bg, &[]);
-            pass.dispatch_workgroups(
+            pass.dispatch_counted(
                 self.width.div_ceil(WORKGROUP_SIZE),
                 self.height.div_ceil(WORKGROUP_SIZE),
                 1,
@@ -46,7 +47,7 @@ impl HiZ {
             });
             pass.set_pipeline(&self.reduce_pipeline);
             pass.set_bind_group(1, bg, &[]);
-            pass.dispatch_workgroups(
+            pass.dispatch_counted(
                 dst_w.div_ceil(WORKGROUP_SIZE),
                 dst_h.div_ceil(WORKGROUP_SIZE),
                 1,

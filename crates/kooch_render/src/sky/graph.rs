@@ -5,6 +5,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use kooch_core::Guid;
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::VIEWPORT_DEPTH_FORMAT;
 use crate::material::shader::MAX_PARAM_TEXTURES;
@@ -265,7 +266,7 @@ impl SkyGraph {
         pass.set_bind_group(2, &materials_bg, &[]);
         pass.set_bind_group(3, &self.empty_bg, &[]);
         pass.set_bind_group(4, &textures, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
         true
     }
 

@@ -4,6 +4,7 @@
 //! pair, never in a frame's path: 64 KiB at [`TRIM_SIDE`](super::TRIM_SIDE).
 
 use kooch_core::buffer::StagingBuffer;
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::material::{MaterialPipeline, MaterialTexturePool};
 use crate::meshlet::MATERIAL_SURFACE_PRELUDE;
@@ -181,7 +182,7 @@ pub fn mask(
         pass.set_bind_group(2, &materials_bg, &[]);
         pass.set_bind_group(3, &empty_bg, &[]);
         pass.set_bind_group(4, &textures_bg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),

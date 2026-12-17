@@ -50,6 +50,7 @@ mod pipelines;
 mod types;
 
 use crate::meshlet::cull::CullParams;
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// Words before the chunk list in [`MeshletCull::chunks`]. Mirrors
 /// `CHUNK_LIST` in `meshlet_cull/two_level.wgsl`.
@@ -183,8 +184,8 @@ impl MeshletCull {
     /// The scene-wide dispatch: `groups` directly, or the gate's args when one is set.
     pub(super) fn dispatch_gated(&self, pass: &mut wgpu::ComputePass<'_>, groups: (u32, u32)) {
         match &self.gate {
-            Some((args, offset)) => pass.dispatch_workgroups_indirect(args, *offset),
-            None => pass.dispatch_workgroups(groups.0, groups.1, 1),
+            Some((args, offset)) => pass.dispatch_indirect_counted(args, *offset),
+            None => pass.dispatch_counted(groups.0, groups.1, 1),
         }
     }
 

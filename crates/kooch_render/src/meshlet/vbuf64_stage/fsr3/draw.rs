@@ -1,6 +1,7 @@
 //! One frame of the schedule, dispatch by dispatch.
 
 use super::*;
+use kooch_core::gpu::count::CountedCompute as _;
 
 impl Fsr3 {
     /// Runs the whole schedule and returns the resolved image.
@@ -321,7 +322,7 @@ impl Fsr3 {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
-                pass.dispatch_workgroups(count.0, count.1, 1);
+                pass.dispatch_counted(count.0, count.1, 1);
             }
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end(encoder, query);
