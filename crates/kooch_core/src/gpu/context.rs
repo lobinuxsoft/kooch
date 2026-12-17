@@ -123,6 +123,8 @@ impl GpuContext {
         tracing::info!(
             ?format,
             ?surface_config.present_mode,
+            resolved = ?resolved_mode(surface_config.present_mode, &surface_caps.present_modes),
+            supported = ?surface_caps.present_modes,
             latency = surface_config.desired_maximum_frame_latency,
             "Surface configured ({width}x{height})"
         );
@@ -167,7 +169,8 @@ impl GpuContext {
         }
         self.surface_config.present_mode = wanted;
         self.surface.configure(&self.device, &self.surface_config);
-        tracing::info!(?wanted, "present mode changed");
+        let supported = self.surface.get_capabilities(&self.adapter).present_modes;
+        tracing::info!(?wanted, resolved = ?resolved_mode(wanted, &supported), ?supported, "present mode changed");
         true
     }
 
@@ -295,6 +298,25 @@ pub(super) fn latency_from(raw: Option<&str>) -> u32 {
 
 fn present_mode() -> wgpu::PresentMode {
     mode_for(vsync_override().unwrap_or(true))
+}
+
+/// What wgpu turns an `Auto*` mode into on this surface (#814): "vsync off" is still FIFO where
+/// the compositor offers neither Immediate nor Mailbox, and FIFO waits at the acquire.
+fn resolved_mode(
+    requested: wgpu::PresentMode,
+    supported: &[wgpu::PresentMode],
+) -> wgpu::PresentMode {
+    use wgpu::PresentMode::{AutoNoVsync, AutoVsync, Fifo, FifoRelaxed, Immediate, Mailbox};
+    let order: &[wgpu::PresentMode] = match requested {
+        AutoVsync => &[FifoRelaxed, Fifo],
+        AutoNoVsync => &[Immediate, Mailbox, Fifo],
+        _ => return requested,
+    };
+    order
+        .iter()
+        .copied()
+        .find(|mode| supported.contains(mode))
+        .unwrap_or(Fifo)
 }
 
 /// The present mode a surface gets for `vsync`.
