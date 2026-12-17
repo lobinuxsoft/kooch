@@ -1733,7 +1733,7 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    in three passes, strides 2, 4 and 8, each tap kept only while it lies on the centre's plane
    (reversed-Z is linear across a plane in screen space). That is what the shading's ambient reads.
 4. **Rays** — after the shading, every alive surfel, on screen or not, shoots `gi_rays` rays into
-   the world (webgiya, MIT, github.com/jure/webgiya, #2166). Nothing reads the drawn frame: a hit is
+   the world on its turn (webgiya, MIT, github.com/jure/webgiya, #2166). Nothing reads the drawn frame: a hit is
    lit by the sun and by the surfels at that point (the bounce), times the albedo
    they learnt there, so bounces add up over frames; a miss reads the sky. Whether the sun reaches a
    hit asks, in order: the planet's bulk (a night-side face never sees it), the camera's virtual
@@ -1751,6 +1751,9 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    short mean and its deviation clamp fireflies at 8σ, and the long mean catches up only as fast as
    the two disagree beyond the noise. A surfel whose light disagrees, or a newborn, draws extra rays
    from the frame's `gi_ray_budget` (Wicked's ray boost), up to 64 near the camera and 8 at 100 m.
+   As in Wicked (#2173), a settled surfel does not re-trace every frame: its turn comes every frame
+   near the camera, every 8 at 100 m and up to every 32 farther, with a hashed phase so a region
+   never re-traces at once. One unseen for 10 frames keeps a single ray, past 60 none.
    It also marks itself redundant when a lower slot sits closer than ¾ of the spacing, which is how
    a camera backing away sheds the surplus. Neighbours no longer share light (GIBS's irradiance
    sharing blurred young blotches into each other).

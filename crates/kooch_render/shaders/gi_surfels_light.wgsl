@@ -7,12 +7,17 @@
 const SURFEL_SAMPLES_CAP: u32 = 50u;
 // The short window of the multiscale mean estimator; its variance runs at half of it.
 const SURFEL_SHORT_BLEND: f32 = 0.1;
-// Wicked's ray boost: a surfel whose light disagrees draws extra rays from the frame's budget, up to
-// the near cap close by and the far cap at SURFEL_RAY_FAR metres, where a ray costs more surfel area.
-const SURFEL_BOOST_GAIN: f32 = 8.0;
-const SURFEL_RAYS_NEAR: f32 = 64.0;
-const SURFEL_RAYS_FAR: f32 = 8.0;
+// Wicked's ray allocation (MIT, surfel_updateCS.hlsl, #2173): rays as the light disagrees, the boost
+// falling from near to far, and a far surfel re-tracing every few frames. Distance stands in for its
+// cascade level: both double per octave, and our sixteen levels start far finer than its near one.
+const SURFEL_BOOST_NEAR: f32 = 64.0;
+const SURFEL_BOOST_FAR: f32 = 8.0;
 const SURFEL_RAY_FAR: f32 = 100.0;
+const SURFEL_PERIOD_FAR: f32 = 8.0;
+const SURFEL_PERIOD_CAP: f32 = 32.0;
+// Frames unseen after which a surfel keeps one ray, then none: off screen it only has to stay warm.
+const SURFEL_UNSEEN_WARM: u32 = 10u;
+const SURFEL_UNSEEN_COLD: u32 = 60u;
 const SURFEL_LUMA: vec3<f32> = vec3<f32>(0.299, 0.587, 0.114);
 // webgiya's guiding: nine rays in ten follow the lobes, once a surfel has 16 frames of them.
 const SURFEL_GUIDE_MAX: f32 = 0.9;
@@ -138,14 +143,27 @@ fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
     return false;
 }
 
-// The base rays plus what the budget still has for a surfel that disagrees or is newborn.
-fn ray_count(p: vec4<f32>, inconsistency: f32, samples: u32) -> u32 {
-    let base = max(surfels.mode.y, 1u);
-    let far = saturate(distance(p.xyz, surfels.eye.xyz) / SURFEL_RAY_FAR);
-    let cap = mix(SURFEL_RAYS_NEAR, SURFEL_RAYS_FAR, far);
+// Zero off its turn or long unseen; else the base rays plus what the budget still has for one whose
+// light disagrees or that is newborn. A settled surfel near the camera keeps only the base.
+fn ray_count(slot: u32, p: vec4<f32>, seen: u32, inconsistency: f32, samples: u32) -> u32 {
+    let reach = distance(p.xyz, surfels.eye.xyz) / SURFEL_RAY_FAR;
+    let period = u32(clamp(round(mix(1.0, SURFEL_PERIOD_FAR, saturate(reach)) * max(reach, 1.0)), 1.0, SURFEL_PERIOD_CAP));
+    // A hashed phase staggers the turns, or a region re-traces on one frame and pulses.
+    let phase = u32(hash01(slot * 2246822519u) * f32(period));
+    if samples >= 4u && (surfels.life.x + phase) % period != 0u {
+        return 0u;
+    }
+    let unseen = surfels.life.x - seen;
+    if unseen > SURFEL_UNSEEN_COLD {
+        return 0u;
+    }
+    if unseen > SURFEL_UNSEEN_WARM {
+        return 1u;
+    }
+    let base = surfels.mode.y;
     let unsettled = select(saturate(inconsistency), 1.0, samples < 4u);
-    let want = min(f32(base) * (1.0 + SURFEL_BOOST_GAIN * unsettled), max(cap, f32(base)));
-    let extra = u32(want) - min(u32(want), base);
+    let want = u32(unsettled * mix(SURFEL_BOOST_NEAR, SURFEL_BOOST_FAR, saturate(reach)));
+    let extra = want - min(want, base);
     if extra == 0u {
         return base;
     }
@@ -192,7 +210,11 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = p.xyz + n * (p.w * 0.25);
     let samples = m.w & 0xffu;
     var est = estimate_load(slot);
-    let rays = ray_count(p, est.inconsistency, samples);
+    let rays = ray_count(slot, p, m.z, est.inconsistency, samples);
+    // Off its turn the light holds, and so does its fade-in, which counts traced frames.
+    if rays == 0u {
+        return;
+    }
     let mass = slg_mass(slot);
     let guide = select(0.0, SURFEL_GUIDE_MAX * saturate(f32(samples) / SURFEL_GUIDE_RAMP), mass > 1e-6);
     var mean = vec3<f32>(0.0);

@@ -28,7 +28,7 @@ pub struct GiSettings {
     /// How close a new surfel may spawn to its nearest neighbour near the camera, as a fraction of
     /// the radius; farther levels space wider.
     pub surfel_spacing: f32,
-    /// Rays each visible surfel shoots a frame.
+    /// Rays a surfel shoots on its turn: every frame near the camera, rarer far.
     pub rays: u32,
     /// Rays all surfels may shoot a frame beyond `rays`, spent where their light disagrees.
     pub ray_budget: u32,

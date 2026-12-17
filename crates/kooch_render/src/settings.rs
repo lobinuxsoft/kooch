@@ -279,7 +279,8 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfel_spacing")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_SPACING_RANGE)]
     pub gi_surfel_spacing: f32,
-    /// Rays each visible surfel shoots a frame (#2151). More converge faster and cost more.
+    /// Rays a surfel shoots on its turn (#2151): every frame near, rarer far (#2173). More converge
+    /// faster and cost more.
     #[serde(default = "default_gi_rays")]
     #[reflect(group = "Global illumination", choices = GI_RAYS_CHOICES)]
     pub gi_rays: u32,
