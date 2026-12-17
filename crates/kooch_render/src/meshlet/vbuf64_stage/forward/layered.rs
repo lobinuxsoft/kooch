@@ -10,6 +10,7 @@ mod pipelines;
 
 use crate::meshlet::vbuf64_stage::shader_cache::BLENDED;
 use bytemuck::{Pod, Zeroable, bytes_of};
+use kooch_core::gpu::count::{CountedCompute as _, CountedRender as _};
 
 use super::super::ScreenUbo;
 use super::super::shader_cache::ShaderPipelines;
@@ -297,7 +298,7 @@ impl LayeredPass {
                 if mesh_on {
                     mesh::draw_run(pass, range);
                 } else {
-                    pass.draw(0..MESHLET_TRIANGLES * 3, range.clone());
+                    pass.draw_counted(0..MESHLET_TRIANGLES * 3, range.clone());
                 }
             };
             if list.runs.iter().all(|run| clipped(run.material).is_none()) {
@@ -338,7 +339,7 @@ impl LayeredPass {
             pass.set_pipeline(&self.args_pipeline);
             pass.set_bind_group(0, &args_bg, &[]);
             let slots = (self.args.size() / std::mem::size_of::<DrawArgs>() as u64) as u32;
-            pass.dispatch_workgroups(slots.div_ceil(64), 1, 1);
+            pass.dispatch_counted(slots.div_ceil(64), 1, 1);
         }
 
         // 3. What lies behind the four, weighted and summed.
@@ -388,11 +389,11 @@ impl LayeredPass {
                 // directly, overflow or not.
                 if mesh_on {
                     mesh::set_run(&mut pass, &run.range);
-                    pass.draw_mesh_tasks_indirect(&self.args, args_at + 16);
+                    pass.draw_tasks_indirect_counted(&self.args, args_at + 16);
                 } else if indirect_offsets {
-                    pass.draw_indirect(&self.args, args_at);
+                    pass.draw_indirect_counted(&self.args, args_at);
                 } else {
-                    pass.draw(0..MESHLET_TRIANGLES * 3, run.range.clone());
+                    pass.draw_counted(0..MESHLET_TRIANGLES * 3, run.range.clone());
                 }
             }
         }
@@ -424,7 +425,7 @@ impl LayeredPass {
                 pass.set_pipeline(&pipeline);
                 pass.set_bind_group(0, &frame_bg, &[offset(run.material)]);
                 pass.set_bind_group(4, &textures(run.material), &[]);
-                pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
+                pass.dispatch_counted(size.0.div_ceil(8), size.1.div_ceil(8), 1);
             }
         }
 
@@ -460,7 +461,7 @@ impl LayeredPass {
         });
         pass.set_pipeline(&self.composite);
         pass.set_bind_group(0, &composite_bg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

@@ -1,6 +1,7 @@
 //! Half-rate lighting back to full resolution (#825).
 
 use bytemuck::{Pod, Zeroable, bytes_of};
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::meshlet::render_stage::create_2d_attachment;
 
@@ -245,7 +246,7 @@ impl ShadingUpsample {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

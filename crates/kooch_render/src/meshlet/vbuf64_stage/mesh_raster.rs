@@ -2,6 +2,7 @@
 //! `mesh_shaders` is on.
 
 use crate::meshlet::dispatcher::MeshletCull;
+use kooch_core::gpu::count::CountedRender as _;
 
 const MESH: &str = include_str!("../../../shaders/meshlet_vbuf64_mesh.wgsl");
 
@@ -105,7 +106,7 @@ impl Vbuf64Mesh {
         );
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(2, &visible, &[]);
-        pass.draw_mesh_tasks_indirect(grid, 0);
+        pass.draw_tasks_indirect_counted(grid, 0);
         true
     }
 }

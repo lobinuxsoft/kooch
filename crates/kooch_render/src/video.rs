@@ -1,6 +1,7 @@
 //! A video frame converted on the GPU (#1793): its YUV planes uploaded as dav1d left them, 12 MB a
 //! 4K frame against 33 MB of RGBA, and drawn as RGB straight into the texture that shows it.
 
+use kooch_core::gpu::count::CountedRender as _;
 use kooch_video::Picture;
 
 /// One video's planes on the GPU, rewritten in place while its size holds.
@@ -175,7 +176,7 @@ impl VideoConverter {
         pass.set_scissor_rect(x, y, width, height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &planes.bind, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 
     fn planes(&self, device: &wgpu::Device, picture: &Picture) -> VideoPlanes {

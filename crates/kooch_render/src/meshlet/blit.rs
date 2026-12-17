@@ -2,6 +2,7 @@
 //! view.
 
 use super::deferred::DEFERRED_COLOR_FORMAT;
+use kooch_core::gpu::count::CountedRender as _;
 
 const SHADER_SOURCE: &str = include_str!("../../shaders/meshlet_blit.wgsl");
 
@@ -222,7 +223,7 @@ impl MeshletBlit {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

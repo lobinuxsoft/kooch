@@ -3,6 +3,7 @@
 //! split visible at a glance.
 
 use bytemuck::bytes_of;
+use kooch_core::gpu::count::CountedCompute as _;
 
 use crate::meshlet::dispatcher::MeshletCull;
 use crate::meshlet::scene::MeshletScene;
@@ -137,6 +138,6 @@ impl MeshletDeferredShader {
         pass.set_bind_group(2, material_bg, &[]);
         pass.set_bind_group(3, &scene_bg, &[]);
         pass.set_bind_group(4, lights_bg, &[]);
-        pass.dispatch_workgroups(screen_size.0.div_ceil(8), screen_size.1.div_ceil(8), 1);
+        pass.dispatch_counted(screen_size.0.div_ceil(8), screen_size.1.div_ceil(8), 1);
     }
 }

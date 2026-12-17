@@ -1,6 +1,7 @@
 //! Fullscreen debug-visualization pass for the R64 path (#440).
 
 use bytemuck::bytes_of;
+use kooch_core::gpu::count::CountedRender as _;
 
 /// The buffers that name what a visibility-buffer texel holds.
 #[derive(Clone, Copy)]
@@ -228,7 +229,7 @@ impl DebugResolve {
             false => &self.pipeline,
         });
         pass.set_bind_group(0, &bg, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

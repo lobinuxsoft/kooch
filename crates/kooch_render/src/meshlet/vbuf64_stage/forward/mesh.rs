@@ -1,6 +1,7 @@
 //! The transparent passes' mesh-shader variants (#2134): the same fragments, fed by `ms_forward`.
 //! A mesh dispatch has no first instance, so each run's first slot and length go in the immediates.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::ops::Range;
 
 use crate::meshlet::{MESH_ROW, mesh_module, mesh_options, mesh_ready};
@@ -121,5 +122,5 @@ pub(super) fn draw_run(pass: &mut wgpu::RenderPass<'_>, range: &Range<u32>) {
     }
     set_run(pass, range);
     let [x, y, z, _] = grid(range.end - range.start);
-    pass.draw_mesh_tasks(x, y, z);
+    pass.draw_tasks_counted(x, y, z);
 }

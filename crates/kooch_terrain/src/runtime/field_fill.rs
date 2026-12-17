@@ -5,6 +5,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, I64Vec3, UVec3};
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_render::gi::{FIELD_CASCADES, FIELD_SIDE, FieldCascade, FieldUniform, GiField};
 
 use super::Runtime;
@@ -152,7 +153,7 @@ impl FieldFill {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &group, &[]);
             let groups = (job.size + UVec3::splat(GROUP - 1)) / GROUP;
-            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+            pass.dispatch_counted(groups.x, groups.y, groups.z);
         }
         queue.submit([encoder.finish()]);
         field.write(queue, &uniform(field, &lows, origin));

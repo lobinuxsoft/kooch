@@ -1,5 +1,6 @@
 //! The marking pass, on the GPU (#866).
 
+use kooch_core::gpu::count::CountedCompute as _;
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Vec3};
@@ -382,7 +383,7 @@ impl PageMarker {
         });
         pass.set_pipeline(&self.paint);
         pass.set_bind_group(0, bound, &[]);
-        pass.dispatch_workgroups(viewport.0.div_ceil(GROUP), viewport.1.div_ceil(GROUP), 1);
+        pass.dispatch_counted(viewport.0.div_ceil(GROUP), viewport.1.div_ceil(GROUP), 1);
     }
 
     /// Maps what this frame recorded and picks up whatever earlier frames returned.

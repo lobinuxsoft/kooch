@@ -4,6 +4,8 @@
 
 use bytemuck::{Pod, Zeroable};
 #[cfg(test)]
+use kooch_core::gpu::count::CountedCompute as _;
+#[cfg(test)]
 use kooch_render::meshlet::GpuMeshSizes;
 #[cfg(test)]
 use kooch_render::meshlet::PoolBuffers;
@@ -274,7 +276,7 @@ impl MeshPass {
         });
         pass.set_pipeline(&self.count.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(n, 1, 1);
+        pass.dispatch_counted(n, 1, 1);
     }
 
     /// Writes each job's mesh into the pool's buffers and submits at once, so it reaches the
@@ -347,7 +349,7 @@ impl MeshPass {
             });
             pass.set_pipeline(&self.write.pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(n, 1, 1);
+            pass.dispatch_counted(n, 1, 1);
         }
         queue.submit([encoder.finish()]);
     }

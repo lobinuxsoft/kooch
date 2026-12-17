@@ -2,6 +2,7 @@
 //! readback. One pipeline per LOD folds the mask test; the orchestrator runs LOD 0 only.
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::{LOD_COUNT, ROOT_CELLS, ROOT_DIM, SparseGrid};
 
@@ -144,7 +145,7 @@ impl ClassifyPass {
         pass.set_bind_group(0, &classify_bg, &[]);
         pass.set_bind_group(1, sampler_bg, &[]);
         let workgroups = ROOT_CELLS.div_ceil(CLASSIFY_WORKGROUP_SIZE);
-        pass.dispatch_workgroups(workgroups, 1, 1);
+        pass.dispatch_counted(workgroups, 1, 1);
     }
 
     fn create_classify_bg(

@@ -1,6 +1,7 @@
 //! Wire meshes that live on the GPU (#2030): a mesh is uploaded once under an id, posed per frame,
 //! and removed by id. A frame where nothing changed uploads only the camera.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::collections::HashMap;
 use std::mem::size_of;
 
@@ -347,7 +348,7 @@ impl WireMeshRenderer {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, bind_group, &[]);
-        pass.draw(0..pool.corners.len() as u32, 0..1);
+        pass.draw_counted(0..pool.corners.len() as u32, 0..1);
     }
 
     /// Appends what the GPU lacks; a buffer that outgrew its size is rebuilt whole.

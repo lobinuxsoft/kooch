@@ -2,6 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Mat4, Vec3};
+use kooch_core::gpu::count::CountedRender as _;
 use wgpu::util::DeviceExt;
 
 use crate::grid::{GridLevel, STEPS};
@@ -210,7 +211,7 @@ impl GridPass {
 
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
     }
 }
 

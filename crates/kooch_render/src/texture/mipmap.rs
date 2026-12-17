@@ -1,5 +1,6 @@
 //! Mip chains for material textures.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::collections::HashMap;
 
 const SHADER_SOURCE: &str = include_str!("../../shaders/mip_blit.wgsl");
@@ -173,7 +174,7 @@ impl Mipmapper {
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
         }
         queue.submit(Some(encoder.finish()));
     }

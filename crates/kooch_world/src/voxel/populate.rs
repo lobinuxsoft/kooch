@@ -5,6 +5,7 @@ mod bindings;
 
 use bindings::{FINALIZE_BGL_ENTRIES, POPULATE_BGL_ENTRIES};
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::{LOD_COUNT, LOD_LEVELS, ROOT_DIM, SPARSE_FREELIST_WGSL, SparseGrid};
 
@@ -176,7 +177,7 @@ impl PopulatePass {
             });
             pass.set_pipeline(&self.finalize_pipeline);
             pass.set_bind_group(0, &finalize_bg, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
 
         {
@@ -187,7 +188,7 @@ impl PopulatePass {
             pass.set_pipeline(&self.populate_pipelines[lod_idx as usize]);
             pass.set_bind_group(0, &populate_bg, &[]);
             pass.set_bind_group(1, sampler_bg, &[]);
-            pass.dispatch_workgroups_indirect(grid.populate_indirect_args_buffer(lod_idx), 0);
+            pass.dispatch_indirect_counted(grid.populate_indirect_args_buffer(lod_idx), 0);
         }
     }
 
@@ -208,7 +209,7 @@ impl PopulatePass {
         });
         pass.set_pipeline(&self.finalize_pipeline);
         pass.set_bind_group(0, &finalize_bg, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
 
     /// Record only the populate stage for `lod_idx`. Used by the
@@ -237,7 +238,7 @@ impl PopulatePass {
         pass.set_pipeline(&self.populate_pipelines[lod_idx as usize]);
         pass.set_bind_group(0, &populate_bg, &[]);
         pass.set_bind_group(1, sampler_bg, &[]);
-        pass.dispatch_workgroups_indirect(grid.populate_indirect_args_buffer(lod_idx), 0);
+        pass.dispatch_indirect_counted(grid.populate_indirect_args_buffer(lod_idx), 0);
     }
 
     fn create_populate_bg(

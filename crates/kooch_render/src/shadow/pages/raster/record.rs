@@ -1,6 +1,7 @@
 //! One camera's frame: cull, compact, expand, draw.
 
 use super::*;
+use kooch_core::gpu::count::{CountedCompute as _, CountedRender as _};
 
 impl PageRasterizer {
     /// Culls, compacts, expands and draws. Call **after** the marking
@@ -91,14 +92,14 @@ impl PageRasterizer {
                     self.compact_threads(device, light_count),
                     64,
                 );
-                pass.dispatch_workgroups(x, y, 1);
+                pass.dispatch_counted(x, y, 1);
                 pass.set_pipeline(&self.lamp_need_pass);
                 pass.set_bind_group(0, &bound.compact, &[uniform_offset]);
                 let (x, y) = kooch_core::gpu::tiled_workgroups(
                     self.compact_threads(device, light_count),
                     64,
                 );
-                pass.dispatch_workgroups(x, y, 1);
+                pass.dispatch_counted(x, y, 1);
             }
             self.lamp_cull.record(
                 device,
@@ -165,7 +166,7 @@ impl PageRasterizer {
                     self.compact_threads(device, light_count),
                     64,
                 );
-                pass.dispatch_workgroups(x, y, 1);
+                pass.dispatch_counted(x, y, 1);
             }
             // 2. The flat table becomes a dense list, bucketed by
             //    octave — the dispatch covers exactly this camera's
@@ -174,16 +175,16 @@ impl PageRasterizer {
             pass.set_bind_group(0, &bound.compact, &[uniform_offset]);
             let (x, y) =
                 kooch_core::gpu::tiled_workgroups(self.compact_threads(device, light_count), 64);
-            pass.dispatch_workgroups(x, y, 1);
+            pass.dispatch_counted(x, y, 1);
             // 2b. The reader's jump table, after the compaction because
             //     "readable" means stamped and the stamp is what the
             //     compaction writes.
             let clipmap = levels * self.config.side(0).pow(2);
             pass.set_pipeline(&self.lod_offsets);
-            pass.dispatch_workgroups(clipmap.div_ceil(64), 1, 1);
+            pass.dispatch_counted(clipmap.div_ceil(64), 1, 1);
             // 2c. Zero the cull of every sun level with no page to draw.
             pass.set_pipeline(&self.cull_gate);
-            pass.dispatch_workgroups(levels.div_ceil(64), 1, 1);
+            pass.dispatch_counted(levels.div_ceil(64), 1, 1);
         }
 
         // 2b. The page pyramid, over the listing the compaction just wrote (#1022).
@@ -273,7 +274,7 @@ impl PageRasterizer {
             // on the GPU because neither number ever reaches the CPU.
             pass.set_pipeline(&self.expand_args_pass);
             pass.set_bind_group(0, &bound.compact, &[uniform_offset]);
-            pass.dispatch_workgroups(buckets.div_ceil(64), 1, 1);
+            pass.dispatch_counted(buckets.div_ceil(64), 1, 1);
 
             // 4b. Pairs. One indirect dispatch per level, sized by the dispatch above rather than
             // by a CPU guess. The only thing that changes between levels is two dynamic offsets and
@@ -291,7 +292,7 @@ impl PageRasterizer {
                     &[uniform_offset, level * self.level_stride as u32],
                 );
                 pass.set_bind_group(2, &bound.visible[level as usize], &[]);
-                pass.dispatch_workgroups_indirect(&self.expand_args, level as u64 * 12);
+                pass.dispatch_indirect_counted(&self.expand_args, level as u64 * 12);
             }
             // The lamps: ONE bind group — the shared survivor arena — and a slot's slice is
             // arithmetic inside the shader, so the only thing that changes per bucket is the
@@ -307,14 +308,14 @@ impl PageRasterizer {
                     &bound.expand,
                     &[uniform_offset, bucket * self.level_stride as u32],
                 );
-                pass.dispatch_workgroups_indirect(&self.expand_args, bucket as u64 * 12);
+                pass.dispatch_indirect_counted(&self.expand_args, bucket as u64 * 12);
             }
 
             // 4. One draw for the whole clipmap, so its instance count
             //    is the whole pair list.
             pass.set_pipeline(&self.draw_args_pass);
             pass.set_bind_group(0, &bound.compact, &[uniform_offset]);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
         close(track, expand_query, encoder);
 
@@ -347,7 +348,7 @@ impl PageRasterizer {
             // depth test Always. Then the pairs draw over clean rects.
             pass.set_pipeline(&self.page_clear);
             pass.set_bind_group(0, &bound.clear, &[layer_offset]);
-            pass.draw_indirect(&self.draw_args, 16);
+            pass.draw_indirect_counted(&self.draw_args, 16);
             pass.set_bind_group(0, &bound.depth, &[layer_offset]);
             pass.set_bind_group(1, meshlet_bg, &[]);
             pass.set_bind_group(2, &bound.instances, &[]);
@@ -361,16 +362,16 @@ impl PageRasterizer {
                         None => pass.set_pipeline(&mesh.pipeline),
                     }
                     pass.set_bind_group(4, &mesh.args, &[]);
-                    pass.draw_mesh_tasks_indirect(&self.draw_args, mesh::MESH_ARGS);
+                    pass.draw_tasks_indirect_counted(&self.draw_args, mesh::MESH_ARGS);
                 }
                 (None, Some(alpha)) => {
                     pass.set_pipeline(&self.depth_alpha);
                     pass.set_bind_group(3, alpha, &[]);
-                    pass.draw_indirect(&self.draw_args, 0);
+                    pass.draw_indirect_counted(&self.draw_args, 0);
                 }
                 (None, None) => {
                     pass.set_pipeline(&self.depth);
-                    pass.draw_indirect(&self.draw_args, 0);
+                    pass.draw_indirect_counted(&self.draw_args, 0);
                 }
             }
         }

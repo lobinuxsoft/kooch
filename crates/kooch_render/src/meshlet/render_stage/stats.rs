@@ -23,10 +23,6 @@ pub struct MeshletRenderStats {
     /// Wall-clock duration of the cull → vbuf raster → deferred shade chain on the GPU, in
     /// milliseconds.
     pub gpu_frame_ms: Option<f32>,
-    /// Number of dispatch / render-pass operations emitted by the meshlet pipeline this frame
-    /// (#463.6). Indirect dispatch means this is bounded — one cull, one vbuf raster, one deferred
-    /// shade — regardless of instance count.
-    pub draw_calls: u32,
     /// Lights in the busiest froxel, and the mean over the froxels that hold any (#820).
     pub cluster_occupancy: Option<(u32, f32)>,
     /// What the shadow-page marking pass found, when it is running

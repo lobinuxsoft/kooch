@@ -1,6 +1,7 @@
 //! One hierarchical cull for every lamp (#939).
 
 use crate::meshlet::GpuGlobalMeshPool;
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::raster::{LAMP_CULLS, buffer_entry, entry, uniform_entry};
 
@@ -330,15 +331,15 @@ impl LampCull {
             lamp_slots.min(LAMP_CULLS) * instance_count.max(1),
             64,
         );
-        pass.dispatch_workgroups(x, y, 1);
+        pass.dispatch_counted(x, y, 1);
         pass.set_pipeline(&self.args_pass);
         pass.set_bind_group(0, &bound.args, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
         pass.set_pipeline(&self.err_pass);
         pass.set_bind_group(0, &bound.main, &[]);
-        pass.dispatch_workgroups_indirect(&self.args, 0);
+        pass.dispatch_indirect_counted(&self.args, 0);
         pass.set_pipeline(&self.cull_pass);
-        pass.dispatch_workgroups_indirect(&self.args, 0);
+        pass.dispatch_indirect_counted(&self.args, 0);
     }
 
     fn ensure_bound(

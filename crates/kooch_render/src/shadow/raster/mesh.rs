@@ -1,6 +1,7 @@
 //! The cascade, spot and point rasters as a mesh shader (#2134), beside the instanced draw.
 
 use crate::meshlet::MeshletCull;
+use kooch_core::gpu::count::CountedRender as _;
 
 const MESH: &str = include_str!("../../../shaders/shadow_mesh.wgsl");
 
@@ -90,7 +91,7 @@ impl super::ShadowRasterizer {
         let grid = cull.mesh_args();
         let entries = crate::meshlet::mesh_visible_entries(cull);
         let (Some(mesh), Some(grid), Some(entries)) = (mesh, grid, entries) else {
-            pass.draw_indirect(cull.indirect_args_buffer(), 0);
+            pass.draw_indirect_counted(cull.indirect_args_buffer(), 0);
             return;
         };
         let visible = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -104,6 +105,6 @@ impl super::ShadowRasterizer {
             &mesh.pipeline
         });
         pass.set_bind_group(2, &visible, &[]);
-        pass.draw_mesh_tasks_indirect(grid, 0);
+        pass.draw_tasks_indirect_counted(grid, 0);
     }
 }

@@ -3,6 +3,7 @@
 
 use bytemuck::bytes_of;
 use glam::Vec2;
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::{VBUF64_FORMAT, Vbuf64Stage};
 use crate::shadow::pages::raster::RasterReadback;
@@ -207,7 +208,7 @@ impl Vbuf64Stage {
             });
             pass.set_pipeline(&pick.pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
+            pass.dispatch_counted(1, 1, 1);
         }
         pick.ring.record(encoder, &pick.answer, 0);
     }

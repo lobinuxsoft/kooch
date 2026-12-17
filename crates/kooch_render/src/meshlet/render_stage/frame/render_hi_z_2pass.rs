@@ -13,7 +13,7 @@ use crate::meshlet::scene::SceneCullParams;
 use super::super::{MeshletRenderStage, MeshletRenderStats, ViewId};
 
 impl MeshletRenderStage {
-    /// Legacy R32 + Hi-Z 2-pass orchestrator. Stats report `draw_calls = 6`. See [`Self::render`]
+    /// Legacy R32 + Hi-Z 2-pass orchestrator. See [`Self::render`]
     /// for the dispatch decision and the prelude that builds `cull_params` / `scene_params` /
     /// `meshlet_bg` / `material_bg` / `timer_slot`.
     #[allow(clippy::too_many_arguments)]
@@ -338,7 +338,6 @@ impl MeshletRenderStage {
         // Hi-Z 2-pass orchestrator (#445 + #486 + #488): 6 logical
         // passes per frame — cull A, raster A, SPD pyramid build,
         // cull B, raster B, deferred shade.
-        let meshlet_draw_calls = if instance_count == 0 { 0 } else { 6 };
 
         let stage_timings = self.gpu_timers.last_frame_stage_timings().and_then(|t| {
             if t.len() == 3 {
@@ -354,7 +353,6 @@ impl MeshletRenderStage {
             pool_meshlets_total,
             pool_meshlets_roots,
             gpu_frame_ms: self.gpu_timers.last_frame_ms(),
-            draw_calls: meshlet_draw_calls,
             // The Hi-Z 2-pass cull entry doesn't write `stage_counters[]` in #454.6 scope — wiring
             // it is tracked alongside the SPD-backed orchestrator follow-up (#445).
             cluster_occupancy: self.lights.clusters().occupancy(),

@@ -6,6 +6,7 @@
 //! weight at the sample (#1951); a `terrain` graph writes both (#1178). Blocks wait in a [`Backlog`] and a frame takes a
 //! bounded batch, so a jump between planets spreads its cost over frames instead of one hitch.
 
+use kooch_core::gpu::count::CountedCompute as _;
 #[cfg(test)]
 use std::collections::VecDeque;
 
@@ -506,11 +507,11 @@ impl GeneratePass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(jobs.len() as u32, 1, 1);
+        pass.dispatch_counted(jobs.len() as u32, 1, 1);
         // Usage is tracked per dispatch, so this one reads what the last one wrote.
         pass.set_pipeline(&self.material);
         pass.set_bind_group(0, &painted, &[]);
-        pass.dispatch_workgroups(jobs.len() as u32, 1, 1);
+        pass.dispatch_counted(jobs.len() as u32, 1, 1);
     }
 }
 

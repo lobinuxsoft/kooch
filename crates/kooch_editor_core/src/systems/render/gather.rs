@@ -72,9 +72,7 @@ pub(super) fn publish_gpu_stats(
         stats.gpu_frame_ms = gpu_ms;
         stats.vsync = vsync;
         stats.vram_tracked_bytes = vram_bytes;
-        // Sky background, viewport blit, egui paint.
-        const EDITOR_BASE_PASSES: u32 = 3;
-        stats.draw_calls = meshlet_stats.draw_calls + EDITOR_BASE_PASSES;
+        (stats.draw_calls, stats.dispatches) = kooch_core::gpu::count::take();
     }
     shader_costs
 }

@@ -1,6 +1,7 @@
 //! A post-process drawn over a built-in test image, for the Shader Graph panel (#1201): the effect
 //! reads before it is assigned to anything.
 
+use kooch_core::gpu::count::CountedRender as _;
 use std::hash::{Hash, Hasher};
 
 use super::pipeline::{Parts, PostUniforms, Uniforms};
@@ -113,7 +114,7 @@ impl PostPreview {
         for (index, group) in groups.iter().enumerate() {
             pass.set_bind_group(index as u32, group, &[]);
         }
-        pass.draw(0..3, 0..1);
+        pass.draw_counted(0..3, 0..1);
         Ok(())
     }
 }

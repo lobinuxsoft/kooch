@@ -84,6 +84,7 @@ pub const MIN_LERP_CONTRIBUTION: f32 = 0.3;
 mod tests;
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::meshlet::deferred::HDR_COLOR_FORMAT;
 
@@ -511,7 +512,7 @@ impl Sgsr2 {
             });
             p.set_pipeline(pipeline);
             p.set_bind_group(0, bind_group, &[]);
-            p.draw(0..3, 0..1);
+            p.draw_counted(0..3, 0..1);
         };
 
         pass(

@@ -2,6 +2,7 @@
 //! depth, so a transparent caster's shadow fades with its opacity instead of dithering.
 
 use super::*;
+use kooch_core::gpu::count::CountedRender as _;
 
 pub(super) const GLASS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
@@ -142,7 +143,7 @@ impl PageRasterizer {
             });
             pass.set_pipeline(&self.glass.clear);
             pass.set_bind_group(0, &bound.clear, &[layer_offset]);
-            pass.draw_indirect(&self.draw_args, 16);
+            pass.draw_indirect_counted(&self.draw_args, 16);
             let Some(alpha) = alpha else {
                 continue;
             };
@@ -154,11 +155,11 @@ impl PageRasterizer {
                 Some(mesh) => {
                     pass.set_pipeline(&mesh.glass);
                     pass.set_bind_group(4, &mesh.args, &[]);
-                    pass.draw_mesh_tasks_indirect(&self.draw_args, mesh::MESH_ARGS);
+                    pass.draw_tasks_indirect_counted(&self.draw_args, mesh::MESH_ARGS);
                 }
                 None => {
                     pass.set_pipeline(&self.glass.draw);
-                    pass.draw_indirect(&self.draw_args, 0);
+                    pass.draw_indirect_counted(&self.draw_args, 0);
                 }
             }
         }

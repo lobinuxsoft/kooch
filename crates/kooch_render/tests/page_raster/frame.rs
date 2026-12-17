@@ -1,6 +1,7 @@
 //! The pages inside a frame: the clipmap grid, the pass order, the resolve and its counters.
 
 use super::*;
+use kooch_core::gpu::count::CountedCompute as _;
 
 /// The clipmap's texel grid does not slide with the camera.
 #[test]
@@ -112,7 +113,7 @@ fn cs_snap(@builtin(global_invocation_id) id: vec3<u32>) {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind, &[]);
-        pass.dispatch_workgroups(eyes.len() as u32, 1, 1);
+        pass.dispatch_counted(eyes.len() as u32, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&out, 0, &staging, 0, (eyes.len() * 16) as u64);
     queue.submit([encoder.finish()]);

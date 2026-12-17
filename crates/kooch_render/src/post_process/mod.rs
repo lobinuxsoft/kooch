@@ -12,6 +12,7 @@ mod preview;
 mod stack;
 mod volumes;
 
+use kooch_core::gpu::count::CountedRender as _;
 use kooch_core::gpu::{TargetDesc, TargetPool};
 
 use crate::material::{MaterialPipeline, ShaderKind, SurfaceSource};
@@ -189,7 +190,7 @@ impl PostPass {
             for (index, group) in groups.iter().enumerate() {
                 pass.set_bind_group(index as u32, group, &[]);
             }
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
         }
 
         if let Some(texture) = frame.targets.texture(target) {

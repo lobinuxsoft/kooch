@@ -109,12 +109,6 @@ fn single_frame_first_render_does_not_crash_with_empty_prev_pyramid() {
         stats.instances_uploaded, 1,
         "single visible cube must upload"
     );
-    assert_eq!(
-        stats.draw_calls, 6,
-        "Hi-Z 2-pass orchestrator (post-#488 with AABB cull + reversed-Z) \
-         should report 6 logical passes per frame (cull A + raster A + SPD \
-         pyramid build + cull B + raster B + deferred shade)."
-    );
 
     // First frame: hiz_prev is fresh / uninitialised.
     let visible = read_u32(&device, &queue, stage.cull().visible_count_buffer());

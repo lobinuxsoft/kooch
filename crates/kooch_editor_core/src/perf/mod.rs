@@ -52,10 +52,10 @@ pub struct EditorPerfStats {
     /// storage buffers + textures we own, including the GlobalMeshPool, vis-buffer, deferred
     /// targets).
     pub vram_tracked_bytes: u64,
-    /// Number of draw / dispatch submissions issued during the
-    /// frame. Grows with every meshlet pool dispatch, sky pass,
-    /// gizmo batch, and editor UI submit.
+    /// Draws this process recorded last frame, counted at the call (#2174); egui's own are not.
     pub draw_calls: u32,
+    /// Compute dispatches this process recorded last frame, counted the same way.
+    pub dispatches: u32,
     /// Cost of the remote snapshot pull, or `None` in local mode.
     pub remote: Option<RemoteSyncStats>,
     /// What the *project's* process reported its own frame to cost (#699). Distinct from everything

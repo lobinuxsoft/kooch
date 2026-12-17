@@ -2,6 +2,7 @@
 //! R64 path.
 
 use bytemuck::bytes_of;
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::contact_shadow::ContactShadowUbo;
 use crate::material::MaterialPipeline;
@@ -448,7 +449,7 @@ impl MaterialTwoPass {
             });
             pass.set_pipeline(&self.resolve_pipeline);
             pass.set_bind_group(0, &resolve_bg, &[]);
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
         }
 
         // Pass 2: per-material shading, depth-tested Equal.
@@ -581,7 +582,7 @@ impl MaterialTwoPass {
             pass.set_bind_group(3, &scene_bg, &[]);
             pass.set_bind_group(4, &texture_bg, &[]);
             pass.set_bind_group(5, lights_bg, &[]);
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
             drop(pass);
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end(encoder, query);

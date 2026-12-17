@@ -1,5 +1,6 @@
 //! Integration tests for #493: atomic R64 visibility buffer winner-takes-all.
 
+use kooch_core::gpu::count::CountedCompute as _;
 use kooch_render::vbuf64::{pack_visibility, unpack_visibility};
 use std::sync::mpsc;
 
@@ -175,7 +176,7 @@ fn run_atomic_max_two(device: &wgpu::Device, queue: &wgpu::Queue, v1: u64, v2: u
         });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bg, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
     }
 
     let staging = device.create_buffer(&wgpu::BufferDescriptor {

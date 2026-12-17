@@ -1,6 +1,7 @@
 //! Where each pixel's surface was last frame (#481, #732 phase 1).
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::meshlet::material_pass::{SURFACE_RECONSTRUCT_SHADER, VISIBILITY_BUFFER_RESOLVE_SHADER};
 
@@ -353,7 +354,7 @@ impl MotionVectors {
             pass.set_bind_group(1, meshlet_bg, &[]);
             pass.set_bind_group(MOTION_GROUP, &bind_group, &[]);
             pass.set_bind_group(3, &scene_bg, &[]);
-            pass.draw(0..3, 0..1);
+            pass.draw_counted(0..3, 0..1);
         }
 
         *history = Some(unjittered);

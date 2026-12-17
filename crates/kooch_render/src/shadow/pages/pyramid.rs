@@ -1,5 +1,6 @@
 //! A hierarchical page pyramid over the sun's clipmap (#1022).
 
+use kooch_core::gpu::count::CountedCompute as _;
 use std::sync::{Mutex, PoisonError};
 
 use super::PageConfig;
@@ -262,7 +263,7 @@ impl PagePyramid {
             pass.set_pipeline(&self.seed);
             pass.set_bind_group(0, &shapes[0], &[]);
             pass.set_bind_group(1, &seed_group, &[]);
-            pass.dispatch_workgroups(groups(self.side), groups(self.side), self.levels);
+            pass.dispatch_counted(groups(self.side), groups(self.side), self.levels);
         }
         for (mip, (shape, reduce)) in shapes.iter().zip(&self.reduces).enumerate() {
             let side = (self.side >> (mip + 1)).max(1);
@@ -273,7 +274,7 @@ impl PagePyramid {
             pass.set_pipeline(&self.reduce);
             pass.set_bind_group(0, shape, &[]);
             pass.set_bind_group(1, reduce, &[]);
-            pass.dispatch_workgroups(groups(side), groups(side), self.levels);
+            pass.dispatch_counted(groups(side), groups(side), self.levels);
         }
     }
 

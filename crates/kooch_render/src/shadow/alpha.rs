@@ -7,6 +7,7 @@
 //! upward surface at the origin.
 
 use kooch_core::Guid;
+use kooch_core::gpu::count::CountedRender as _;
 
 use crate::material::{MaterialPipeline, ShaderKind, SurfaceSource};
 use crate::meshlet::{MATERIAL_SURFACE_PRELUDE, ShaderPipelines};
@@ -349,7 +350,7 @@ impl ShadowAlpha {
                 pass.set_bind_group(2, &materials_bg, &[]);
                 pass.set_bind_group(3, empty, &[]);
                 pass.set_bind_group(4, &textures, &[]);
-                pass.draw(0..3, 0..1);
+                pass.draw_counted(0..3, 0..1);
                 drop(pass);
                 table[slot as usize] = layer as u32 + 1;
                 if !surface.kind.blends() {

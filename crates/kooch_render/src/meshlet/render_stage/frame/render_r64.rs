@@ -13,7 +13,7 @@ use super::super::{MeshletRenderStage, MeshletRenderStats, ViewId};
 
 impl MeshletRenderStage {
     /// Atomic R64 vbuf path. Same observable contract as the legacy path: 4 logical passes (cull +
-    /// clear + raster + shade) and stats reporting `draw_calls = 4`.
+    /// clear + raster + shade).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_path_r64(
         &mut self,
@@ -378,8 +378,6 @@ impl MeshletRenderStage {
             .iter()
             .filter(|m| m.parent_meshlet_index == crate::meshlet::asset::MESHLET_ROOT_PARENT)
             .count() as u32;
-        // R64 path: cull + clear + raster + deferred.
-        let meshlet_draw_calls = if instance_count == 0 { 0 } else { 4 };
         let stage_timings = self.gpu_timers.last_frame_stage_timings().and_then(|t| {
             if t.len() == 3 {
                 Some([("Cull", t[0]), ("Raster", t[1]), ("Overlay", t[2])])
@@ -394,7 +392,6 @@ impl MeshletRenderStage {
             pool_meshlets_total,
             pool_meshlets_roots,
             gpu_frame_ms: self.gpu_timers.last_frame_ms(),
-            draw_calls: meshlet_draw_calls,
             // Only when this frame asked for them. The cache holds whatever the last debug-active
             // frame read, and handing that to the HUD draws a number from an unknown moment as if
             // it described the frame on screen (#703).

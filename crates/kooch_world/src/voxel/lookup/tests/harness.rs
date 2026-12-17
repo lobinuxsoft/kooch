@@ -7,6 +7,7 @@ use crate::voxel::{
 };
 use glam::Vec3;
 use kooch_core::Aabb;
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::super::{
     LOOKUP_DEFAULT_GROUP, LOOKUP_DEFAULT_MASK_BINDING, LOOKUP_DEFAULT_POOL_BINDINGS,
@@ -316,7 +317,7 @@ pub(super) fn run_lookup_probes_with_target(
         pass.set_bind_group(0, &probe_bg, &[]);
         pass.set_bind_group(2, &lookup_bg, &[]);
         let workgroups = (probe_positions.len() as u32).div_ceil(64);
-        pass.dispatch_workgroups(workgroups, 1, 1);
+        pass.dispatch_counted(workgroups, 1, 1);
     }
     queue.submit(std::iter::once(encoder.finish()));
 

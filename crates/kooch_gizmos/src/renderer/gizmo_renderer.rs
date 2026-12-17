@@ -1,3 +1,4 @@
+use kooch_core::gpu::count::CountedRender as _;
 use std::mem::size_of;
 
 use kooch_core::resource::Resources;
@@ -248,6 +249,6 @@ impl GizmoRenderer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.draw(0..vertices.len() as u32, 0..1);
+        pass.draw_counted(0..vertices.len() as u32, 0..1);
     }
 }

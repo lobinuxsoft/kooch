@@ -3,6 +3,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use super::AoSettings;
 use super::targets::{AoTargets, DEPTH_MIPS};
@@ -350,7 +351,7 @@ impl AoPass {
         for ((pipeline, tile), group) in steps.into_iter().zip(&groups) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(size.0.div_ceil(tile), size.1.div_ceil(tile), 1);
+            pass.dispatch_counted(size.0.div_ceil(tile), size.1.div_ceil(tile), 1);
         }
     }
 }

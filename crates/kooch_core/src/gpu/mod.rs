@@ -15,6 +15,7 @@
 //! ```
 
 mod context;
+pub mod count;
 pub mod dlss;
 mod error;
 mod features;

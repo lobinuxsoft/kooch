@@ -2,6 +2,7 @@
 //! into to fresh ones laid out as the pool now stands.
 
 use bytemuck::{Pod, Zeroable};
+use kooch_core::gpu::count::CountedCompute as _;
 
 use crate::mesh::MeshVertex;
 use crate::meshlet::asset::MeshletDescriptor;
@@ -187,7 +188,7 @@ impl GpuGlobalMeshPool {
             pass.set_pipeline(&mover.pipeline);
             pass.set_bind_group(0, &group, &[]);
             let count = jobs.len() as u32;
-            pass.dispatch_workgroups(count.min(ROW), count.div_ceil(ROW), 1);
+            pass.dispatch_counted(count.min(ROW), count.div_ceil(ROW), 1);
         }
         queue.submit([encoder.finish()]);
         self.vertices = vertices;

@@ -1,6 +1,7 @@
 //! Each material's tiles for the compute shading path (#1157): a material dispatches only over the
 //! tiles it covers, the way Nanite bins shading by material. GPU-only, no readback.
 
+use kooch_core::gpu::count::CountedCompute as _;
 use std::sync::Mutex;
 
 use bytemuck::{Pod, Zeroable, bytes_of};
@@ -269,18 +270,18 @@ impl TileBins {
         // Timed apart from the shading so their share of `shade: compute` has a name (#1857).
         let query = scopes.map(|s| s.begin_in("bin: classify", &mut pass, parent));
         pass.set_pipeline(&self.classify);
-        pass.dispatch_workgroups(tiles.0, tiles.1, 1);
+        pass.dispatch_counted(tiles.0, tiles.1, 1);
         if let (Some(scopes), Some(query)) = (scopes, query) {
             scopes.end_in(&mut pass, query);
         }
         let query = scopes.map(|s| s.begin_in("bin: lists", &mut pass, parent));
         let chunks = count.div_ceil(CHUNK);
         pass.set_pipeline(&self.count);
-        pass.dispatch_workgroups(chunks, 1, 1);
+        pass.dispatch_counted(chunks, 1, 1);
         pass.set_pipeline(&self.scan);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_counted(1, 1, 1);
         pass.set_pipeline(&self.scatter);
-        pass.dispatch_workgroups(chunks, 1, 1);
+        pass.dispatch_counted(chunks, 1, 1);
         if let (Some(scopes), Some(query)) = (scopes, query) {
             scopes.end_in(&mut pass, query);
         }
