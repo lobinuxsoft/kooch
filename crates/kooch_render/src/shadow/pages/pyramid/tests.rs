@@ -1,6 +1,5 @@
 use super::*;
 use crate::shadow::pages::pool::{PAGE_READ, PAGE_WORK};
-use kooch_core::gpu::count::CountedCompute as _;
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let adapter = kooch_core::gpu::test_adapter()?;

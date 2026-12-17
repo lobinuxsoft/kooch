@@ -1,0 +1,72 @@
+use super::luts::{
+    AERIAL_VIEW, AERIAL_VIEW_READS, COMMON, MULTISCATTERING, MULTISCATTERING_READS, OUTPUT,
+    SKY_VIEW, SKY_VIEW_READS, TRANSMITTANCE, TRANSMITTANCE_READS,
+};
+use super::uniforms::{
+    AtmosphereSettings, AtmosphereUniform, LightsUniform, TransformsUniform, ViewUniform,
+};
+
+const PASSES: [(&str, &[u32]); 4] = [
+    (TRANSMITTANCE, TRANSMITTANCE_READS),
+    (MULTISCATTERING, MULTISCATTERING_READS),
+    (SKY_VIEW, SKY_VIEW_READS),
+    (AERIAL_VIEW, AERIAL_VIEW_READS),
+];
+
+fn validated(source: &str) -> (naga::Module, naga::valid::ModuleInfo) {
+    let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .expect("the atmosphere shaders should validate");
+    (module, info)
+}
+
+#[test]
+fn every_pass_validates() {
+    for (source, _) in PASSES {
+        validated(source);
+    }
+}
+
+/// A binding a pass uses but does not bind fails pipeline creation; one it binds but does not use
+/// is a sampled-and-storage conflict waiting for the next LUT that pass writes.
+#[test]
+fn each_pass_binds_what_it_reads() {
+    for (source, reads) in PASSES {
+        let (module, info) = validated(source);
+        let entry = info.get_entry_point(0);
+        let mut used: Vec<u32> = module
+            .global_variables
+            .iter()
+            .filter(|(handle, _)| !entry[*handle].is_empty())
+            .filter_map(|(_, var)| var.binding.as_ref().map(|b| b.binding))
+            .collect();
+        used.sort_unstable();
+        let mut expected = reads.to_vec();
+        expected.push(OUTPUT);
+        assert_eq!(used, expected, "{}", &source[..60]);
+    }
+}
+
+/// The Rust mirrors have the shader's sizes, so no field lands at another offset.
+#[test]
+fn uniforms_match_the_shader() {
+    let (module, _) = validated(TRANSMITTANCE);
+    let size = |name: &str| {
+        module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some(name))
+            .map(|(_, ty)| ty.inner.size(module.to_ctx()) as usize)
+            .unwrap_or_else(|| panic!("{name} is declared"))
+    };
+    assert_eq!(size("Atmosphere"), size_of::<AtmosphereUniform>());
+    assert_eq!(size("AtmosphereSettings"), size_of::<AtmosphereSettings>());
+    assert_eq!(size("AtmosphereTransforms"), size_of::<TransformsUniform>());
+    assert_eq!(size("View"), size_of::<ViewUniform>());
+    assert_eq!(size("Lights"), size_of::<LightsUniform>());
+}
