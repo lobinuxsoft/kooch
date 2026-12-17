@@ -79,10 +79,29 @@ A `SkyRenderer` draws the backdrop; the highest `priority` among the active ones
 `material` takes one whose shader is `kind: sky` — see [Shaders](shaders.md#sky). With none, or
 one that cannot draw, the engine's own sky is shown.
 
-The sky does **not** light the scene yet: ambient is the two authored colours above, not the sky
-sampled. Making the atmosphere light what it surrounds is
-[#250](https://github.com/lobinuxsoft/kooch/issues/250) and
-[#248](https://github.com/lobinuxsoft/kooch/issues/248).
+### Atmosphere
+
+An `AtmosphereVolume` on a planet's entity draws a physical sky around it: coloured overhead,
+red at the horizon, the sun's disk, and distant geometry fading into haze. `radius` is the
+ground's, in metres, and `height` how far up the air reaches; the defaults are Earth's. `density`
+is how thick the air is, 1 being Earth's at any `height`: a 20 m atmosphere on a small planet
+hazes like Earth's 100 km one. `sky_color` is the clear sky at noon — sunsets take its opposite,
+so a blue sky sets orange and a red one sets blue — and `ground_color` lights it from below.
+
+The sun is every active `DirectionalLight`, up to four; its `disk_size` is the disk's width in
+degrees (0.53 is the Sun from Earth, 0 hides it). The `SkyRenderer` still draws behind the
+atmosphere: where the sky is dark — night, or high up — its stars show through, and a bright sky
+hides them. A gap in the terrain below the horizon, such as a valley seen past its rim, shows
+the horizon's sky rather than a dark ground.
+
+Several planets each keep their own settings. The atmosphere the camera is inside draws the sky;
+every other one is drawn as a glowing shell around its planet, seen through the sky in front of
+it. From space, every planet is a shell. Up to eight shells, the nearest, are drawn.
+
+Inside an atmosphere, the sky also lights the scene through the global illumination: what a
+surface sees of the sky — blue overhead, the sunset's glow on one side, the lit ground below —
+replaces the ambient's two colours. Without an atmosphere, or with GI off, the ambient colours
+above still apply.
 
 ## Seeing what the lights do
 

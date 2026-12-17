@@ -3,6 +3,12 @@
 use super::*;
 
 impl Vbuf64Stage {
+    /// The atmosphere's sky radiance for the GI's missed rays, from last frame's draw (#248).
+    pub fn atmosphere_sky(&self) -> Option<wgpu::Buffer> {
+        let sky = self.atmosphere.lock().unwrap_or_else(|e| e.into_inner());
+        sky.as_ref().and_then(|s| s.ambient()).cloned()
+    }
+
     /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
     pub fn set_forward_mesh(&self, on: bool) {
         self.forward
@@ -52,6 +58,8 @@ impl Vbuf64Stage {
         dlss_runtime: Option<&kooch_core::gpu::DlssRuntime>,
         // #452 — the transparent instances' meshlets, far to near.
         forward_list: &ForwardList,
+        // #248 — the frame's atmospheres, `None` when the scene has none.
+        atmosphere: Option<&crate::atmosphere::AtmosphereFrame>,
     ) -> Option<Deferred> {
         let ids = debug_resolve::Ids {
             visible: cull.visible_meshlets_buffer(),
@@ -217,6 +225,36 @@ impl Vbuf64Stage {
                     queue,
                     encoder,
                     &self.vbuf_view,
+                    self.tonemap.hdr_view(),
+                    self.size,
+                );
+                if let (Some(scopes), Some(query)) = (scopes, query) {
+                    scopes.end(encoder, query);
+                }
+            }
+            // Over the opaque radiance and under the transparent surfaces, as in Bevy.
+            let frame =
+                atmosphere.filter(|_| self.compute_enabled && !replaces_shading(debug_mode));
+            if let Some(frame) = frame {
+                let query = match (scopes, parent) {
+                    (Some(s), Some(p)) => Some(s.begin_child("atmosphere", encoder, p)),
+                    (Some(s), None) => Some(s.begin("atmosphere", encoder)),
+                    _ => None,
+                };
+                let mut sky = self.atmosphere.lock().unwrap_or_else(|e| e.into_inner());
+                sky.get_or_insert_with(|| {
+                    crate::atmosphere::AtmosphereSky::new(
+                        device,
+                        queue,
+                        crate::meshlet::deferred::HDR_COLOR_FORMAT,
+                    )
+                })
+                .draw(
+                    device,
+                    queue,
+                    encoder,
+                    frame,
+                    depth_sample_view,
                     self.tonemap.hdr_view(),
                     self.size,
                 );

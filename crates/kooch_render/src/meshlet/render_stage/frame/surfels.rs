@@ -120,6 +120,7 @@ impl MeshletRenderStage {
         let frame = resources
             .get::<kooch_core::time::Time>()
             .map_or(0, |t| t.frame_count() as u32);
+        let sky = vbuf64.atmosphere_sky();
         let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
         let query = scopes.map(|s| s.begin("gi surfels", encoder));
         let mut pool = self.surfel_pools.remove(view_id);
@@ -156,6 +157,7 @@ impl MeshletRenderStage {
                 terrain: terrain.as_ref(),
                 field: field.as_deref(),
                 pages,
+                sky: sky.as_ref(),
             },
             settings,
         );

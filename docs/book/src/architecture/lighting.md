@@ -1679,6 +1679,40 @@ same census says where it lives — the sun wants 118 pages and saves
 save **1.2×**. Virtual paging pays for coherence, and a hundred
 scattered point lights have none to sell.
 
+## The atmosphere (#248)
+
+Bevy's port of Hillaire 2020 (`kooch_render::atmosphere`, bevy `d27c313`): four compute LUTs —
+transmittance, multiscattering, sky-view, and the aerial-view froxel volume #977's fog will share
+— and a raster pass, `atmosphere`, after the opaque shading and its upsample and before the
+transparent surfaces, into the HDR target. The temporal resolve and the tonemap see it as scene
+light.
+
+- **Primary and shells.** The `AtmosphereVolume` the camera is inside draws Bevy's `render_sky`.
+  Every other one (up to `MAX_SHELLS`, nearest first) is a fullscreen draw scissored to its
+  sphere's screen rect, which raymarches Bevy's `raymarch_atmosphere` over that planet's own LUTs:
+  8 steps, dithered per pixel for the temporal resolve to average, clipped by the scene depth.
+  Without geometry under it, the ground sphere stands in for the planet.
+- **LUT cache.** Transmittance and multiscattering depend only on the radii and the albedo, so
+  each atmosphere keeps its own and rebuilds them when those change. Per frame only the primary's
+  sky-view and aerial-view run.
+- **Medium per planet.** `sky_color` recolours the Rayleigh term of Bevy's Earth medium (blue
+  at Earth's strength), so each atmosphere owns its medium LUTs, cached with its LUTs.
+- **Blend.** Premultiplied over, as the present blit composes: each layer writes its inscattering
+  and `1 - mean transmittance`. Shells go far to near, then the sky, so a shell seen from the
+  ground is dimmed and covered by the sky in front of it. The present's sky still draws under the
+  blit; the sky's alpha also grows with its exposed brightness (`STAR_VEIL`), so stars show only
+  where the sky is dark.
+- **No ground in the sky.** A sky pixel whose ray would hit Bevy's ground sphere is a gap in the
+  terrain; its ray is raised to just above the horizon.
+- **GI sky.** After the sky-view LUT, one 64-thread workgroup projects it (256 directions,
+  ground included) to linear radiance `a + B·d`, and the next frame copies that into the surfels'
+  `SurfelFrame::sky` on the GPU, over the ambient's two colours (themselves the same form along
+  `up`). No readback; one frame late.
+- **View.** The meshlet path carries only `view_proj`. A view space at the camera with world
+  axes, inverted in f64, satisfies every read Bevy makes, so the shaders are unchanged.
+- **Exposure.** The tonemap applies it, so the pass uses 1 and clamps to `f16` range: the sun
+  disk's radiance (~1e9 at 10 klx) would otherwise store as infinity.
+
 ## What Inti does not do yet
 
 - **Nothing but lights is clustered.** The grid reserves a range per cell

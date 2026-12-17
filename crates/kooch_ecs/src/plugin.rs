@@ -52,6 +52,7 @@ fn register_builtin_components(resources: &mut kooch_core::resource::Resources) 
         registry.register_cpu_reflected::<PointLight>();
         registry.register_cpu_reflected::<SpotLight>();
         registry.register_cpu_reflected::<SkyRenderer>();
+        registry.register_cpu_reflected::<crate::AtmosphereVolume>();
         registry.register_cpu_reflected::<MeshRenderer>();
         registry.register_cpu_reflected::<crate::spline::Spline>();
         registry.register_cpu_reflected::<crate::spline::placement::SplinePlacement>();
