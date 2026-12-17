@@ -1679,6 +1679,21 @@ same census says where it lives — the sun wants 118 pages and saves
 save **1.2×**. Virtual paging pays for coherence, and a hundred
 scattered point lights have none to sell.
 
+## The atmosphere (#248)
+
+Bevy's port of Hillaire 2020 (`kooch_render::atmosphere`, bevy `d27c313`), in four compute LUTs
+— transmittance, multiscattering, sky-view, and the aerial-view froxel volume #977's fog will
+share — rebuilt each frame, then one fullscreen `render_sky` pass. It runs after the opaque
+shading and its upsample, before the transparent surfaces, into the HDR target, so the temporal
+resolve and the tonemap treat it as scene light. Its GPU scope is `atmosphere`.
+
+- **Blend.** Bevy's non-dual-source path: `radiance + target × mean transmittance`. The sky
+  writes alpha 1 so the present blit keeps it; the present's own sky is skipped that frame.
+- **View.** The meshlet path carries only `view_proj`. A view space at the camera with world
+  axes, inverted in f64, satisfies every read Bevy makes, so the shaders are unchanged.
+- **Exposure.** The tonemap applies it, so the pass uses 1 and clamps to `f16` range: the sun
+  disk's radiance (~1e9 at 10 klx) would otherwise store as infinity.
+
 ## What Inti does not do yet
 
 - **Nothing but lights is clustered.** The grid reserves a range per cell

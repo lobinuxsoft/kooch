@@ -104,6 +104,9 @@ pub struct Vbuf64Stage {
     /// Transparent surfaces over the shaded scene (#452). Behind a lock because the frame shades
     /// through `&self` and the pass grows its list buffer.
     forward: std::sync::Mutex<forward::ForwardPass>,
+    /// Bevy's sky and aerial perspective (#248), built the first frame a scene has an atmosphere.
+    atmosphere: std::sync::OnceLock<crate::atmosphere::AtmosphereSky>,
+    atmosphere_drawn: std::sync::atomic::AtomicBool,
     /// The compute alternative to `two_pass` (#824), which shades from a per-tile light list in
     /// workgroup memory. Both are built: the two exist to be captured against each other on the
     /// device, and [`compute_shade::enabled_by_environment`] picks per run.
@@ -213,6 +216,8 @@ impl Vbuf64Stage {
             rasterizer,
             two_pass,
             forward: std::sync::Mutex::new(forward),
+            atmosphere: std::sync::OnceLock::new(),
+            atmosphere_drawn: std::sync::atomic::AtomicBool::new(false),
             compute_shade,
             compute_enabled,
             upsample,

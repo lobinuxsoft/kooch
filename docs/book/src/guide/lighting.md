@@ -79,6 +79,17 @@ A `SkyRenderer` draws the backdrop; the highest `priority` among the active ones
 `material` takes one whose shader is `kind: sky` — see [Shaders](shaders.md#sky). With none, or
 one that cannot draw, the engine's own sky is shown.
 
+### Atmosphere
+
+An `AtmosphereVolume` on a planet's entity draws a physical sky around it: blue overhead, red at
+the horizon, the sun's disk, and distant geometry fading into haze. `radius` is the ground's, in
+metres, and `height` how far up the air reaches; the defaults are Earth's. The sun is every active
+`DirectionalLight`, up to four. While one draws, the `SkyRenderer` does not.
+
+With several planets, the one around the camera — or else the nearest — draws the sky. Giving
+the others their own visible shell is the next step of
+[#248](https://github.com/lobinuxsoft/kooch/issues/248).
+
 The sky does **not** light the scene yet: ambient is the two authored colours above, not the sky
 sampled. Making the atmosphere light what it surrounds is
 [#250](https://github.com/lobinuxsoft/kooch/issues/250) and

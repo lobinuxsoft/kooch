@@ -169,9 +169,13 @@ fn render_passes(
     let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
     let sky_query = scopes.map(|s| s.begin("sky", &mut encoder));
 
+    // The atmosphere already drew the sky into the HDR target, under the blit (#248).
+    let atmosphere = meshlet_stage.atmosphere_drawn() && meshlet_stage.gpu_mesh_count() > 0;
     // The sky belongs to the base camera: an overlay brings none, which is what keeps the base
     // visible under it (#1221).
-    let sky_drawn = if let (Some(active_sky), Some(camera)) = (
+    let sky_drawn = if atmosphere {
+        false
+    } else if let (Some(active_sky), Some(camera)) = (
         SkyRenderPass::active_sky(resources),
         setup.stack.base.as_ref(),
     ) {

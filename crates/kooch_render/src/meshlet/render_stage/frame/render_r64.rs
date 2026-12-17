@@ -242,6 +242,7 @@ impl MeshletRenderStage {
                 .get::<crate::meshlet::MeshletLodSettings>()
                 .is_some_and(|lod| lod.mesh_shaders),
         );
+        let atmosphere = crate::atmosphere::primary_frame(resources, unjittered_view_proj, cam_pos);
         let frame_dlss_commands = {
             profiling::scope!("shade");
             let shade_query = scopes.map(|s| s.begin("shade", &mut encoder));
@@ -271,6 +272,7 @@ impl MeshletRenderStage {
                 shade_query.as_ref(),
                 dlss_runtime.as_deref(),
                 &self.forward_list,
+                atmosphere.as_ref(),
             );
             if let (Some(scopes), Some(query)) = (scopes.as_deref(), shade_query) {
                 scopes.end(&mut encoder, query);

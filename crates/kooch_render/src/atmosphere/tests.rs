@@ -2,15 +2,18 @@ use super::luts::{
     AERIAL_VIEW, AERIAL_VIEW_READS, COMMON, MULTISCATTERING, MULTISCATTERING_READS, OUTPUT,
     SKY_VIEW, SKY_VIEW_READS, TRANSMITTANCE, TRANSMITTANCE_READS,
 };
+use super::sky::{RENDER_SKY, RENDER_SKY_READS};
 use super::uniforms::{
     AtmosphereSettings, AtmosphereUniform, LightsUniform, TransformsUniform, ViewUniform,
 };
 
-const PASSES: [(&str, &[u32]); 4] = [
+/// The sky's depth sits on binding 13 too, where the LUT passes write.
+const PASSES: [(&str, &[u32]); 5] = [
     (TRANSMITTANCE, TRANSMITTANCE_READS),
     (MULTISCATTERING, MULTISCATTERING_READS),
     (SKY_VIEW, SKY_VIEW_READS),
     (AERIAL_VIEW, AERIAL_VIEW_READS),
+    (RENDER_SKY, RENDER_SKY_READS),
 ];
 
 fn validated(source: &str) -> (naga::Module, naga::valid::ModuleInfo) {
@@ -38,7 +41,12 @@ fn every_pass_validates() {
 fn each_pass_binds_what_it_reads() {
     for (source, reads) in PASSES {
         let (module, info) = validated(source);
-        let entry = info.get_entry_point(0);
+        let main = module
+            .entry_points
+            .iter()
+            .position(|e| e.name == "main")
+            .expect("every pass has a main");
+        let entry = info.get_entry_point(main);
         let mut used: Vec<u32> = module
             .global_variables
             .iter()

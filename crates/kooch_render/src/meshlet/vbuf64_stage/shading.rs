@@ -3,6 +3,12 @@
 use super::*;
 
 impl Vbuf64Stage {
+    /// Whether the last frame drew the atmosphere's sky, so the present's own sky stays off.
+    pub fn atmosphere_drawn(&self) -> bool {
+        self.atmosphere_drawn
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
     pub fn set_forward_mesh(&self, on: bool) {
         self.forward
@@ -52,6 +58,8 @@ impl Vbuf64Stage {
         dlss_runtime: Option<&kooch_core::gpu::DlssRuntime>,
         // #452 — the transparent instances' meshlets, far to near.
         forward_list: &ForwardList,
+        // #248 — the primary atmosphere, `None` when the scene has none.
+        atmosphere: Option<&crate::atmosphere::AtmosphereFrame>,
     ) -> Option<Deferred> {
         let ids = debug_resolve::Ids {
             visible: cull.visible_meshlets_buffer(),
@@ -220,6 +228,36 @@ impl Vbuf64Stage {
                     self.tonemap.hdr_view(),
                     self.size,
                 );
+                if let (Some(scopes), Some(query)) = (scopes, query) {
+                    scopes.end(encoder, query);
+                }
+            }
+            // Over the opaque radiance and under the transparent surfaces, as in Bevy.
+            let sky = atmosphere.filter(|_| self.compute_enabled && !replaces_shading(debug_mode));
+            self.atmosphere_drawn
+                .store(sky.is_some(), std::sync::atomic::Ordering::Relaxed);
+            if let Some(frame) = sky {
+                let query = match (scopes, parent) {
+                    (Some(s), Some(p)) => Some(s.begin_child("atmosphere", encoder, p)),
+                    (Some(s), None) => Some(s.begin("atmosphere", encoder)),
+                    _ => None,
+                };
+                self.atmosphere
+                    .get_or_init(|| {
+                        crate::atmosphere::AtmosphereSky::new(
+                            device,
+                            queue,
+                            crate::meshlet::deferred::HDR_COLOR_FORMAT,
+                        )
+                    })
+                    .draw(
+                        device,
+                        queue,
+                        encoder,
+                        frame,
+                        depth_sample_view,
+                        self.tonemap.hdr_view(),
+                    );
                 if let (Some(scopes), Some(query)) = (scopes, query) {
                     scopes.end(encoder, query);
                 }
