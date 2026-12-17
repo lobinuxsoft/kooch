@@ -7,6 +7,7 @@ use kooch_ecs::query::Query;
 use kooch_ecs::{AtmosphereVolume, DirectionalLight, Entity, EntityAllocator, GlobalTransform};
 
 use super::luts::{AtmosphereFrame, AtmosphereShell};
+use super::medium::EARTH_ATMOSPHERE_HEIGHT;
 use super::uniforms::{
     AtmosphereUniform, LightUniform, LightsUniform, MAX_LIGHTS, SUN_ANGULAR_SIZE, ViewUniform,
     atmosphere_transforms,
@@ -16,8 +17,6 @@ use super::uniforms::{
 pub const MAX_SHELLS: usize = 8;
 
 /// `None` when the scene has no active atmosphere. `view_proj` is the unjittered camera matrix.
-// `!(x > 0.0)` on purpose: a NaN fails the guard instead of passing it.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn atmosphere_frame(
     resources: &Resources,
     view_proj: Mat4,
@@ -30,7 +29,8 @@ pub fn atmosphere_frame(
     let mut volumes: Vec<(f32, Vec3, AtmosphereUniform)> = Vec::new();
     Query::<(&AtmosphereVolume, &GlobalTransform)>::new(resources).for_each_entity(
         |entity, (volume, transform)| {
-            if !live(entity) || !volume.active || !(volume.radius > 0.0) || !(volume.height > 0.0) {
+            let sized = volume.radius > 0.0 && volume.height > 0.0 && volume.density > 0.0;
+            if !live(entity) || !volume.active || !sized {
                 return;
             }
             let centre = transform.matrix.w_axis.truncate();
@@ -42,7 +42,8 @@ pub fn atmosphere_frame(
                     ground_albedo: volume.ground_albedo.to_array(),
                     inner_radius: volume.radius,
                     outer_radius: outer,
-                    _pad: [0.0; 3],
+                    medium_scale: volume.density * EARTH_ATMOSPHERE_HEIGHT / volume.height,
+                    _pad: [0.0; 2],
                     world_to_atmosphere: Mat4::from_translation(-centre).to_cols_array_2d(),
                 },
             ));

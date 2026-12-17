@@ -18,6 +18,8 @@ pub struct AtmosphereVolume {
     pub radius: f32,
     /// How far above the ground the atmosphere reaches, in metres.
     pub height: f32,
+    /// How thick the air is, 1 being Earth's however tall it is: the haze scales with `height`.
+    pub density: f32,
     /// The ground's reflectance, lighting the sky from below.
     pub ground_albedo: Vec3,
 }
@@ -28,6 +30,7 @@ impl Default for AtmosphereVolume {
             active: true,
             radius: 6_360_000.0,
             height: 100_000.0,
+            density: 1.0,
             ground_albedo: Vec3::splat(0.3),
         }
     }

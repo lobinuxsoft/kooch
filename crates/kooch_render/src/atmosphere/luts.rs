@@ -3,7 +3,7 @@
 
 use kooch_core::gpu::count::CountedCompute as _;
 
-use super::medium::ScatteringMedium;
+use super::medium::{EARTH_ATMOSPHERE_HEIGHT, ScatteringMedium};
 use super::uniforms::{
     AtmosphereSettings, AtmosphereUniform, LightsUniform, TransformsUniform, ViewUniform,
 };
@@ -62,7 +62,7 @@ pub(super) struct PlanetLuts {
     atmosphere: wgpu::Buffer,
     transmittance: wgpu::TextureView,
     multiscattering: wgpu::TextureView,
-    shape: Option<[f32; 5]>,
+    shape: Option<[f32; 6]>,
 }
 
 pub struct AtmosphereLuts {
@@ -88,9 +88,10 @@ fn uniform(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
 }
 
 /// What the transmittance and multiscattering LUTs depend on: the medium is shared.
-fn shape(atmosphere: &AtmosphereUniform) -> [f32; 5] {
+fn shape(atmosphere: &AtmosphereUniform) -> [f32; 6] {
     let [r, g, b] = atmosphere.ground_albedo;
-    [atmosphere.inner_radius, atmosphere.outer_radius, r, g, b]
+    let (inner, outer) = (atmosphere.inner_radius, atmosphere.outer_radius);
+    [inner, outer, atmosphere.medium_scale, r, g, b]
 }
 
 impl PlanetLuts {
@@ -200,7 +201,7 @@ impl AtmosphereLuts {
 
     /// The pool entry for an atmosphere: one already built for its shape, else any left this frame,
     /// else a new one. `taken` marks the entries handed out.
-    fn slot(&mut self, device: &wgpu::Device, shape: [f32; 5], taken: &mut Vec<bool>) -> usize {
+    fn slot(&mut self, device: &wgpu::Device, shape: [f32; 6], taken: &mut Vec<bool>) -> usize {
         taken.resize(self.planets.len(), false);
         let free = |i: &usize| !taken[*i];
         let slot = (0..self.planets.len())
@@ -240,6 +241,16 @@ impl AtmosphereLuts {
             slot
         };
         let primary = frame.primary.as_ref().map(|a| assign(self, a));
+        // Bevy's aerial-view depth is for a 100 km atmosphere; a thinner one gets its froxels closer.
+        if let Some(atmosphere) = &frame.primary {
+            let height = atmosphere.outer_radius - atmosphere.inner_radius;
+            let settings = AtmosphereSettings {
+                aerial_view_lut_max_distance: self.settings.aerial_view_lut_max_distance
+                    * (height / EARTH_ATMOSPHERE_HEIGHT).min(1.0),
+                ..self.settings
+            };
+            queue.write_buffer(&self.shared[0], 0, bytemuck::bytes_of(&settings));
+        }
         let shells: Vec<usize> = frame
             .shells
             .iter()

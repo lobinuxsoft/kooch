@@ -83,7 +83,9 @@ one that cannot draw, the engine's own sky is shown.
 
 An `AtmosphereVolume` on a planet's entity draws a physical sky around it: blue overhead, red at
 the horizon, the sun's disk, and distant geometry fading into haze. `radius` is the ground's, in
-metres, and `height` how far up the air reaches; the defaults are Earth's. The sun is every active
+metres, and `height` how far up the air reaches; the defaults are Earth's. `density` is how
+thick the air is, 1 being Earth's at any `height`: a 20 m atmosphere on a small planet hazes like
+Earth's 100 km one. The sun is every active
 `DirectionalLight`, up to four. While the camera is inside one, the `SkyRenderer` does not draw.
 
 Several planets each keep their own settings. The atmosphere the camera is inside draws the sky;

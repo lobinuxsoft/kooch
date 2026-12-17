@@ -10,7 +10,8 @@ struct Atmosphere {
     ground_albedo: vec3<f32>,
     inner_radius: f32,
     outer_radius: f32,
-    _pad0: f32,
+    // Kóoch: the shared medium's coefficients times this, so any thickness can look like Earth's.
+    medium_scale: f32,
     _pad1: f32,
     _pad2: f32,
     world_to_atmosphere: mat4x4<f32>,
@@ -279,7 +280,7 @@ const SCATTERING_DENSITY: f32 = 1.0;
 fn sample_density_lut(r: f32, component: f32) -> vec3<f32> {
     let normalized_altitude = (r - atmosphere.inner_radius) / (atmosphere.outer_radius - atmosphere.inner_radius);
     let uv = vec2(1.0 - normalized_altitude, component);
-    return textureSampleLevel(medium_density_lut, medium_sampler, uv, 0.0).xyz;
+    return textureSampleLevel(medium_density_lut, medium_sampler, uv, 0.0).xyz * atmosphere.medium_scale;
 }
 
 const PHASE_MAPPING_N: f32 = 0.5;
@@ -288,7 +289,7 @@ fn sample_scattering_lut(r: f32, neg_LdotV: f32) -> vec3<f32> {
     let normalized_altitude = (r - atmosphere.inner_radius) / (atmosphere.outer_radius - atmosphere.inner_radius);
     let phase_uv = 0.5 + 0.5 * sign(neg_LdotV) * (1.0 - pow(max(1.0 - abs(neg_LdotV), 0.0), PHASE_MAPPING_N));
     let uv = vec2(1.0 - normalized_altitude, phase_uv);
-    return textureSampleLevel(medium_scattering_lut, medium_sampler, uv, 0.0).xyz;
+    return textureSampleLevel(medium_scattering_lut, medium_sampler, uv, 0.0).xyz * atmosphere.medium_scale;
 }
 
 fn sample_local_inscattering(local_scattering: vec3<f32>, ray_dir: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {

@@ -15,7 +15,9 @@ pub struct AtmosphereUniform {
     pub ground_albedo: [f32; 3],
     pub inner_radius: f32,
     pub outer_radius: f32,
-    pub _pad: [f32; 3],
+    /// The shared medium's coefficients times this.
+    pub medium_scale: f32,
+    pub _pad: [f32; 2],
     pub world_to_atmosphere: [[f32; 4]; 4],
 }
 
