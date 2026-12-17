@@ -2,22 +2,24 @@ use super::luts::{
     AERIAL_VIEW, AERIAL_VIEW_READS, COMMON, MULTISCATTERING, MULTISCATTERING_READS, OUTPUT,
     SKY_VIEW, SKY_VIEW_READS, TRANSMITTANCE, TRANSMITTANCE_READS,
 };
-use super::sky::{RENDER_SKY, RENDER_SKY_READS};
+use super::sky::{RENDER_SKY, RENDER_SKY_READS, SCREEN, SHELL, SHELL_READS};
 use super::uniforms::{
     AtmosphereSettings, AtmosphereUniform, LightsUniform, TransformsUniform, ViewUniform,
 };
 
-/// The sky's depth sits on binding 13 too, where the LUT passes write.
-const PASSES: [(&str, &[u32]); 5] = [
-    (TRANSMITTANCE, TRANSMITTANCE_READS),
-    (MULTISCATTERING, MULTISCATTERING_READS),
-    (SKY_VIEW, SKY_VIEW_READS),
-    (AERIAL_VIEW, AERIAL_VIEW_READS),
-    (RENDER_SKY, RENDER_SKY_READS),
+/// The raster passes' depth sits on binding 13 too, where the LUT passes write.
+const PASSES: [(&str, &[u32], bool); 6] = [
+    (TRANSMITTANCE, TRANSMITTANCE_READS, false),
+    (MULTISCATTERING, MULTISCATTERING_READS, false),
+    (SKY_VIEW, SKY_VIEW_READS, false),
+    (AERIAL_VIEW, AERIAL_VIEW_READS, false),
+    (RENDER_SKY, RENDER_SKY_READS, true),
+    (SHELL, SHELL_READS, true),
 ];
 
-fn validated(source: &str) -> (naga::Module, naga::valid::ModuleInfo) {
-    let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
+fn validated(source: &str, raster: bool) -> (naga::Module, naga::valid::ModuleInfo) {
+    let screen = if raster { SCREEN } else { "" };
+    let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{screen}\n{source}"))
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
     let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -30,8 +32,8 @@ fn validated(source: &str) -> (naga::Module, naga::valid::ModuleInfo) {
 
 #[test]
 fn every_pass_validates() {
-    for (source, _) in PASSES {
-        validated(source);
+    for (source, _, raster) in PASSES {
+        validated(source, raster);
     }
 }
 
@@ -39,8 +41,8 @@ fn every_pass_validates() {
 /// is a sampled-and-storage conflict waiting for the next LUT that pass writes.
 #[test]
 fn each_pass_binds_what_it_reads() {
-    for (source, reads) in PASSES {
-        let (module, info) = validated(source);
+    for (source, reads, raster) in PASSES {
+        let (module, info) = validated(source, raster);
         let main = module
             .entry_points
             .iter()
@@ -63,7 +65,7 @@ fn each_pass_binds_what_it_reads() {
 /// The Rust mirrors have the shader's sizes, so no field lands at another offset.
 #[test]
 fn uniforms_match_the_shader() {
-    let (module, _) = validated(TRANSMITTANCE);
+    let (module, _) = validated(TRANSMITTANCE, false);
     let size = |name: &str| {
         module
             .types

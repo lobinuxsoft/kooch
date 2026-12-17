@@ -408,7 +408,9 @@ fn raymarch_atmosphere(
     ray_dir: vec3<f32>,
     t_max: f32,
     max_samples: u32,
-    uv: vec2<f32>,
+    // Bevy's unused `uv`, now where the first sample sits in its step: a per-pixel dither lets
+    // the shells march fewer steps and leave the rest to the temporal resolve.
+    offset: f32,
     ground: bool,
 ) -> RaymarchResult {
     let r = length(pos);
@@ -429,7 +431,7 @@ fn raymarch_atmosphere(
     var prev_t = t_start;
     var optical_depth = vec3(0.0);
     for (var s = 0.0; s < sample_count; s += 1.0) {
-        let t_i = t_start + t_total * (s + MIDPOINT_RATIO) / sample_count;
+        let t_i = t_start + t_total * (s + offset) / sample_count;
         let dt_i = (t_i - prev_t);
         prev_t = t_i;
         let sample_pos = pos + ray_dir * t_i;

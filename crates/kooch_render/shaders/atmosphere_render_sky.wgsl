@@ -1,21 +1,5 @@
 // Ported from Bevy's render_sky.wesl and `sample_sun_radiance` (functions.wesl), bevy d27c313,
-// MIT OR Apache-2.0. The non-dual-source path: the blend multiplies the target by the mean
-// transmittance in alpha, and the sky's alpha of 1 marks its pixels as covered for the blit.
-
-const HDR_MAX: f32 = 60000.0;
-
-@group(0) @binding(13) var depth_texture: texture_depth_2d;
-
-struct FullscreenVertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-}
-
-@vertex
-fn vs_fullscreen(@builtin(vertex_index) vertex_index: u32) -> FullscreenVertexOutput {
-    let uv = vec2<f32>(f32(vertex_index >> 1u), f32(vertex_index & 1u)) * 2.0;
-    return FullscreenVertexOutput(vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0), uv);
-}
+// MIT OR Apache-2.0. Blended premultiplied-over, so alpha is one minus Bevy's mean transmittance.
 
 // Fragment-only: `fwidth` antialiases the disk's edge.
 fn sample_sun_radiance(ray_dir_ws: vec3<f32>) -> vec3<f32> {
@@ -65,25 +49,21 @@ fn main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         inscattering = sample_sky_view_lut(r, ray_dir_as);
         if should_raymarch {
             let t_max = max_atmosphere_distance(r, mu);
-            let result = raymarch_atmosphere(world_pos, ray_dir_ws, t_max, max_samples, in.uv, true);
+            let result = raymarch_atmosphere(world_pos, ray_dir_ws, t_max, max_samples, MIDPOINT_RATIO, true);
             inscattering = result.inscattering;
             transmittance = result.transmittance;
         }
         inscattering += sun_radiance * transmittance;
-        inscattering *= view.exposure;
-        // The target is Rgba16Float before exposure: the disk's ~1e9 would store as inf.
-        return vec4(min(inscattering, vec3(HDR_MAX)), 1.0);
+    } else {
+        let t = ndc_to_camera_dist(vec3(uv_to_ndc(in.uv), depth));
+        inscattering = sample_aerial_view_lut(in.uv, t);
+        transmittance = sample_transmittance_lut_segment(r, mu, t);
+        if should_raymarch {
+            let result = raymarch_atmosphere(world_pos, ray_dir_ws, t, max_samples, MIDPOINT_RATIO, false);
+            inscattering = result.inscattering;
+            transmittance = result.transmittance;
+        }
     }
 
-    let t = ndc_to_camera_dist(vec3(uv_to_ndc(in.uv), depth));
-    inscattering = sample_aerial_view_lut(in.uv, t);
-    transmittance = sample_transmittance_lut_segment(r, mu, t);
-    if should_raymarch {
-        let result = raymarch_atmosphere(world_pos, ray_dir_ws, t, max_samples, in.uv, false);
-        inscattering = result.inscattering;
-        transmittance = result.transmittance;
-    }
-    inscattering *= view.exposure;
-    let mean_transmittance = (transmittance.r + transmittance.g + transmittance.b) / 3.0;
-    return vec4(inscattering, mean_transmittance);
+    return layer(inscattering * view.exposure, transmittance);
 }

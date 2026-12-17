@@ -27,12 +27,28 @@ pub(super) const AERIAL_VIEW_READS: &[u32] = &[0, 1, 3, 4, 5, 6, 7, 8, 9, 12];
 
 const LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// A planet's atmosphere and where it covers the screen, as `[min_u, min_v, max_u, max_v]`.
+#[derive(Clone, Copy, Debug)]
+pub struct AtmosphereShell {
+    pub atmosphere: AtmosphereUniform,
+    pub bounds: [f32; 4],
+}
+
 /// One frame of input for the LUTs.
 pub struct AtmosphereFrame {
-    pub atmosphere: AtmosphereUniform,
+    /// The atmosphere around the camera, which draws the sky.
+    pub primary: Option<AtmosphereUniform>,
+    /// Every other one, far to near.
+    pub shells: Vec<AtmosphereShell>,
     pub transforms: TransformsUniform,
     pub view: ViewUniform,
     pub lights: LightsUniform,
+}
+
+/// Which LUT set each of the frame's atmospheres reads, by index into the pool.
+pub(super) struct Slots {
+    pub primary: Option<usize>,
+    pub shells: Vec<usize>,
 }
 
 struct Pass {
@@ -41,15 +57,53 @@ struct Pass {
     reads: &'static [u32],
 }
 
+/// The view-independent LUTs of one atmosphere, rebuilt only when its shape changes.
+pub(super) struct PlanetLuts {
+    atmosphere: wgpu::Buffer,
+    transmittance: wgpu::TextureView,
+    multiscattering: wgpu::TextureView,
+    shape: Option<[f32; 5]>,
+}
+
 pub struct AtmosphereLuts {
     settings: AtmosphereSettings,
     passes: [Pass; 4],
-    uniforms: [wgpu::Buffer; 5],
+    /// Settings, transforms, view and lights: bindings 1 to 4.
+    shared: [wgpu::Buffer; 4],
     medium: [wgpu::TextureView; 2],
     medium_sampler: wgpu::Sampler,
     lut_sampler: wgpu::Sampler,
-    /// Transmittance, multiscattering, sky-view, aerial-view.
-    views: [wgpu::TextureView; 4],
+    sky_view: wgpu::TextureView,
+    aerial_view: wgpu::TextureView,
+    planets: Vec<PlanetLuts>,
+}
+
+fn uniform(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// What the transmittance and multiscattering LUTs depend on: the medium is shared.
+fn shape(atmosphere: &AtmosphereUniform) -> [f32; 5] {
+    let [r, g, b] = atmosphere.ground_albedo;
+    [atmosphere.inner_radius, atmosphere.outer_radius, r, g, b]
+}
+
+impl PlanetLuts {
+    fn new(device: &wgpu::Device, settings: &AtmosphereSettings) -> Self {
+        let [tw, th] = settings.transmittance_lut_size;
+        let [mw, mh] = settings.multiscattering_lut_size;
+        Self {
+            atmosphere: uniform(device, "atmosphere", size_of::<AtmosphereUniform>()),
+            transmittance: lut(device, "atmosphere_transmittance_lut", [tw, th], 1),
+            multiscattering: lut(device, "atmosphere_multiscattering_lut", [mw, mh], 1),
+            shape: None,
+        }
+    }
 }
 
 impl AtmosphereLuts {
@@ -77,40 +131,22 @@ impl AtmosphereLuts {
             let volume = std::ptr::eq(source, AERIAL_VIEW);
             pass(device, source, reads, volume, label)
         });
-        let uniform = |label: &str, size: usize| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let uniforms = [
-            uniform("atmosphere", size_of::<AtmosphereUniform>()),
-            uniform("atmosphere_settings", size_of::<AtmosphereSettings>()),
-            uniform("atmosphere_transforms", size_of::<TransformsUniform>()),
-            uniform("atmosphere_view", size_of::<ViewUniform>()),
-            uniform("atmosphere_lights", size_of::<LightsUniform>()),
-        ];
-        queue.write_buffer(&uniforms[1], 0, bytemuck::bytes_of(&settings));
-        let [t, m, s, a] = [
-            (settings.transmittance_lut_size, 1),
-            (settings.multiscattering_lut_size, 1),
-            (settings.sky_view_lut_size, 1),
-            (
-                [
-                    settings.aerial_view_lut_size[0],
-                    settings.aerial_view_lut_size[1],
-                ],
-                settings.aerial_view_lut_size[2],
+        let shared = [
+            uniform(
+                device,
+                "atmosphere_settings",
+                size_of::<AtmosphereSettings>(),
             ),
+            uniform(
+                device,
+                "atmosphere_transforms",
+                size_of::<TransformsUniform>(),
+            ),
+            uniform(device, "atmosphere_view", size_of::<ViewUniform>()),
+            uniform(device, "atmosphere_lights", size_of::<LightsUniform>()),
         ];
-        let views = [
-            lut(device, "atmosphere_transmittance_lut", t.0, t.1),
-            lut(device, "atmosphere_multiscattering_lut", m.0, m.1),
-            lut(device, "atmosphere_sky_view_lut", s.0, s.1),
-            lut(device, "atmosphere_aerial_view_lut", a.0, a.1),
-        ];
+        queue.write_buffer(&shared[0], 0, bytemuck::bytes_of(&settings));
+        let [aw, ah, ad] = settings.aerial_view_lut_size;
         let linear = |label: &str| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -122,93 +158,163 @@ impl AtmosphereLuts {
         Self {
             settings,
             passes,
-            uniforms,
+            shared,
             medium: medium_luts(device, queue, medium),
             medium_sampler: linear("atmosphere_medium"),
             lut_sampler: linear("atmosphere_luts"),
-            views,
+            sky_view: lut(
+                device,
+                "atmosphere_sky_view_lut",
+                settings.sky_view_lut_size,
+                1,
+            ),
+            aerial_view: lut(device, "atmosphere_aerial_view_lut", [aw, ah], ad),
+            planets: Vec::new(),
         }
     }
 
-    pub fn transmittance(&self) -> &wgpu::TextureView {
-        &self.views[0]
+    pub(super) fn planet(&self, slot: usize) -> Option<&PlanetLuts> {
+        self.planets.get(slot)
     }
 
-    pub fn multiscattering(&self) -> &wgpu::TextureView {
-        &self.views[1]
-    }
-
-    pub fn sky_view(&self) -> &wgpu::TextureView {
-        &self.views[2]
-    }
-
-    pub fn aerial_view(&self) -> &wgpu::TextureView {
-        &self.views[3]
-    }
-
-    /// Every binding below 13, by number, for a pass that reads the finished LUTs.
-    pub(super) fn reads(&self, binding: u32) -> Option<wgpu::BindingResource<'_>> {
+    pub(super) fn reads<'a>(
+        &'a self,
+        planet: &'a PlanetLuts,
+        binding: u32,
+    ) -> Option<wgpu::BindingResource<'a>> {
+        let view = wgpu::BindingResource::TextureView;
         let resource = match binding {
-            0..=4 => self.uniforms[binding as usize].as_entire_binding(),
-            5 | 6 => wgpu::BindingResource::TextureView(&self.medium[binding as usize - 5]),
+            0 => planet.atmosphere.as_entire_binding(),
+            1..=4 => self.shared[binding as usize - 1].as_entire_binding(),
+            5 | 6 => view(&self.medium[binding as usize - 5]),
             7 => wgpu::BindingResource::Sampler(&self.medium_sampler),
-            8..=11 => wgpu::BindingResource::TextureView(&self.views[binding as usize - 8]),
+            8 => view(&planet.transmittance),
+            9 => view(&planet.multiscattering),
+            10 => view(&self.sky_view),
+            11 => view(&self.aerial_view),
             12 => wgpu::BindingResource::Sampler(&self.lut_sampler),
             _ => return None,
         };
         Some(resource)
     }
 
-    /// Writes the frame's uniforms and records the four LUT passes, in Bevy's order.
-    pub fn record(
-        &self,
+    /// The pool entry for an atmosphere: one already built for its shape, else any left this frame,
+    /// else a new one. `taken` marks the entries handed out.
+    fn slot(&mut self, device: &wgpu::Device, shape: [f32; 5], taken: &mut Vec<bool>) -> usize {
+        taken.resize(self.planets.len(), false);
+        let free = |i: &usize| !taken[*i];
+        let slot = (0..self.planets.len())
+            .filter(free)
+            .find(|&i| self.planets[i].shape == Some(shape))
+            .or_else(|| (0..self.planets.len()).find(free))
+            .unwrap_or_else(|| {
+                self.planets.push(PlanetLuts::new(device, &self.settings));
+                taken.push(false);
+                self.planets.len() - 1
+            });
+        taken[slot] = true;
+        slot
+    }
+
+    /// Writes the frame's uniforms and records Bevy's LUT passes: transmittance and
+    /// multiscattering for each atmosphere whose shape changed, then the primary's sky-view and
+    /// aerial-view.
+    pub(super) fn record(
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &AtmosphereFrame,
-    ) {
-        queue.write_buffer(&self.uniforms[0], 0, bytemuck::bytes_of(&frame.atmosphere));
-        queue.write_buffer(&self.uniforms[2], 0, bytemuck::bytes_of(&frame.transforms));
-        queue.write_buffer(&self.uniforms[3], 0, bytemuck::bytes_of(&frame.view));
-        queue.write_buffer(&self.uniforms[4], 0, bytemuck::bytes_of(&frame.lights));
+    ) -> Slots {
+        queue.write_buffer(&self.shared[1], 0, bytemuck::bytes_of(&frame.transforms));
+        queue.write_buffer(&self.shared[2], 0, bytemuck::bytes_of(&frame.view));
+        queue.write_buffer(&self.shared[3], 0, bytemuck::bytes_of(&frame.lights));
+        let mut taken = Vec::new();
+        let mut assign = |luts: &mut Self, atmosphere: &AtmosphereUniform| {
+            let slot = luts.slot(device, shape(atmosphere), &mut taken);
+            queue.write_buffer(
+                &luts.planets[slot].atmosphere,
+                0,
+                bytemuck::bytes_of(atmosphere),
+            );
+            slot
+        };
+        let primary = frame.primary.as_ref().map(|a| assign(self, a));
+        let shells: Vec<usize> = frame
+            .shells
+            .iter()
+            .map(|shell| assign(self, &shell.atmosphere))
+            .collect();
+
         let s = &self.settings;
         let groups_2d = |[w, h]: [u32; 2]| [w.div_ceil(16), h.div_ceil(16), 1];
+        let [ms_x, ms_y] = s.multiscattering_lut_size;
         let workgroups = [
             groups_2d(s.transmittance_lut_size),
-            [
-                s.multiscattering_lut_size[0],
-                s.multiscattering_lut_size[1],
-                1,
-            ],
+            [ms_x, ms_y, 1],
             groups_2d(s.sky_view_lut_size),
             groups_2d([s.aerial_view_lut_size[0], s.aerial_view_lut_size[1]]),
         ];
+        let mut work: Vec<(usize, usize)> = Vec::new();
+        for (slot, atmosphere) in primary.iter().zip(frame.primary.iter()).chain(
+            shells
+                .iter()
+                .zip(frame.shells.iter().map(|s| &s.atmosphere)),
+        ) {
+            let wanted = Some(shape(atmosphere));
+            if let Some(planet) = self.planets.get_mut(*slot)
+                && planet.shape != wanted
+            {
+                planet.shape = wanted;
+                work.extend([(0, *slot), (1, *slot)]);
+            }
+        }
+        if let Some(slot) = primary {
+            work.extend([(2, slot), (3, slot)]);
+        }
+        let groups: Vec<wgpu::BindGroup> = work
+            .iter()
+            .filter_map(|&(pass, slot)| self.group(device, pass, slot))
+            .collect();
         let mut compute = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("atmosphere_luts"),
             timestamp_writes: None,
         });
-        for ((pass, output), [x, y, z]) in self.passes.iter().zip(&self.views).zip(workgroups) {
-            let mut entries: Vec<wgpu::BindGroupEntry> = pass
-                .reads
-                .iter()
-                .filter_map(|&binding| {
-                    self.reads(binding)
-                        .map(|resource| wgpu::BindGroupEntry { binding, resource })
-                })
-                .collect();
-            entries.push(wgpu::BindGroupEntry {
-                binding: OUTPUT,
-                resource: wgpu::BindingResource::TextureView(output),
-            });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("atmosphere_luts"),
-                layout: &pass.layout,
-                entries: &entries,
-            });
-            compute.set_pipeline(&pass.pipeline);
-            compute.set_bind_group(0, &group, &[]);
+        for (&(pass, _), group) in work.iter().zip(&groups) {
+            let [x, y, z] = workgroups[pass];
+            compute.set_pipeline(&self.passes[pass].pipeline);
+            compute.set_bind_group(0, group, &[]);
             compute.dispatch_counted(x, y, z);
         }
+        Slots { primary, shells }
+    }
+
+    fn group(&self, device: &wgpu::Device, pass: usize, slot: usize) -> Option<wgpu::BindGroup> {
+        let planet = self.planets.get(slot)?;
+        let layout = &self.passes.get(pass)?;
+        let output = match pass {
+            0 => &planet.transmittance,
+            1 => &planet.multiscattering,
+            2 => &self.sky_view,
+            _ => &self.aerial_view,
+        };
+        let mut entries: Vec<wgpu::BindGroupEntry> = layout
+            .reads
+            .iter()
+            .filter_map(|&binding| {
+                self.reads(planet, binding)
+                    .map(|resource| wgpu::BindGroupEntry { binding, resource })
+            })
+            .collect();
+        entries.push(wgpu::BindGroupEntry {
+            binding: OUTPUT,
+            resource: wgpu::BindingResource::TextureView(output),
+        });
+        Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("atmosphere_luts"),
+            layout: &layout.layout,
+            entries: &entries,
+        }))
     }
 }
 

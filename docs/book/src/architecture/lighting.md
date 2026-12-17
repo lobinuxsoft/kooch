@@ -1681,14 +1681,24 @@ scattered point lights have none to sell.
 
 ## The atmosphere (#248)
 
-Bevy's port of Hillaire 2020 (`kooch_render::atmosphere`, bevy `d27c313`), in four compute LUTs
-— transmittance, multiscattering, sky-view, and the aerial-view froxel volume #977's fog will
-share — rebuilt each frame, then one fullscreen `render_sky` pass. It runs after the opaque
-shading and its upsample, before the transparent surfaces, into the HDR target, so the temporal
-resolve and the tonemap treat it as scene light. Its GPU scope is `atmosphere`.
+Bevy's port of Hillaire 2020 (`kooch_render::atmosphere`, bevy `d27c313`): four compute LUTs —
+transmittance, multiscattering, sky-view, and the aerial-view froxel volume #977's fog will share
+— and a raster pass, `atmosphere`, after the opaque shading and its upsample and before the
+transparent surfaces, into the HDR target. The temporal resolve and the tonemap see it as scene
+light.
 
-- **Blend.** Bevy's non-dual-source path: `radiance + target × mean transmittance`. The sky
-  writes alpha 1 so the present blit keeps it; the present's own sky is skipped that frame.
+- **Primary and shells.** The `AtmosphereVolume` the camera is inside draws Bevy's `render_sky`.
+  Every other one (up to `MAX_SHELLS`, nearest first) is a fullscreen draw scissored to its
+  sphere's screen rect, which raymarches Bevy's `raymarch_atmosphere` over that planet's own LUTs:
+  8 steps, dithered per pixel for the temporal resolve to average, clipped by the scene depth.
+  Without geometry under it, the ground sphere stands in for the planet.
+- **LUT cache.** Transmittance and multiscattering depend only on the radii and the albedo, so
+  each atmosphere keeps its own and rebuilds them when those change. Per frame only the primary's
+  sky-view and aerial-view run.
+- **Blend.** Premultiplied over, as the present blit composes: each layer writes its inscattering
+  and `1 - mean transmittance`. Shells go far to near, then the sky, so a shell seen from the
+  ground is dimmed and covered by the sky in front of it. Inside an atmosphere a backdrop draw
+  first makes the empty sky opaque, and the present's own sky is skipped.
 - **View.** The meshlet path carries only `view_proj`. A view space at the camera with world
   axes, inverted in f64, satisfies every read Bevy makes, so the shaders are unchanged.
 - **Exposure.** The tonemap applies it, so the pass uses 1 and clamps to `f16` range: the sun

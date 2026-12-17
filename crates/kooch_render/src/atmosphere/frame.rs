@@ -1,19 +1,24 @@
-//! The frame's primary atmosphere, gathered from the world: the `AtmosphereVolume` around the
-//! camera (or the nearest) and the active directional lights.
+//! The frame's atmospheres, gathered from the world: the `AtmosphereVolume` around the camera, the
+//! others as shells, and the active directional lights.
 
 use glam::{DMat4, DVec3, Mat4, Vec3};
 use kooch_core::resource::Resources;
 use kooch_ecs::query::Query;
 use kooch_ecs::{AtmosphereVolume, DirectionalLight, Entity, EntityAllocator, GlobalTransform};
 
-use super::luts::AtmosphereFrame;
+use super::luts::{AtmosphereFrame, AtmosphereShell};
 use super::uniforms::{
     AtmosphereUniform, LightUniform, LightsUniform, MAX_LIGHTS, SUN_ANGULAR_SIZE, ViewUniform,
     atmosphere_transforms,
 };
 
+/// The farthest shells past this many are not drawn: each is a raymarch over its screen rect.
+pub const MAX_SHELLS: usize = 8;
+
 /// `None` when the scene has no active atmosphere. `view_proj` is the unjittered camera matrix.
-pub fn primary_frame(
+// `!(x > 0.0)` on purpose: a NaN fails the guard instead of passing it.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn atmosphere_frame(
     resources: &Resources,
     view_proj: Mat4,
     camera: Vec3,
@@ -21,8 +26,8 @@ pub fn primary_frame(
     let alive = resources.get::<EntityAllocator>();
     let live = |entity: Entity| alive.is_none_or(|alloc| alloc.is_alive(entity));
 
-    // Smallest distance above the shell: negative inside it, so the one around the camera wins.
-    let mut primary: Option<(f32, AtmosphereUniform)> = None;
+    // (distance above the shell, centre, uniform): negative inside it.
+    let mut volumes: Vec<(f32, Vec3, AtmosphereUniform)> = Vec::new();
     Query::<(&AtmosphereVolume, &GlobalTransform)>::new(resources).for_each_entity(
         |entity, (volume, transform)| {
             if !live(entity) || !volume.active || !(volume.radius > 0.0) || !(volume.height > 0.0) {
@@ -30,21 +35,40 @@ pub fn primary_frame(
             }
             let centre = transform.matrix.w_axis.truncate();
             let outer = volume.radius + volume.height;
-            let above = centre.distance(camera) - outer;
-            if primary.as_ref().is_some_and(|(best, _)| *best <= above) {
-                return;
-            }
-            let uniform = AtmosphereUniform {
-                ground_albedo: volume.ground_albedo.to_array(),
-                inner_radius: volume.radius,
-                outer_radius: outer,
-                _pad: [0.0; 3],
-                world_to_atmosphere: Mat4::from_translation(-centre).to_cols_array_2d(),
-            };
-            primary = Some((above, uniform));
+            volumes.push((
+                centre.distance(camera) - outer,
+                centre,
+                AtmosphereUniform {
+                    ground_albedo: volume.ground_albedo.to_array(),
+                    inner_radius: volume.radius,
+                    outer_radius: outer,
+                    _pad: [0.0; 3],
+                    world_to_atmosphere: Mat4::from_translation(-centre).to_cols_array_2d(),
+                },
+            ));
         },
     );
-    let (_, atmosphere) = primary?;
+    if volumes.is_empty() {
+        return None;
+    }
+    volumes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Only an atmosphere around the camera draws the sky; from outside, every one is a shell.
+    let inside = volumes.first().is_some_and(|(above, ..)| *above < 0.0);
+    let primary = inside.then(|| volumes[0].2);
+    let first_shell = usize::from(inside);
+    let shells = volumes
+        .iter()
+        .skip(first_shell)
+        .take(MAX_SHELLS)
+        .rev()
+        .map(|(_, centre, atmosphere)| AtmosphereShell {
+            atmosphere: *atmosphere,
+            bounds: screen_bounds(view_proj, *centre, atmosphere.outer_radius),
+        })
+        .collect();
+    let world_to_atmosphere = primary
+        .map(|a| Mat4::from_cols_array_2d(&a.world_to_atmosphere))
+        .unwrap_or(Mat4::IDENTITY);
 
     let mut lights = LightsUniform {
         count: 0,
@@ -69,9 +93,9 @@ pub fn primary_frame(
         },
     );
 
-    let world_to_atmosphere = Mat4::from_cols_array_2d(&atmosphere.world_to_atmosphere);
     Some(AtmosphereFrame {
-        atmosphere,
+        primary,
+        shells,
         transforms: atmosphere_transforms(world_to_atmosphere, camera),
         view: view_uniform(view_proj, camera),
         lights,
@@ -92,4 +116,29 @@ fn view_uniform(view_proj: Mat4, camera: Vec3) -> ViewUniform {
         // The tonemap applies the exposure.
         exposure: 1.0,
     }
+}
+
+/// The uv rect a sphere covers, from its bounding box's corners; the whole screen when any corner
+/// is behind the camera.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn screen_bounds(view_proj: Mat4, centre: Vec3, radius: f32) -> [f32; 4] {
+    let clip_from_world = view_proj.as_dmat4();
+    let (centre, radius) = (centre.as_dvec3(), f64::from(radius));
+    let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for corner in 0..8u32 {
+        let sign = |bit: u32| if corner & bit == 0 { -1.0 } else { 1.0 };
+        let point = centre + DVec3::new(sign(1), sign(2), sign(4)) * radius;
+        let clip = clip_from_world * point.extend(1.0);
+        if !(clip.w > 0.0) {
+            return [0.0, 0.0, 1.0, 1.0];
+        }
+        let (u, v) = (clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+        bounds = [
+            bounds[0].min(u),
+            bounds[1].min(v),
+            bounds[2].max(u),
+            bounds[3].max(v),
+        ];
+    }
+    bounds.map(|b| b as f32)
 }

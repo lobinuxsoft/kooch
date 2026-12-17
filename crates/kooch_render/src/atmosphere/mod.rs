@@ -8,8 +8,8 @@ mod medium;
 mod sky;
 mod uniforms;
 
-pub use frame::primary_frame;
-pub use luts::{AtmosphereFrame, AtmosphereLuts};
+pub use frame::{MAX_SHELLS, atmosphere_frame};
+pub use luts::{AtmosphereFrame, AtmosphereLuts, AtmosphereShell};
 pub use medium::{
     Aerosol, EARTH_ATMOSPHERE_HEIGHT, Falloff, PhaseFunction, ScatteringMedium, ScatteringTerm,
 };

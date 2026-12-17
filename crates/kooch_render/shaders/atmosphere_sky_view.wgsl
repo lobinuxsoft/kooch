@@ -18,6 +18,6 @@ fn main(@builtin(global_invocation_id) idx: vec3<u32>) {
     let up = normalize(world_pos);
     let mu = dot(ray_dir_ws, up);
     let t_max = max_atmosphere_distance(r, mu);
-    let result = raymarch_atmosphere(world_pos, ray_dir_ws, t_max, settings.sky_view_lut_samples, uv, true);
+    let result = raymarch_atmosphere(world_pos, ray_dir_ws, t_max, settings.sky_view_lut_samples, MIDPOINT_RATIO, true);
     textureStore(sky_view_lut_out, idx.xy, vec4(result.inscattering, 1.0));
 }
