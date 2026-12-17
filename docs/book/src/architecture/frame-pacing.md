@@ -149,6 +149,17 @@ rate. `KOOCH_FRAME_CAP=<hz>` moves it and `off` uncaps it. An uncapped
 loop without vsync draws frames nobody sees, and on a handheld it costs
 the battery for the same.
 
+🔴 **A frame over the cap starts the next one at once (#814).** The cap
+used to answer an overrun with `now + budget`, so every frame over 8.3 ms
+slept another 8.3 ms outside every profiler scope. That was the "idle
+CPU" next to a busy GPU. On the OneXFly, frame/GPU went from 1.8–2.1 to
+1.03–1.2 once it was gone. A frame that overruns now restarts the
+cadence from where it ended, so nothing is caught up in a burst.
+
+`Surface configured` logs the mode the surface **resolves** to and the
+modes it supports, not just the one asked for. Under gamescope the
+OneXFly offers `[Mailbox, Fifo]`, so vsync off is Mailbox.
+
 `GpuContext::set_vsync` compares against the mode the surface already
 has before it reconfigures, because `configure` rebuilds the swapchain —
 applying the resource unconditionally would rebuild it once a frame.
