@@ -3,9 +3,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec3A};
 
-/// Bevy's sun as seen from Earth: its disk's angular diameter, in radians.
-pub const SUN_ANGULAR_SIZE: f32 = 0.00930842;
-
 /// The shader's light array length.
 pub const MAX_LIGHTS: usize = 4;
 
@@ -76,6 +73,9 @@ pub struct ViewUniform {
     pub view_from_clip: [[f32; 4]; 4],
     pub world_position: [f32; 3],
     pub exposure: f32,
+    /// The tonemap's exposure, which decides how bright a sky hides the stars behind it.
+    pub display_exposure: f32,
+    pub _pad: [f32; 3],
 }
 
 #[repr(C)]

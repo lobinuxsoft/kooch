@@ -7,6 +7,12 @@ use glam::{Vec3, Vec4};
 /// Bevy's Earth: the 100 km shell its medium is normalised to.
 pub const EARTH_ATMOSPHERE_HEIGHT: f32 = 100_000.0;
 
+/// Earth's Rayleigh scattering per metre; air scatters blue most.
+const EARTH_RAYLEIGH: Vec3 = Vec3::new(5.802e-6, 13.558e-6, 33.100e-6);
+
+/// The sky colour that reproduces Earth's air in [`ScatteringMedium::with_sky`].
+pub const EARTH_SKY: Vec3 = Vec3::new(5.802 / 33.1, 13.558 / 33.1, 1.0);
+
 /// Bevy's `PHASE_MAPPING_N`: the phase LUT spends its rows near forward and back scattering.
 const PHASE_MAPPING_N: f32 = 0.5;
 
@@ -143,7 +149,7 @@ impl ScatteringMedium {
             terms: vec![
                 ScatteringTerm {
                     absorption: Vec3::ZERO,
-                    scattering: Vec3::new(5.802e-6, 13.558e-6, 33.100e-6),
+                    scattering: EARTH_RAYLEIGH,
                     falloff: Falloff::Exponential {
                         scale: RAYLEIGH_SCALE_HEIGHT / EARTH_ATMOSPHERE_HEIGHT,
                     },
@@ -161,6 +167,16 @@ impl ScatteringMedium {
                 },
             ],
         }
+    }
+
+    /// Bevy's Earth with its Rayleigh scattering recoloured: `sky` is that term's colour, Earth's
+    /// being [`EARTH_SKY`], with blue kept at Earth's strength.
+    pub fn with_sky(sky: Vec3) -> Self {
+        let mut medium = Self::default();
+        if let Some(rayleigh) = medium.terms.first_mut() {
+            rayleigh.scattering = sky.max(Vec3::ZERO) * EARTH_RAYLEIGH.z;
+        }
+        medium
     }
 
     /// Bevy's `prepare_asset`: absorption then scattering per altitude, `falloff_resolution × 2`.

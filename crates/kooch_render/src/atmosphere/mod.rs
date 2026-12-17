@@ -9,14 +9,15 @@ mod sky;
 mod uniforms;
 
 pub use frame::{MAX_SHELLS, atmosphere_frame};
-pub use luts::{AtmosphereFrame, AtmosphereLuts, AtmosphereShell};
+pub use luts::{AtmosphereFrame, AtmosphereLayer, AtmosphereLuts};
 pub use medium::{
-    Aerosol, EARTH_ATMOSPHERE_HEIGHT, Falloff, PhaseFunction, ScatteringMedium, ScatteringTerm,
+    Aerosol, EARTH_ATMOSPHERE_HEIGHT, EARTH_SKY, Falloff, PhaseFunction, ScatteringMedium,
+    ScatteringTerm,
 };
 pub use sky::AtmosphereSky;
 pub use uniforms::{
     AtmosphereSettings, AtmosphereUniform, LightUniform, LightsUniform, MAX_LIGHTS,
-    SUN_ANGULAR_SIZE, TransformsUniform, ViewUniform, atmosphere_transforms,
+    TransformsUniform, ViewUniform, atmosphere_transforms,
 };
 
 #[cfg(test)]

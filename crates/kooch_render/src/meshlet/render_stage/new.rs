@@ -430,14 +430,6 @@ impl MeshletRenderStage {
     }
 
     /// The stage's depth, as something a shader can read.
-    /// Whether the primary view drew the atmosphere's sky this frame (#248).
-    pub fn atmosphere_drawn(&self) -> bool {
-        self.views[self.primary]
-            .vbuf64_stage
-            .as_ref()
-            .is_some_and(|stage| stage.atmosphere_drawn())
-    }
-
     pub fn depth_sample_view(&self) -> &wgpu::TextureView {
         &self.views[self.primary].depth_sample_view
     }

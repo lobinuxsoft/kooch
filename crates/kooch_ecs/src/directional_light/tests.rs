@@ -22,6 +22,7 @@ fn reflect_fields() {
             "active",
             "color",
             "intensity",
+            "disk_size",
             "cast_shadows",
             "contact_shadows",
             "layers",

@@ -45,6 +45,11 @@ struct View {
     view_from_clip: mat4x4<f32>,
     world_position: vec3<f32>,
     exposure: f32,
+    // Kóoch: the tonemap's exposure, for how bright a sky hides the stars behind it.
+    display_exposure: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 }
 
 struct DirectionalLight {

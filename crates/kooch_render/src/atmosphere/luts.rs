@@ -3,6 +3,8 @@
 
 use kooch_core::gpu::count::CountedCompute as _;
 
+use glam::Vec3;
+
 use super::medium::{EARTH_ATMOSPHERE_HEIGHT, ScatteringMedium};
 use super::uniforms::{
     AtmosphereSettings, AtmosphereUniform, LightsUniform, TransformsUniform, ViewUniform,
@@ -27,19 +29,21 @@ pub(super) const AERIAL_VIEW_READS: &[u32] = &[0, 1, 3, 4, 5, 6, 7, 8, 9, 12];
 
 const LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// A planet's atmosphere and where it covers the screen, as `[min_u, min_v, max_u, max_v]`.
+/// A planet's atmosphere, its sky's colour and where it covers the screen, as
+/// `[min_u, min_v, max_u, max_v]`.
 #[derive(Clone, Copy, Debug)]
-pub struct AtmosphereShell {
+pub struct AtmosphereLayer {
     pub atmosphere: AtmosphereUniform,
+    pub sky_color: Vec3,
     pub bounds: [f32; 4],
 }
 
 /// One frame of input for the LUTs.
 pub struct AtmosphereFrame {
     /// The atmosphere around the camera, which draws the sky.
-    pub primary: Option<AtmosphereUniform>,
+    pub primary: Option<AtmosphereLayer>,
     /// Every other one, far to near.
-    pub shells: Vec<AtmosphereShell>,
+    pub shells: Vec<AtmosphereLayer>,
     pub transforms: TransformsUniform,
     pub view: ViewUniform,
     pub lights: LightsUniform,
@@ -60,9 +64,10 @@ struct Pass {
 /// The view-independent LUTs of one atmosphere, rebuilt only when its shape changes.
 pub(super) struct PlanetLuts {
     atmosphere: wgpu::Buffer,
+    medium: [wgpu::TextureView; 2],
     transmittance: wgpu::TextureView,
     multiscattering: wgpu::TextureView,
-    shape: Option<[f32; 6]>,
+    shape: Option<[f32; 9]>,
 }
 
 pub struct AtmosphereLuts {
@@ -70,7 +75,6 @@ pub struct AtmosphereLuts {
     passes: [Pass; 4],
     /// Settings, transforms, view and lights: bindings 1 to 4.
     shared: [wgpu::Buffer; 4],
-    medium: [wgpu::TextureView; 2],
     medium_sampler: wgpu::Sampler,
     lut_sampler: wgpu::Sampler,
     sky_view: wgpu::TextureView,
@@ -87,19 +91,31 @@ fn uniform(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
     })
 }
 
-/// What the transmittance and multiscattering LUTs depend on: the medium is shared.
-fn shape(atmosphere: &AtmosphereUniform) -> [f32; 6] {
-    let [r, g, b] = atmosphere.ground_albedo;
-    let (inner, outer) = (atmosphere.inner_radius, atmosphere.outer_radius);
-    [inner, outer, atmosphere.medium_scale, r, g, b]
+/// What a planet's medium, transmittance and multiscattering LUTs depend on.
+fn shape(layer: &AtmosphereLayer) -> [f32; 9] {
+    let a = &layer.atmosphere;
+    let [r, g, b] = a.ground_albedo;
+    let [sr, sg, sb] = layer.sky_color.to_array();
+    [
+        a.inner_radius,
+        a.outer_radius,
+        a.medium_scale,
+        r,
+        g,
+        b,
+        sr,
+        sg,
+        sb,
+    ]
 }
 
 impl PlanetLuts {
-    fn new(device: &wgpu::Device, settings: &AtmosphereSettings) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, settings: &AtmosphereSettings) -> Self {
         let [tw, th] = settings.transmittance_lut_size;
         let [mw, mh] = settings.multiscattering_lut_size;
         Self {
             atmosphere: uniform(device, "atmosphere", size_of::<AtmosphereUniform>()),
+            medium: medium_luts(device, queue, &ScatteringMedium::default()),
             transmittance: lut(device, "atmosphere_transmittance_lut", [tw, th], 1),
             multiscattering: lut(device, "atmosphere_multiscattering_lut", [mw, mh], 1),
             shape: None,
@@ -108,12 +124,7 @@ impl PlanetLuts {
 }
 
 impl AtmosphereLuts {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        settings: AtmosphereSettings,
-        medium: &ScatteringMedium,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, settings: AtmosphereSettings) -> Self {
         let passes = [
             (
                 TRANSMITTANCE,
@@ -160,7 +171,6 @@ impl AtmosphereLuts {
             settings,
             passes,
             shared,
-            medium: medium_luts(device, queue, medium),
             medium_sampler: linear("atmosphere_medium"),
             lut_sampler: linear("atmosphere_luts"),
             sky_view: lut(
@@ -187,7 +197,7 @@ impl AtmosphereLuts {
         let resource = match binding {
             0 => planet.atmosphere.as_entire_binding(),
             1..=4 => self.shared[binding as usize - 1].as_entire_binding(),
-            5 | 6 => view(&self.medium[binding as usize - 5]),
+            5 | 6 => view(&planet.medium[binding as usize - 5]),
             7 => wgpu::BindingResource::Sampler(&self.medium_sampler),
             8 => view(&planet.transmittance),
             9 => view(&planet.multiscattering),
@@ -201,7 +211,13 @@ impl AtmosphereLuts {
 
     /// The pool entry for an atmosphere: one already built for its shape, else any left this frame,
     /// else a new one. `taken` marks the entries handed out.
-    fn slot(&mut self, device: &wgpu::Device, shape: [f32; 6], taken: &mut Vec<bool>) -> usize {
+    fn slot(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shape: [f32; 9],
+        taken: &mut Vec<bool>,
+    ) -> usize {
         taken.resize(self.planets.len(), false);
         let free = |i: &usize| !taken[*i];
         let slot = (0..self.planets.len())
@@ -209,7 +225,8 @@ impl AtmosphereLuts {
             .find(|&i| self.planets[i].shape == Some(shape))
             .or_else(|| (0..self.planets.len()).find(free))
             .unwrap_or_else(|| {
-                self.planets.push(PlanetLuts::new(device, &self.settings));
+                self.planets
+                    .push(PlanetLuts::new(device, queue, &self.settings));
                 taken.push(false);
                 self.planets.len() - 1
             });
@@ -231,18 +248,18 @@ impl AtmosphereLuts {
         queue.write_buffer(&self.shared[2], 0, bytemuck::bytes_of(&frame.view));
         queue.write_buffer(&self.shared[3], 0, bytemuck::bytes_of(&frame.lights));
         let mut taken = Vec::new();
-        let mut assign = |luts: &mut Self, atmosphere: &AtmosphereUniform| {
-            let slot = luts.slot(device, shape(atmosphere), &mut taken);
+        let mut assign = |luts: &mut Self, layer: &AtmosphereLayer| {
+            let slot = luts.slot(device, queue, shape(layer), &mut taken);
             queue.write_buffer(
                 &luts.planets[slot].atmosphere,
                 0,
-                bytemuck::bytes_of(atmosphere),
+                bytemuck::bytes_of(&layer.atmosphere),
             );
             slot
         };
         let primary = frame.primary.as_ref().map(|a| assign(self, a));
         // Bevy's aerial-view depth is for a 100 km atmosphere; a thinner one gets its froxels closer.
-        if let Some(atmosphere) = &frame.primary {
+        if let Some(atmosphere) = frame.primary.as_ref().map(|p| &p.atmosphere) {
             let height = atmosphere.outer_radius - atmosphere.inner_radius;
             let settings = AtmosphereSettings {
                 aerial_view_lut_max_distance: self.settings.aerial_view_lut_max_distance
@@ -254,7 +271,7 @@ impl AtmosphereLuts {
         let shells: Vec<usize> = frame
             .shells
             .iter()
-            .map(|shell| assign(self, &shell.atmosphere))
+            .map(|shell| assign(self, shell))
             .collect();
 
         let s = &self.settings;
@@ -267,16 +284,18 @@ impl AtmosphereLuts {
             groups_2d([s.aerial_view_lut_size[0], s.aerial_view_lut_size[1]]),
         ];
         let mut work: Vec<(usize, usize)> = Vec::new();
-        for (slot, atmosphere) in primary.iter().zip(frame.primary.iter()).chain(
-            shells
-                .iter()
-                .zip(frame.shells.iter().map(|s| &s.atmosphere)),
-        ) {
-            let wanted = Some(shape(atmosphere));
+        for (slot, layer) in primary
+            .iter()
+            .zip(frame.primary.iter())
+            .chain(shells.iter().zip(frame.shells.iter()))
+        {
+            let wanted = Some(shape(layer));
             if let Some(planet) = self.planets.get_mut(*slot)
                 && planet.shape != wanted
             {
                 planet.shape = wanted;
+                let medium = ScatteringMedium::with_sky(layer.sky_color);
+                planet.medium = medium_luts(device, queue, &medium);
                 work.extend([(0, *slot), (1, *slot)]);
             }
         }

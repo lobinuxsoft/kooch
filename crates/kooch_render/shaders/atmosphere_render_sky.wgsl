@@ -1,6 +1,21 @@
 // Ported from Bevy's render_sky.wesl and `sample_sun_radiance` (functions.wesl), bevy d27c313,
 // MIT OR Apache-2.0. Blended premultiplied-over, so alpha is one minus Bevy's mean transmittance.
 
+// How bright, once exposed, a sky has to be to hide the stars of the present's sky behind it.
+const STAR_VEIL: f32 = 20.0;
+
+// Kóoch: a sky pixel below the horizon is a gap in the terrain, a valley seen past its rim. Bevy
+// would paint the planet's dark ground there, so the ray is raised to just above the horizon.
+fn above_horizon(r: f32, ray_dir_as: vec3<f32>) -> vec3<f32> {
+    if !ray_intersects_ground(r, ray_dir_as.y) {
+        return ray_dir_as;
+    }
+    let ratio = atmosphere.inner_radius / r;
+    let mu = -sqrt(max(1.0 - ratio * ratio, 0.0)) + 1e-3;
+    let across = ray_dir_as.xz / max(length(ray_dir_as.xz), 1e-6);
+    return vec3(across.x, 0.0, across.y) * sqrt(max(1.0 - mu * mu, 0.0)) + vec3(0.0, mu, 0.0);
+}
+
 // Fragment-only: `fwidth` antialiases the disk's edge.
 fn sample_sun_radiance(ray_dir_ws: vec3<f32>) -> vec3<f32> {
     let view_pos = get_view_position();
@@ -44,8 +59,8 @@ fn main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     // Reversed-Z: nothing drawn is depth 0.
     if depth == 0.0 {
-        let ray_dir_as = direction_world_to_atmosphere(ray_dir_ws);
-        transmittance = sample_transmittance_lut(r, mu);
+        let ray_dir_as = above_horizon(r, direction_world_to_atmosphere(ray_dir_ws));
+        transmittance = sample_transmittance_lut(r, ray_dir_as.y);
         inscattering = sample_sky_view_lut(r, ray_dir_as);
         if should_raymarch {
             let t_max = max_atmosphere_distance(r, mu);
@@ -54,6 +69,9 @@ fn main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             transmittance = result.transmittance;
         }
         inscattering += sun_radiance * transmittance;
+        let shown = dot(inscattering * view.display_exposure, vec3(0.2126, 0.7152, 0.0722));
+        let veil = saturate(shown * STAR_VEIL);
+        return layer(inscattering * view.exposure, transmittance * (1.0 - veil));
     } else {
         let t = ndc_to_camera_dist(vec3(uv_to_ndc(in.uv), depth));
         inscattering = sample_aerial_view_lut(in.uv, t);

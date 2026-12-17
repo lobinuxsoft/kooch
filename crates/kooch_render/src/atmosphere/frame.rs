@@ -6,27 +6,28 @@ use kooch_core::resource::Resources;
 use kooch_ecs::query::Query;
 use kooch_ecs::{AtmosphereVolume, DirectionalLight, Entity, EntityAllocator, GlobalTransform};
 
-use super::luts::{AtmosphereFrame, AtmosphereShell};
+use super::luts::{AtmosphereFrame, AtmosphereLayer};
 use super::medium::EARTH_ATMOSPHERE_HEIGHT;
 use super::uniforms::{
-    AtmosphereUniform, LightUniform, LightsUniform, MAX_LIGHTS, SUN_ANGULAR_SIZE, ViewUniform,
-    atmosphere_transforms,
+    AtmosphereUniform, LightUniform, LightsUniform, MAX_LIGHTS, ViewUniform, atmosphere_transforms,
 };
 
 /// The farthest shells past this many are not drawn: each is a raymarch over its screen rect.
 pub const MAX_SHELLS: usize = 8;
 
-/// `None` when the scene has no active atmosphere. `view_proj` is the unjittered camera matrix.
+/// `None` when the scene has no active atmosphere. `view_proj` is the unjittered camera matrix;
+/// `exposure` the tonemap's.
 pub fn atmosphere_frame(
     resources: &Resources,
     view_proj: Mat4,
     camera: Vec3,
+    exposure: f32,
 ) -> Option<AtmosphereFrame> {
     let alive = resources.get::<EntityAllocator>();
     let live = |entity: Entity| alive.is_none_or(|alloc| alloc.is_alive(entity));
 
-    // (distance above the shell, centre, uniform): negative inside it.
-    let mut volumes: Vec<(f32, Vec3, AtmosphereUniform)> = Vec::new();
+    // (distance above the shell, centre, layer): negative inside it.
+    let mut volumes: Vec<(f32, Vec3, AtmosphereLayer)> = Vec::new();
     Query::<(&AtmosphereVolume, &GlobalTransform)>::new(resources).for_each_entity(
         |entity, (volume, transform)| {
             let sized = volume.radius > 0.0 && volume.height > 0.0 && volume.density > 0.0;
@@ -38,13 +39,17 @@ pub fn atmosphere_frame(
             volumes.push((
                 centre.distance(camera) - outer,
                 centre,
-                AtmosphereUniform {
-                    ground_albedo: volume.ground_albedo.to_array(),
-                    inner_radius: volume.radius,
-                    outer_radius: outer,
-                    medium_scale: volume.density * EARTH_ATMOSPHERE_HEIGHT / volume.height,
-                    _pad: [0.0; 2],
-                    world_to_atmosphere: Mat4::from_translation(-centre).to_cols_array_2d(),
+                AtmosphereLayer {
+                    atmosphere: AtmosphereUniform {
+                        ground_albedo: volume.ground_color.to_array(),
+                        inner_radius: volume.radius,
+                        outer_radius: outer,
+                        medium_scale: volume.density * EARTH_ATMOSPHERE_HEIGHT / volume.height,
+                        _pad: [0.0; 2],
+                        world_to_atmosphere: Mat4::from_translation(-centre).to_cols_array_2d(),
+                    },
+                    sky_color: volume.sky_color,
+                    bounds: [0.0, 0.0, 1.0, 1.0],
                 },
             ));
         },
@@ -62,13 +67,13 @@ pub fn atmosphere_frame(
         .skip(first_shell)
         .take(MAX_SHELLS)
         .rev()
-        .map(|(_, centre, atmosphere)| AtmosphereShell {
-            atmosphere: *atmosphere,
-            bounds: screen_bounds(view_proj, *centre, atmosphere.outer_radius),
+        .map(|(_, centre, layer)| AtmosphereLayer {
+            bounds: screen_bounds(view_proj, *centre, layer.atmosphere.outer_radius),
+            ..*layer
         })
         .collect();
     let world_to_atmosphere = primary
-        .map(|a| Mat4::from_cols_array_2d(&a.world_to_atmosphere))
+        .map(|p| Mat4::from_cols_array_2d(&p.atmosphere.world_to_atmosphere))
         .unwrap_or(Mat4::IDENTITY);
 
     let mut lights = LightsUniform {
@@ -85,7 +90,7 @@ pub fn atmosphere_frame(
             let travel = transform.matrix.transform_vector3(Vec3::NEG_Z);
             lights.lights[slot] = LightUniform {
                 direction_to_light: (-travel.normalize_or(Vec3::NEG_Y)).to_array(),
-                sun_disk_angular_size: SUN_ANGULAR_SIZE,
+                sun_disk_angular_size: light.disk_size.max(0.0).to_radians(),
                 color: (light.color * light.intensity).extend(1.0).to_array(),
                 sun_disk_intensity: 1.0,
                 _pad: [0.0; 3],
@@ -98,7 +103,7 @@ pub fn atmosphere_frame(
         primary,
         shells,
         transforms: atmosphere_transforms(world_to_atmosphere, camera),
-        view: view_uniform(view_proj, camera),
+        view: view_uniform(view_proj, camera, exposure),
         lights,
     })
 }
@@ -106,7 +111,7 @@ pub fn atmosphere_frame(
 /// Bevy splits the camera into view and projection; only the product reaches the meshlet path.
 /// A view space with the camera at its origin and world axes satisfies every read Bevy makes,
 /// and is inverted in f64 so planet-scale positions keep their precision.
-fn view_uniform(view_proj: Mat4, camera: Vec3) -> ViewUniform {
+fn view_uniform(view_proj: Mat4, camera: Vec3, exposure: f32) -> ViewUniform {
     let camera_d = DVec3::from(camera);
     let world_from_clip = view_proj.as_dmat4().inverse();
     let view_from_clip = DMat4::from_translation(-camera_d) * world_from_clip;
@@ -116,6 +121,8 @@ fn view_uniform(view_proj: Mat4, camera: Vec3) -> ViewUniform {
         world_position: camera.to_array(),
         // The tonemap applies the exposure.
         exposure: 1.0,
+        display_exposure: exposure,
+        _pad: [0.0; 3],
     }
 }
 

@@ -243,7 +243,7 @@ impl MeshletRenderStage {
                 .is_some_and(|lod| lod.mesh_shaders),
         );
         let atmosphere =
-            crate::atmosphere::atmosphere_frame(resources, unjittered_view_proj, cam_pos);
+            crate::atmosphere::atmosphere_frame(resources, unjittered_view_proj, cam_pos, exposure);
         let frame_dlss_commands = {
             profiling::scope!("shade");
             let shade_query = scopes.map(|s| s.begin("shade", &mut encoder));

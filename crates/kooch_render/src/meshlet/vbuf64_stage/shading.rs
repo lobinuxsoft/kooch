@@ -3,12 +3,6 @@
 use super::*;
 
 impl Vbuf64Stage {
-    /// Whether the last frame drew the atmosphere's sky, so the present's own sky stays off.
-    pub fn atmosphere_drawn(&self) -> bool {
-        self.atmosphere_drawn
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
     /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
     pub fn set_forward_mesh(&self, on: bool) {
         self.forward
@@ -235,7 +229,6 @@ impl Vbuf64Stage {
             // Over the opaque radiance and under the transparent surfaces, as in Bevy.
             let frame =
                 atmosphere.filter(|_| self.compute_enabled && !replaces_shading(debug_mode));
-            let mut drawn = false;
             if let Some(frame) = frame {
                 let query = match (scopes, parent) {
                     (Some(s), Some(p)) => Some(s.begin_child("atmosphere", encoder, p)),
@@ -243,29 +236,26 @@ impl Vbuf64Stage {
                     _ => None,
                 };
                 let mut sky = self.atmosphere.lock().unwrap_or_else(|e| e.into_inner());
-                drawn = sky
-                    .get_or_insert_with(|| {
-                        crate::atmosphere::AtmosphereSky::new(
-                            device,
-                            queue,
-                            crate::meshlet::deferred::HDR_COLOR_FORMAT,
-                        )
-                    })
-                    .draw(
+                sky.get_or_insert_with(|| {
+                    crate::atmosphere::AtmosphereSky::new(
                         device,
                         queue,
-                        encoder,
-                        frame,
-                        depth_sample_view,
-                        self.tonemap.hdr_view(),
-                        self.size,
-                    );
+                        crate::meshlet::deferred::HDR_COLOR_FORMAT,
+                    )
+                })
+                .draw(
+                    device,
+                    queue,
+                    encoder,
+                    frame,
+                    depth_sample_view,
+                    self.tonemap.hdr_view(),
+                    self.size,
+                );
                 if let (Some(scopes), Some(query)) = (scopes, query) {
                     scopes.end(encoder, query);
                 }
             }
-            self.atmosphere_drawn
-                .store(drawn, std::sync::atomic::Ordering::Relaxed);
             if self.compute_enabled {
                 let query = match (scopes, parent) {
                     (Some(s), Some(p)) => Some(s.begin_child("transparent", encoder, p)),

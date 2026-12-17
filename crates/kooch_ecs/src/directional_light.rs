@@ -17,6 +17,9 @@ pub struct DirectionalLight {
     pub color: Vec3,
     /// Illuminance, in LUX — the light landing on a surface facing it square-on.
     pub intensity: f32,
+    /// How wide its disk looks in an atmosphere's sky, in degrees: the Sun is 0.53 from Earth. 0
+    /// hides it.
+    pub disk_size: f32,
     /// Whether this light casts shadows.
     pub cast_shadows: bool,
     /// Whether this light marches the depth buffer for contact shadows.
@@ -37,6 +40,7 @@ impl Default for DirectionalLight {
             active: true,
             color: Vec3::ONE,
             intensity: crate::light_consts::lux::AMBIENT_DAYLIGHT,
+            disk_size: 0.533,
             cast_shadows: true,
             contact_shadows: true,
             layers: u32::MAX,

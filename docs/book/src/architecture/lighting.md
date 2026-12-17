@@ -1695,10 +1695,15 @@ light.
 - **LUT cache.** Transmittance and multiscattering depend only on the radii and the albedo, so
   each atmosphere keeps its own and rebuilds them when those change. Per frame only the primary's
   sky-view and aerial-view run.
+- **Medium per planet.** `sky_color` recolours the Rayleigh term of Bevy's Earth medium (blue
+  at Earth's strength), so each atmosphere owns its medium LUTs, cached with its LUTs.
 - **Blend.** Premultiplied over, as the present blit composes: each layer writes its inscattering
   and `1 - mean transmittance`. Shells go far to near, then the sky, so a shell seen from the
-  ground is dimmed and covered by the sky in front of it. Inside an atmosphere a backdrop draw
-  first makes the empty sky opaque, and the present's own sky is skipped.
+  ground is dimmed and covered by the sky in front of it. The present's sky still draws under the
+  blit; the sky's alpha also grows with its exposed brightness (`STAR_VEIL`), so stars show only
+  where the sky is dark.
+- **No ground in the sky.** A sky pixel whose ray would hit Bevy's ground sphere is a gap in the
+  terrain; its ray is raised to just above the horizon.
 - **View.** The meshlet path carries only `view_proj`. A view space at the camera with world
   axes, inverted in f64, satisfies every read Bevy makes, so the shaders are unchanged.
 - **Exposure.** The tonemap applies it, so the pass uses 1 and clamps to `f16` range: the sun

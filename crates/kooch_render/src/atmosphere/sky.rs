@@ -5,7 +5,6 @@
 use kooch_core::gpu::count::CountedRender as _;
 
 use super::luts::{AtmosphereFrame, AtmosphereLuts, COMMON, read_entry};
-use super::medium::ScatteringMedium;
 use super::uniforms::AtmosphereSettings;
 
 pub(super) const SCREEN: &str = include_str!("../../shaders/atmosphere_screen.wgsl");
@@ -28,7 +27,6 @@ struct Layer {
 /// The LUTs and the passes that read them, for one view.
 pub struct AtmosphereSky {
     luts: AtmosphereLuts,
-    backdrop: wgpu::RenderPipeline,
     sky: Layer,
     shell: Layer,
 }
@@ -126,13 +124,8 @@ fn layer(
 
 impl AtmosphereSky {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let luts = AtmosphereLuts::new(
-            device,
-            queue,
-            AtmosphereSettings::default(),
-            &ScatteringMedium::default(),
-        );
-        let (sky, module) = layer(
+        let luts = AtmosphereLuts::new(device, queue, AtmosphereSettings::default());
+        let (sky, _) = layer(
             device,
             RENDER_SKY,
             RENDER_SKY_READS,
@@ -140,28 +133,12 @@ impl AtmosphereSky {
             format,
         );
         let (shell, _) = layer(device, SHELL, SHELL_READS, "atmosphere_shell", format);
-        let backdrop = raster(
-            device,
-            &module,
-            "backdrop",
-            None,
-            wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALPHA,
-            },
-        );
-        Self {
-            luts,
-            backdrop,
-            sky,
-            shell,
-        }
+        Self { luts, sky, shell }
     }
 
     /// Rebuilds the LUTs and draws every atmosphere over `target`, which must hold the frame's
     /// opaque radiance with the empty sky at zero. `depth` is the reversed-Z depth of the same
-    /// `size`. Returns whether the primary drew the sky.
+    /// `size`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -172,7 +149,7 @@ impl AtmosphereSky {
         depth: &wgpu::TextureView,
         target: &wgpu::TextureView,
         (width, height): (u32, u32),
-    ) -> bool {
+    ) {
         let slots = self.luts.record(device, queue, encoder, frame);
         let group = |layer: &Layer, slot: usize| {
             let planet = self.luts.planet(slot)?;
@@ -222,10 +199,6 @@ impl AtmosphereSky {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if sky.is_some() {
-            pass.set_pipeline(&self.backdrop);
-            pass.draw_counted(0..3, 0..1);
-        }
         pass.set_pipeline(&self.shell.pipeline);
         for (group, [x, y, w, h]) in &shells {
             pass.set_scissor_rect(*x, *y, *w, *h);
@@ -233,13 +206,12 @@ impl AtmosphereSky {
             pass.draw_counted(0..3, 0..1);
         }
         let Some(sky) = sky else {
-            return false;
+            return;
         };
         pass.set_scissor_rect(0, 0, width, height);
         pass.set_pipeline(&self.sky.pipeline);
         pass.set_bind_group(0, &sky, &[]);
         pass.draw_counted(0..3, 0..1);
-        true
     }
 }
 
