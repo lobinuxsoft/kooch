@@ -16,6 +16,7 @@ pub(super) const MULTISCATTERING: &str =
     include_str!("../../shaders/atmosphere_multiscattering.wgsl");
 pub(super) const SKY_VIEW: &str = include_str!("../../shaders/atmosphere_sky_view.wgsl");
 pub(super) const AERIAL_VIEW: &str = include_str!("../../shaders/atmosphere_aerial_view.wgsl");
+pub(super) const AMBIENT: &str = include_str!("../../shaders/atmosphere_ambient.wgsl");
 
 /// Binding 13 is each pass's output.
 pub(super) const OUTPUT: u32 = 13;
@@ -26,6 +27,7 @@ pub(super) const TRANSMITTANCE_READS: &[u32] = &[0, 1, 5, 7];
 pub(super) const MULTISCATTERING_READS: &[u32] = &[0, 1, 5, 7, 8, 12];
 pub(super) const SKY_VIEW_READS: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12];
 pub(super) const AERIAL_VIEW_READS: &[u32] = &[0, 1, 3, 4, 5, 6, 7, 8, 9, 12];
+pub(super) const AMBIENT_READS: &[u32] = &[0, 1, 2, 3, 10, 12];
 
 const LUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -72,13 +74,16 @@ pub(super) struct PlanetLuts {
 
 pub struct AtmosphereLuts {
     settings: AtmosphereSettings,
-    passes: [Pass; 4],
+    /// Transmittance, multiscattering, sky-view, aerial-view, then the GI's sky ambient.
+    passes: [Pass; 5],
     /// Settings, transforms, view and lights: bindings 1 to 4.
     shared: [wgpu::Buffer; 4],
     medium_sampler: wgpu::Sampler,
     lut_sampler: wgpu::Sampler,
     sky_view: wgpu::TextureView,
     aerial_view: wgpu::TextureView,
+    /// The primary's sky as `SurfelFrame::sky`: linear radiance, copied into the GI's uniform.
+    ambient: wgpu::Buffer,
     planets: Vec<PlanetLuts>,
 }
 
@@ -138,10 +143,26 @@ impl AtmosphereLuts {
             ),
             (SKY_VIEW, SKY_VIEW_READS, "atmosphere_sky_view"),
             (AERIAL_VIEW, AERIAL_VIEW_READS, "atmosphere_aerial_view"),
+            (AMBIENT, AMBIENT_READS, "atmosphere_ambient"),
         ]
         .map(|(source, reads, label)| {
-            let volume = std::ptr::eq(source, AERIAL_VIEW);
-            pass(device, source, reads, volume, label)
+            let texture = |view_dimension| wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: LUT_FORMAT,
+                view_dimension,
+            };
+            let output = if std::ptr::eq(source, AERIAL_VIEW) {
+                texture(wgpu::TextureViewDimension::D3)
+            } else if std::ptr::eq(source, AMBIENT) {
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }
+            } else {
+                texture(wgpu::TextureViewDimension::D2)
+            };
+            pass(device, source, reads, output, label)
         });
         let shared = [
             uniform(
@@ -180,8 +201,19 @@ impl AtmosphereLuts {
                 1,
             ),
             aerial_view: lut(device, "atmosphere_aerial_view_lut", [aw, ah], ad),
+            ambient: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("atmosphere_ambient"),
+                size: size_of::<[[f32; 4]; 4]>() as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
             planets: Vec::new(),
         }
+    }
+
+    /// The primary's sky radiance for the GI, rewritten each frame one draws.
+    pub(super) fn ambient(&self) -> &wgpu::Buffer {
+        &self.ambient
     }
 
     pub(super) fn planet(&self, slot: usize) -> Option<&PlanetLuts> {
@@ -282,6 +314,7 @@ impl AtmosphereLuts {
             [ms_x, ms_y, 1],
             groups_2d(s.sky_view_lut_size),
             groups_2d([s.aerial_view_lut_size[0], s.aerial_view_lut_size[1]]),
+            [1, 1, 1],
         ];
         let mut work: Vec<(usize, usize)> = Vec::new();
         for (slot, layer) in primary
@@ -300,7 +333,7 @@ impl AtmosphereLuts {
             }
         }
         if let Some(slot) = primary {
-            work.extend([(2, slot), (3, slot)]);
+            work.extend([(2, slot), (4, slot), (3, slot)]);
         }
         let groups: Vec<wgpu::BindGroup> = work
             .iter()
@@ -322,11 +355,13 @@ impl AtmosphereLuts {
     fn group(&self, device: &wgpu::Device, pass: usize, slot: usize) -> Option<wgpu::BindGroup> {
         let planet = self.planets.get(slot)?;
         let layout = &self.passes.get(pass)?;
+        let view = wgpu::BindingResource::TextureView;
         let output = match pass {
-            0 => &planet.transmittance,
-            1 => &planet.multiscattering,
-            2 => &self.sky_view,
-            _ => &self.aerial_view,
+            0 => view(&planet.transmittance),
+            1 => view(&planet.multiscattering),
+            2 => view(&self.sky_view),
+            3 => view(&self.aerial_view),
+            _ => self.ambient.as_entire_binding(),
         };
         let mut entries: Vec<wgpu::BindGroupEntry> = layout
             .reads
@@ -338,7 +373,7 @@ impl AtmosphereLuts {
             .collect();
         entries.push(wgpu::BindGroupEntry {
             binding: OUTPUT,
-            resource: wgpu::BindingResource::TextureView(output),
+            resource: output,
         });
         Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("atmosphere_luts"),
@@ -378,7 +413,7 @@ fn pass(
     device: &wgpu::Device,
     source: &str,
     reads: &'static [u32],
-    volume: bool,
+    output: wgpu::BindingType,
     label: &str,
 ) -> Pass {
     let mut entries: Vec<wgpu::BindGroupLayoutEntry> = reads
@@ -388,14 +423,7 @@ fn pass(
     entries.push(wgpu::BindGroupLayoutEntry {
         binding: OUTPUT,
         visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: LUT_FORMAT,
-            view_dimension: match volume {
-                true => wgpu::TextureViewDimension::D3,
-                false => wgpu::TextureViewDimension::D2,
-            },
-        },
+        ty: output,
         count: None,
     });
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -50,8 +50,7 @@ pub(super) struct SurfelFrame {
     life: [u32; 4],
     tune: [f32; 4],
     paint: [f32; 4],
-    sky: [f32; 4],
-    ground: [f32; 4],
+    sky: [[f32; 4]; 4],
     mode: [u32; 4],
     sun: [f32; 4],
     sun_color: [f32; 4],
@@ -116,6 +115,8 @@ pub struct SurfelView<'a> {
     pub field: Option<&'a super::GiField>,
     /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
     pub pages: Option<SurfelPages<'a>>,
+    /// The atmosphere's sky radiance in `SurfelFrame::sky`'s layout, when one drew last frame.
+    pub sky: Option<&'a wgpu::Buffer>,
 }
 
 /// The virtual shadow map's sun pages, as the shading binds them.
@@ -247,6 +248,9 @@ impl SurfelPass {
         let up = sky_up(view.body, view.eye);
         let sky = ambient.sky_color * ambient.intensity;
         let ground = ambient.ground_color * ambient.intensity;
+        // The two colours' gradient along `up`, as the linear radiance the atmosphere writes.
+        let (mean, slope) = ((sky + ground) * 0.5, (sky - ground) * 0.5);
+        let column = |axis: f32| (slope * axis).extend(0.0).to_array();
         queue.write_buffer(
             &pool.uniform,
             0,
@@ -270,8 +274,12 @@ impl SurfelPass {
                     view.size.0 as f32,
                     view.size.1 as f32,
                 ],
-                sky: [sky.x, sky.y, sky.z, 0.0],
-                ground: [ground.x, ground.y, ground.z, 0.0],
+                sky: [
+                    mean.extend(0.0).to_array(),
+                    column(up.x),
+                    column(up.y),
+                    column(up.z),
+                ],
                 mode: [
                     view.paint as u32,
                     settings.rays.clamp(1, 16),
@@ -296,6 +304,16 @@ impl SurfelPass {
                 body: view.body.unwrap_or([0.0; 4]),
             }),
         );
+        // The atmosphere's sky, projected on the GPU last frame, over the two colours.
+        if let Some(sky) = view.sky {
+            encoder.copy_buffer_to_buffer(
+                sky,
+                0,
+                &pool.uniform,
+                std::mem::offset_of!(SurfelFrame, sky) as u64,
+                size_of::<[[f32; 4]; 4]>() as u64,
+            );
+        }
         // Every frame rather than cached: the depth and colour views are replaced on a
         // resize, and a bind group kept across one reads the dropped texture.
         let bound = bind(device, &self.layout, pool, view, &self.blank);

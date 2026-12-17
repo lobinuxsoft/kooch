@@ -1704,6 +1704,10 @@ light.
   where the sky is dark.
 - **No ground in the sky.** A sky pixel whose ray would hit Bevy's ground sphere is a gap in the
   terrain; its ray is raised to just above the horizon.
+- **GI sky.** After the sky-view LUT, one 64-thread workgroup projects it (256 directions,
+  ground included) to linear radiance `a + B·d`, and the next frame copies that into the surfels'
+  `SurfelFrame::sky` on the GPU, over the ambient's two colours (themselves the same form along
+  `up`). No readback; one frame late.
 - **View.** The meshlet path carries only `view_proj`. A view space at the camera with world
   axes, inverted in f64, satisfies every read Bevy makes, so the shaders are unchanged.
 - **Exposure.** The tonemap applies it, so the pass uses 1 and clamps to `f16` range: the sun

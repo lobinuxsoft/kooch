@@ -21,9 +21,9 @@ struct SurfelFrame {
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.
     paint: vec4<f32>,
-    // The sky a missed ray sees, as `inti_ambient`'s: rgb up, then rgb down, intensity folded in.
-    sky: vec4<f32>,
-    ground: vec4<f32>,
+    // The sky a missed ray sees, as radiance `a + B·d`: rgb `a`, then B's x, y and z columns.
+    // `inti_ambient`'s two colours, or the atmosphere's sky-view LUT projected on the GPU (#248).
+    sky: array<vec4<f32>, 4>,
     // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame, z 1 when last
     // frame's history matches this frame's view, w the boosted rays a frame may hand out.
     mode: vec4<u32>,

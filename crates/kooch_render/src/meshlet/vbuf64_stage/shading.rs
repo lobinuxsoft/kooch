@@ -3,6 +3,12 @@
 use super::*;
 
 impl Vbuf64Stage {
+    /// The atmosphere's sky radiance for the GI's missed rays, from last frame's draw (#248).
+    pub fn atmosphere_sky(&self) -> Option<wgpu::Buffer> {
+        let sky = self.atmosphere.lock().unwrap_or_else(|e| e.into_inner());
+        sky.as_ref().and_then(|s| s.ambient()).cloned()
+    }
+
     /// Whether the transparent rasters use mesh shaders where the device has them (#2134).
     pub fn set_forward_mesh(&self, on: bool) {
         self.forward

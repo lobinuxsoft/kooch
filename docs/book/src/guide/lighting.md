@@ -98,10 +98,10 @@ Several planets each keep their own settings. The atmosphere the camera is insid
 every other one is drawn as a glowing shell around its planet, seen through the sky in front of
 it. From space, every planet is a shell. Up to eight shells, the nearest, are drawn.
 
-The sky does **not** light the scene yet: ambient is the two authored colours above, not the sky
-sampled. Making the atmosphere light what it surrounds is
-[#250](https://github.com/lobinuxsoft/kooch/issues/250) and
-[#248](https://github.com/lobinuxsoft/kooch/issues/248).
+Inside an atmosphere, the sky also lights the scene through the global illumination: what a
+surface sees of the sky — blue overhead, the sunset's glow on one side, the lit ground below —
+replaces the ambient's two colours. Without an atmosphere, or with GI off, the ambient colours
+above still apply.
 
 ## Seeing what the lights do
 

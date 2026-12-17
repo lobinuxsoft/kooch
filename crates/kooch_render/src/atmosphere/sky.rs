@@ -27,6 +27,8 @@ struct Layer {
 /// The LUTs and the passes that read them, for one view.
 pub struct AtmosphereSky {
     luts: AtmosphereLuts,
+    /// Whether the last draw had a primary, whose sky the ambient buffer holds.
+    primary: bool,
     sky: Layer,
     shell: Layer,
 }
@@ -133,7 +135,12 @@ impl AtmosphereSky {
             format,
         );
         let (shell, _) = layer(device, SHELL, SHELL_READS, "atmosphere_shell", format);
-        Self { luts, sky, shell }
+        Self {
+            luts,
+            primary: false,
+            sky,
+            shell,
+        }
     }
 
     /// Rebuilds the LUTs and draws every atmosphere over `target`, which must hold the frame's
@@ -151,6 +158,7 @@ impl AtmosphereSky {
         (width, height): (u32, u32),
     ) {
         let slots = self.luts.record(device, queue, encoder, frame);
+        self.primary = slots.primary.is_some();
         let group = |layer: &Layer, slot: usize| {
             let planet = self.luts.planet(slot)?;
             let mut entries: Vec<wgpu::BindGroupEntry> = layer
@@ -212,6 +220,13 @@ impl AtmosphereSky {
         pass.set_pipeline(&self.sky.pipeline);
         pass.set_bind_group(0, &sky, &[]);
         pass.draw_counted(0..3, 0..1);
+    }
+}
+
+impl AtmosphereSky {
+    /// The primary atmosphere's sky radiance for the GI, `None` when the last frame had none.
+    pub fn ambient(&self) -> Option<&wgpu::Buffer> {
+        self.primary.then(|| self.luts.ambient())
     }
 }
 
