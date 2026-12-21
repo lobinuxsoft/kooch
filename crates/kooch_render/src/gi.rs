@@ -7,6 +7,7 @@ mod field;
 mod pass;
 mod pool;
 mod rays;
+mod requests;
 
 pub use field::{
     FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
@@ -28,7 +29,8 @@ pub struct GiSettings {
     /// How close a new surfel may spawn to its nearest neighbour near the camera, as a fraction of
     /// the radius; farther levels space wider.
     pub surfel_spacing: f32,
-    /// Rays each visible surfel shoots a frame.
+    /// Rays a surfel shoots on its turn: every frame while newborn or disagreeing, every 1–8 frames
+    /// once settled, by distance.
     pub rays: u32,
     /// Rays all surfels may shoot a frame beyond `rays`, spent where their light disagrees.
     pub ray_budget: u32,

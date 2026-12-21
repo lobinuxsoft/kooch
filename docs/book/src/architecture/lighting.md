@@ -1766,7 +1766,7 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
    in three passes, strides 2, 4 and 8, each tap kept only while it lies on the centre's plane
    (reversed-Z is linear across a plane in screen space). That is what the shading's ambient reads.
-4. **Rays** — after the shading, every alive surfel, on screen or not, shoots `gi_rays` rays into
+4. **Rays** — after the shading, surfels shoot rays into
    the world (webgiya, MIT, github.com/jure/webgiya, #2166). Nothing reads the drawn frame: a hit is
    lit by the sun and by the surfels at that point (the bounce), times the albedo
    they learnt there, so bounces add up over frames; a miss reads the sky. Whether the sun reaches a
@@ -1783,8 +1783,13 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    shadow map): light no longer leaks through a wall. The surfel keeps the radiance's mean and its
    mean times the direction, averaged by Kajiya's multiscale mean estimator as Wicked runs it: a
    short mean and its deviation clamp fireflies at 8σ, and the long mean catches up only as fast as
-   the two disagree beyond the noise. A surfel whose light disagrees, or a newborn, draws extra rays
-   from the frame's `gi_ray_budget` (Wicked's ray boost), up to 64 near the camera and 8 at 100 m.
+   the two disagree beyond the noise. **Who traces** follows Wicked and W298/SurfelGI (#2173): a
+   settled surfel only on its turn, every frame near the camera to every 8 at 100 m on a hashed
+   phase; one unseen for 10 frames a single ray, past 60 none; one whose light disagrees, or a
+   newborn, every frame with `gi_rays` plus extra rays from the frame's `gi_ray_budget` (Wicked's
+   ray boost), up to 64 near and 8 at 100 m. A capture names who asked for each frame's rays:
+   `read_capture --requests` reads the counts the `gi rays` scope carries (base, boost, newborn,
+   asleep, denied, and the surfels that traced or waited).
    It also marks itself redundant when a lower slot sits closer than ¾ of the spacing, which is how
    a camera backing away sheds the surplus. Neighbours no longer share light (GIBS's irradiance
    sharing blurred young blotches into each other).

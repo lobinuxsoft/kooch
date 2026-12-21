@@ -175,11 +175,32 @@ impl MeshletRenderStage {
     }
 
     /// The surfels' rays, once the shading has drawn the albedo they learn (#2158).
-    pub(super) fn record_surfel_trace(&self, encoder: &mut wgpu::CommandEncoder, view_id: ViewId) {
-        if let (Some(pass), Some(pool)) =
-            (self.surfel_pass.as_ref(), self.surfel_pools.get(view_id))
-        {
+    /// The rays, and with a capture listening, a copy of who asked for them.
+    pub(super) fn record_surfel_trace(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view_id: ViewId,
+        noted: bool,
+    ) {
+        if let (Some(pass), Some(pool)) = (
+            self.surfel_pass.as_ref(),
+            self.surfel_pools.get_mut(view_id),
+        ) {
             pass.record_trace(encoder, pool);
+            if noted {
+                pool.copy_requests(encoder);
+            }
+        }
+    }
+
+    /// After the frame's submit: maps the requester copy and notes the last counts read.
+    pub(super) fn note_surfel_requests(
+        &mut self,
+        view_id: ViewId,
+        scopes: &kooch_core::gpu::GpuScopes,
+    ) {
+        if let Some(pool) = self.surfel_pools.get_mut(view_id) {
+            pool.note_requests(scopes);
         }
     }
 
