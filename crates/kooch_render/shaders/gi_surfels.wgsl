@@ -60,8 +60,6 @@ const SURFEL_TRI_BITS: u32 = 7u;
 const SURFEL_LEVELS: u32 = 16u;
 // Level 0's cell and radius in metres; each level doubles it.
 const SURFEL_MIN_RADIUS: f32 = 0.05;
-// Past this distance a surfel grows faster than its screen size, so a far field needs few.
-const SURFEL_GROWTH: f32 = 50.0;
 // A cell stops spawning at this many surfels; a gather reads at most twice it.
 const SURFEL_CELL_LIMIT: u32 = 256u;
 const SURFEL_NO_KEY: u32 = 0xffffffffu;
@@ -208,18 +206,19 @@ fn cell_first(k: u32) -> u32 {
     return atomicLoad(&grid[cell_total() + k]);
 }
 
-// The radius that keeps `tune.x` pixels on screen at `p`, unquantised (#2185, W298 SurfelGI's
-// `calcSurfelRadius`, MIT): recomputed every frame, so a surfel never jumps a power of two in size.
+// The radius that keeps exactly `tune.x` pixels on screen at `p`, unquantised (#2185, W298
+// SurfelGI's `calcSurfelRadius`, MIT): recomputed every frame, so every surfel looks the same size
+// and their count follows the screen, not the distance.
 fn surfel_radius(p: vec3<f32>) -> f32 {
     let dist = distance(p, surfels.eye.xyz);
-    let want = surfels.tune.x * surfels.eye.w * dist * (1.0 + dist / SURFEL_GROWTH);
+    let want = surfels.tune.x * surfels.eye.w * dist;
     return clamp(want, SURFEL_MIN_RADIUS, cell_size(SURFEL_LEVELS - 1u));
 }
 
 // The cascade level, unfloored, of the radius at `p`. Levels are only the grid's cell sizes now.
 fn level_continuous(p: vec3<f32>) -> f32 {
     let dist = distance(p, surfels.eye.xyz);
-    let want = surfels.tune.x * surfels.eye.w * dist * (1.0 + dist / SURFEL_GROWTH);
+    let want = surfels.tune.x * surfels.eye.w * dist;
     return log2(max(want / SURFEL_MIN_RADIUS, 1.0));
 }
 

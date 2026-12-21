@@ -112,7 +112,7 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         let c = g.light / g.weight * surfels.tune.y;
         rgb = mix(rgb, c / (vec3<f32>(1.0) + c), saturate(g.weight));
     } else {
-        rgb = g.tint / g.weight;
+        rgb = select(g.tint / g.weight, g.near_tint, g.nearest < 1e29);
         let dot_size = surfel_radius(world) * 0.1;
         if g.nearest < dot_size * dot_size {
             rgb = vec3<f32>(1.0);

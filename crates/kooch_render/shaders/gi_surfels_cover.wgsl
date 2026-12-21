@@ -66,8 +66,10 @@ struct Gather {
     weight: f32,
     // The spawn's measure: radial falloff times facing, summed.
     cover: f32,
-    // Squared distance to the nearest surfel facing the same way.
+    // Squared distance to the nearest surfel facing the same way, and its colour: the debug view
+    // paints each pixel with it, so every surfel reads as one disc.
     nearest: f32,
+    near_tint: vec3<f32>,
     // The debug view's colour, weighted like the light.
     tint: vec3<f32>,
     // The albedo the surfels learnt, weighted like the light, and the weight of those that did.
@@ -85,7 +87,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
     let footprint = surfels.eye.w * distance(world, surfels.eye.xyz);
     let slab = surfels.tune.z + footprint * SURFEL_SLAB_PIXELS;
@@ -120,8 +122,9 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             var falloff = 1.0 - d2 / r2;
             falloff = falloff * falloff;
             g.cover = g.cover + facing * falloff;
-            if facing > 0.5 {
-                g.nearest = min(g.nearest, d2);
+            if facing > 0.5 && d2 < g.nearest {
+                g.nearest = d2;
+                g.near_tint = surfel_color(slot);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
             let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
@@ -164,7 +167,7 @@ fn gi_cover(
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
     let inside = all(pixel < surfels.size.xy);
     var reached = false;
