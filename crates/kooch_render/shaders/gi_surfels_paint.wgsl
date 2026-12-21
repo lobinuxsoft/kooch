@@ -47,7 +47,7 @@ fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         }
     }
     let frame_basis = surfel_basis(n);
-    let origin = world + n * (cell_size(level_of(world)) * 0.25);
+    let origin = world + n * (surfel_radius(world) * 0.25);
     var rgb = vec3<f32>(0.0);
     for (var k = 0u; k < PAINT_RAYS; k = k + 1u) {
         let h = surfel_hash(pixel.x * 7919u + pixel.y * 104729u + k * 26699u);
@@ -113,7 +113,7 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         rgb = mix(rgb, c / (vec3<f32>(1.0) + c), saturate(g.weight));
     } else {
         rgb = g.tint / g.weight;
-        let dot_size = cell_size(level_of(world)) * 0.1;
+        let dot_size = surfel_radius(world) * 0.1;
         if g.nearest < dot_size * dot_size {
             rgb = vec3<f32>(1.0);
         }

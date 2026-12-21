@@ -1742,17 +1742,20 @@ from them instead of the flat sky; specular keeps the sky. Off, the pool runs on
 debug views.
 
 Surfels live in a **world-space grid of 16 cascaded levels**, up to 1.6 km. Level 0's cells are 5 cm and each level
-doubles; a surfel's radius is its level's cell size, picked so it keeps `gi_surfel_pixels` on screen
-near the camera and grows faster past 50 m, so a far field needs few. Cells are hashed, so the world
-has no edge.
+doubles. A surfel's radius is **continuous** (#2185, as W298's SurfelGI): recomputed every frame from
+its distance so it keeps `gi_surfel_pixels` on screen near the camera, growing faster past 50 m so a
+far field needs few. The levels are only the grid's cell sizes: a surfel is binned at the finest
+level whose cell holds its radius, so it never jumps a power of two in size. Cells are hashed, so the
+world has no edge.
 
 Every frame, all in compute; steps 1–3 between the raster and the shading, step 4 after it:
 
 1. **Update** — each surfel rides the mesh it spawned on: at birth it keeps the instance row the
    visibility buffer shows under it, that row's tint (its identity while rows reorder) and its place
    in the row's local space, and every frame the row's current transform puts it back on the
-   surface. A row that now draws something else recycles it. Then each alive surfel moves to its level (with a dead band, so a region does not change
-   level all at once) or is recycled: long unseen once the pool passes 75% of its target, any surfel
+   surface. A row that now draws something else recycles it. Then each alive surfel is resized to its distance (a camera
+   coming closer opens gaps the spawn fills; one backing away crowds them and the thinning recycles
+   the surplus) or is recycled: long unseen once the pool passes 75% of its target, any surfel
    past the target, and a redundant one 10% a frame. Survivors go to the next frame's alive list and
    count themselves into every cell they touch; the recycled go on the dead stack.
 2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They

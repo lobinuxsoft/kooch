@@ -219,7 +219,7 @@ fn gi_cover(
     if key == SURFEL_NO_KEY || key != atomicLoad(&spawn_key[subtile]) {
         return;
     }
-    let radius = cell_size(level);
+    let radius = surfel_radius(world);
     let gap = radius * spacing(level);
     if g.nearest < gap * gap {
         return;
