@@ -82,14 +82,14 @@ pub(super) fn debug_controls(
     if *meshlet_debug_mode == MeshletDebugMode::Surfels {
         ui.label(
             egui::RichText::new(
-                "colour = surfel · white dot = centre · magenta = uncovered · top bar = ledger",
+                "disc = a surfel's light · dark = between surfels · magenta = uncovered · top bar = ledger",
             )
             .small()
             .weak(),
         )
         .on_hover_text(
-            "Each surface in the colour of the GI surfel that covers it most. Magenta is \
-             surface no surfel covers yet; it should fill within a few frames. The top bar is \
+            "Each GI surfel as a disc of the light it holds, half its spawn gap wide, so every \
+             surfel should look the same size near or far. Magenta is surface no surfel covers yet; it should fill within a few frames. The top bar is \
              the pool's fill: green while alive + free equals the capacity, red when a slot was \
              lost or handed out twice. Orange past the fill means a tile's list overflowed.",
         );
