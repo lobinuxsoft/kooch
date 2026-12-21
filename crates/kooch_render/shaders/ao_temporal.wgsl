@@ -1,6 +1,7 @@
 // Temporal accumulation of the occlusion (#2162): last frame's result, reprojected through last
 // frame's camera, clamped to this frame's neighbourhood and blended with this one's. A texel whose
-// distance changed is a new surface, so it starts over instead of ghosting.
+// distance changed is a new surface, so it starts over instead of ghosting. The near bounce (#2185)
+// rides along in `lit`'s yzw, reprojected with the same test and blend.
 
 @group(0) @binding(0) var<uniform> ao: AoFrame;
 @group(0) @binding(1) var depth_mips: texture_2d<f32>;
@@ -8,31 +9,33 @@
 @group(0) @binding(3) var history: texture_2d<f32>;
 // r the occlusion, g the distance to the eye it was taken at.
 @group(0) @binding(4) var history_out: texture_storage_2d<rg32float, write>;
+// What the shading reads: x the occlusion, yzw the near bounce.
+@group(0) @binding(5) var lit: texture_2d<f32>;
+@group(0) @binding(6) var lit_out: texture_storage_2d<rgba16float, write>;
 
 // The weight of this frame's result: about ten frames of memory.
 const AO_TEMPORAL_BLEND: f32 = 0.1;
 // How far, as a fraction of the distance, a reprojected texel may move and stay the same surface.
 const AO_TEMPORAL_TOLERANCE: f32 = 0.02;
 
-fn ao_reprojected(world: vec3<f32>, now: f32, span: vec2<f32>) -> f32 {
+// `now` blended over its reprojected history: x the occlusion, yzw the bounce.
+fn ao_reprojected(world: vec3<f32>, now: vec4<f32>, span: vec2<f32>) -> vec4<f32> {
     if !(ao.history.x > 0.5) {
         return now;
     }
-    let clip = ao.last_clip * vec4<f32>(world, 1.0);
-    if !(clip.w > 1e-4) {
-        return now;
-    }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let uv = ao_last_uv(ao, world);
     if any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) {
         return now;
     }
-    let past = textureLoad(history, vec2<i32>(uv * ao.size.xy), 0);
+    let texel = vec2<i32>(uv * ao.size.xy);
+    let past = textureLoad(history, texel, 0);
     let expected = length(world - ao.last_eye.xyz);
     if !(abs(past.g - expected) < AO_TEMPORAL_TOLERANCE * expected + 0.01) {
         return now;
     }
-    return mix(clamp(past.r, span.x, span.y), now, AO_TEMPORAL_BLEND);
+    let bounce = textureLoad(lit, texel, 0).yzw;
+    let kept = vec4<f32>(clamp(past.r, span.x, span.y), select(vec3<f32>(0.0), bounce, all(bounce >= vec3<f32>(0.0))));
+    return mix(kept, now, AO_TEMPORAL_BLEND);
 }
 
 // This frame's occlusion range around `pixel`: a static floor keeps its distance when the occluder
@@ -58,10 +61,12 @@ fn ao_temporal(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let depth = textureLoad(depth_mips, pixel, 0).r;
     if !(depth > 0.0) {
         textureStore(history_out, pixel, vec4<f32>(0.0));
+        textureStore(lit_out, pixel, vec4<f32>(0.0));
         return;
     }
     let rel = ao_position(ao, (vec2<f32>(pixel) + 0.5) * ao.size.zw, depth);
-    let now = textureLoad(current, pixel, 0).r;
+    let now = textureLoad(current, pixel, 0);
     let blended = ao_reprojected(rel + ao.eye.xyz, now, ao_span(pixel));
-    textureStore(history_out, pixel, vec4<f32>(blended, length(rel), 0.0, 0.0));
+    textureStore(history_out, pixel, vec4<f32>(blended.x, length(rel), 0.0, 0.0));
+    textureStore(lit_out, pixel, blended);
 }

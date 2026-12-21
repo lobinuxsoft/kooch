@@ -13,7 +13,9 @@ pub struct AoTargets {
     pub(super) denoised: wgpu::TextureView,
     /// Ping-ponged: r the accumulated occlusion, g the distance it was taken at.
     pub(super) history: [wgpu::TextureView; 2],
-    /// Which of `history` this frame writes.
+    /// Ping-ponged, what the shading reads: x the occlusion, yzw the near bounce (#2185).
+    pub(super) lit: [wgpu::TextureView; 2],
+    /// Which of `history` and `lit` this frame writes.
     pub(super) flip: usize,
     /// Last frame's `clip_from_world` and eye, once there is a history to reproject.
     pub(super) last: Option<(glam::Mat4, glam::Vec3)>,
@@ -49,13 +51,14 @@ fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 impl AoTargets {
-    /// The occlusion the shading reads.
+    /// The occlusion and near bounce the shading reads.
     pub fn occlusion(&self) -> &wgpu::TextureView {
-        &self.history[self.flip]
+        &self.lit[self.flip]
     }
 
     pub(super) fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
         let r32 = wgpu::TextureFormat::R32Float;
+        let lit = wgpu::TextureFormat::Rgba16Float;
         let depth = target(device, "ao_depth", size, r32, DEPTH_MIPS);
         let depth_mips = std::array::from_fn(|mip| {
             depth.create_view(&wgpu::TextureViewDescriptor {
@@ -68,7 +71,7 @@ impl AoTargets {
             size,
             depth: view(&depth),
             depth_mips,
-            noisy: view(&target(device, "ao_noisy", size, r32, 1)),
+            noisy: view(&target(device, "ao_noisy", size, lit, 1)),
             edges: view(&target(
                 device,
                 "ao_edges",
@@ -76,7 +79,8 @@ impl AoTargets {
                 wgpu::TextureFormat::R32Uint,
                 1,
             )),
-            denoised: view(&target(device, "ao_denoised", size, r32, 1)),
+            denoised: view(&target(device, "ao_denoised", size, lit, 1)),
+            lit: std::array::from_fn(|_| view(&target(device, "ao_lit", size, lit, 1))),
             history: std::array::from_fn(|_| {
                 view(&target(
                     device,

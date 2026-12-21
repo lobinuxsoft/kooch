@@ -1,5 +1,5 @@
-//! The occlusion's compute passes: depth mips, the visibility-bitmask trace, the denoise, the
-//! temporal accumulation.
+//! The occlusion's compute passes: depth mips, the visibility-bitmask trace with its near bounce,
+//! the denoise, the temporal accumulation.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
@@ -40,6 +40,8 @@ pub struct AoPass {
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     hilbert: wgpu::TextureView,
+    /// Bound for the radiance when the view has none: black, and the bounce is switched off.
+    no_radiance: wgpu::TextureView,
 }
 
 fn texture(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
@@ -166,6 +168,7 @@ impl AoPass {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let float = wgpu::TextureSampleType::Float { filterable: false };
         let r32 = wgpu::TextureFormat::R32Float;
+        let lit = wgpu::TextureFormat::Rgba16Float;
         let mut depth_entries = vec![texture(0, wgpu::TextureSampleType::Depth)];
         depth_entries.extend((1..=DEPTH_MIPS).map(|b| storage(b, r32)));
         depth_entries.push(sampler(6));
@@ -183,14 +186,15 @@ impl AoPass {
             frame,
             texture(1, float),
             texture(2, wgpu::TextureSampleType::Uint),
-            storage(3, r32),
+            storage(3, lit),
             storage(4, wgpu::TextureFormat::R32Uint),
             sampler(5),
+            texture(6, float),
         ];
         let denoise_entries = [
             texture(0, float),
             texture(1, wgpu::TextureSampleType::Uint),
-            storage(2, r32),
+            storage(2, lit),
             sampler(3),
         ];
         let temporal_entries = [
@@ -199,6 +203,8 @@ impl AoPass {
             texture(2, float),
             texture(3, float),
             storage(4, wgpu::TextureFormat::Rg32Float),
+            texture(5, float),
+            storage(6, lit),
         ];
         let layouts = [
             &depth_entries[..],
@@ -229,6 +235,7 @@ impl AoPass {
                 ..Default::default()
             }),
             hilbert: hilbert_lut(device, queue),
+            no_radiance: black(device, queue),
         }
     }
 
@@ -241,6 +248,7 @@ impl AoPass {
         encoder: &mut wgpu::CommandEncoder,
         targets: &mut Option<AoTargets>,
         depth: &wgpu::TextureView,
+        radiance: Option<&wgpu::TextureView>,
         size: (u32, u32),
         clip_from_world: Mat4,
         eye: Vec3,
@@ -283,7 +291,12 @@ impl AoPass {
             history: [
                 f32::from(u8::from(targets.last.is_some())),
                 (targets.frame % 64) as f32,
-                0.0,
+                // Without last frame's image there is nothing to bounce.
+                if targets.last.is_some() && radiance.is_some() {
+                    settings.bounce.clamp(0.0, 2.0)
+                } else {
+                    0.0
+                },
                 0.0,
             ],
         };
@@ -311,6 +324,7 @@ impl AoPass {
                 tex(3, &targets.noisy),
                 tex(4, &targets.edges),
                 smp(5),
+                tex(6, radiance.unwrap_or(&self.no_radiance)),
             ],
             vec![
                 tex(0, &targets.noisy),
@@ -324,6 +338,8 @@ impl AoPass {
                 tex(2, &targets.denoised),
                 tex(3, &targets.history[targets.flip ^ 1]),
                 tex(4, &targets.history[targets.flip]),
+                tex(5, &targets.lit[targets.flip ^ 1]),
+                tex(6, &targets.lit[targets.flip]),
             ],
         ];
         let groups: Vec<wgpu::BindGroup> = groups
@@ -354,6 +370,34 @@ impl AoPass {
             pass.dispatch_counted(size.0.div_ceil(tile), size.1.div_ceil(tile), 1);
         }
     }
+}
+
+fn black(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ao_no_radiance"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &[0u8; 8],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 #[cfg(test)]

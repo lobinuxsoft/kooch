@@ -16,7 +16,7 @@ struct SurfelFrame {
     size: vec4<u32>,
     // x the frame, y the cell lists' capacity, z this frame's alive list, w the next frame's.
     life: vec4<u32>,
-    // x the radius in pixels, y the exposure, z unused, w the spawn gap
+    // x the radius in pixels, y the exposure, z the decal slab in metres near the camera, w the spawn gap
     // near the camera, as a fraction of the radius.
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.

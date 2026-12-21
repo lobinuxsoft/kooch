@@ -400,7 +400,7 @@ fn inti_ambient(
     // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
     // instead stops the halves summing to one.
     let visibility = inti_ao_at(frag_coord);
-    let diffuse = inti_ambient_diffuse(p, n, frag_coord) * inti_ao_bounce(visibility, diffuse_color);
+    let diffuse = inti_ao_light(inti_ambient_diffuse(p, n, frag_coord), frag_coord, visibility, diffuse_color);
     let occluded = inti_ao_specular(visibility, n_dot_v, perceptual);
     return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular * occluded;
 }

@@ -453,6 +453,16 @@ impl Vbuf64Stage {
         &self.vbuf_view
     }
 
+    /// Last frame's radiance at render size, for the occlusion's near bounce (#2185).
+    pub fn last_radiance(&self) -> &wgpu::TextureView {
+        self.tonemap.last_view()
+    }
+
+    /// Keeps this frame's radiance for the next frame's near bounce.
+    pub fn keep_radiance(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.tonemap.keep_radiance(encoder);
+    }
+
     pub fn vbuf_texture(&self) -> &wgpu::Texture {
         &self.vbuf_texture
     }

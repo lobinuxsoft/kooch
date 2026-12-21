@@ -141,3 +141,14 @@ pub(super) const GI_FIELD_REACH_RANGE: kooch_ecs::reflect::FieldRange =
         max: 256.0,
         step: 8.0,
     };
+
+pub(super) fn default_gi_surfel_slab() -> f32 {
+    crate::gi::GiSettings::default().surfel_slab
+}
+
+pub(super) const GI_SURFEL_SLAB_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.02,
+        max: 1.0,
+        step: 0.01,
+    };

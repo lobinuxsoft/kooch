@@ -10,9 +10,12 @@ const SURFEL_FADE_FRAMES: f32 = 64.0;
 const SURFEL_FADE_FLOOR: f32 = 0.05;
 // Spawns expected per world cell a frame however near the camera, where many subtiles share a cell.
 const SURFEL_SPAWN_PER_CELL: f32 = 3.0;
-// How far off its plane a surfel still lights a point, as a fraction of its radius: the anti-leak
-// across a corner.
-const SURFEL_PLANE_SCALE: f32 = 0.7;
+// A surfel lights a pixel like a decal (#2185): only within `tune.z` metres of its plane, widened by
+// this many pixel footprints of depth imprecision and never past the old fraction of its radius.
+const SURFEL_SLAB_PIXELS: f32 = 4.0;
+const SURFEL_SLAB_MAX: f32 = 0.7;
+// The decal's facing floor near the camera; broad levels drop it, their pixel normals are noise.
+const SURFEL_FACING_MIN: f32 = 0.3;
 const SURFEL_SUBTILE: u32 = 8u;
 // What a consistent history keeps of the fresh gather a frame, and how fast a disagreeing one gives
 // way to it, as Wicked's coverage pass.
@@ -84,6 +87,8 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
     var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
+    let footprint = surfels.eye.w * distance(world, surfels.eye.xyz);
+    let slab = surfels.tune.z + footprint * SURFEL_SLAB_PIXELS;
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
     for (var level = lo; level <= hi; level = level + 1u) {
@@ -102,10 +107,11 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             let m = surfel_meta[slot];
             let sn = oct_unpack(m.x);
             let facing = dot(n, sn);
-            // Off its plane it is another surface's surfel: it neither counts as a neighbour here
+            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
+            // Off its slab it is another surface's surfel: it neither counts as a neighbour here
             // nor is seen from here.
-            let plane = saturate(1.0 - abs(dot(d, sn)) / (s.w * SURFEL_PLANE_SCALE));
-            if !(facing > 0.0) || !(plane > 0.0) {
+            let plane = saturate(1.0 - abs(dot(d, sn)) / min(slab, s.w * SURFEL_SLAB_MAX));
+            if !(facing > SURFEL_FACING_MIN * (1.0 - broad)) || !(plane > 0.0) {
                 continue;
             }
             if mark {
@@ -118,7 +124,6 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
                 g.nearest = min(g.nearest, d2);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
-            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
             let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
             var w = spatial * fade;
             // webgiya's radial occlusion: what the surfel's rays found nearer than here is a wall.

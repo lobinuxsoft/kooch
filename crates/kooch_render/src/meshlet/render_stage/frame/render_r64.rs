@@ -278,6 +278,10 @@ impl MeshletRenderStage {
             if let (Some(scopes), Some(query)) = (scopes.as_deref(), shade_query) {
                 scopes.end(&mut encoder, query);
             }
+            // The next frame's occlusion gathers its near bounce from this radiance (#2185).
+            if self.ao_targets.contains_key(view_id) {
+                vbuf64.keep_radiance(&mut encoder);
+            }
             let rays_query = scopes.as_deref().map(|s| s.begin("gi rays", &mut encoder));
             self.record_surfel_trace(&mut encoder, view_id, scopes.is_some());
             if let (Some(scopes), Some(query)) = (scopes.as_deref(), rays_query) {

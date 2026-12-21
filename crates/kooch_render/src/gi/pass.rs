@@ -265,7 +265,7 @@ impl SurfelPass {
                 tune: [
                     pixels,
                     view.exposure,
-                    0.0,
+                    settings.surfel_slab.clamp(0.02, 1.0),
                     settings.surfel_spacing.clamp(0.05, 1.0),
                 ],
                 paint: [

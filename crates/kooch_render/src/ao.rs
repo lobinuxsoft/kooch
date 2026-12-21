@@ -21,6 +21,8 @@ pub struct AoSettings {
     pub thickness: f32,
     /// An index into [`AO_QUALITY`].
     pub quality: u32,
+    /// How much light the hidden sectors bounce from last frame's radiance (#2185); 0 is off.
+    pub bounce: f32,
 }
 
 impl Default for AoSettings {
@@ -30,6 +32,7 @@ impl Default for AoSettings {
             radius: 1.5,
             thickness: 0.5,
             quality: 1,
+            bounce: 1.0,
         }
     }
 }

@@ -1758,8 +1758,12 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
 2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They
    are rebuilt from scratch every frame, so no list points at a slot another surfel has taken.
 3. **Gather and spawn** — each pixel reads the cells at its level and the two either side, and blends
-   every surfel whose disc reaches it, by distance, facing and distance off its plane (the anti-leak
-   at a corner); a newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. One pixel in each 8×8 asks for a surfel and gets
+   every surfel whose disc reaches it, by distance, facing and distance off its plane. A surfel
+   lights a pixel **like a decal** (#2185): only within a thin slab along its normal,
+   `gi_surfel_slab` metres (0.12) plus four pixel footprints of depth imprecision, never past 0.7 of
+   its radius, and only where the pixel faces it by more than 0.3 (the far, broad levels drop that
+   floor). A slab tied to the radius was metres thick on big far surfels and lit through gaps and
+   thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. One pixel in each 8×8 asks for a surfel and gets
    one only if its nearest neighbour is farther than `gi_surfel_spacing` radii (wider far away). The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
@@ -1855,14 +1859,26 @@ frames, reprojected through last frame's camera and restarted where the distance
 changed by more than 2%. It fades out where the radius covers under 1.5–4 pixels: there it samples
 the depth's own steps and draws stripes. The texture holds occlusion, so a missing one reads open.
 
-It darkens **only the ambient**: the diffuse indirect with Jimenez's multibounce (bright albedo
-loses less), the sky's specular with Lagarde's specular occlusion. Direct light already has its
-shadows. Each camera keeps its own targets, sized to its render.
+It darkens **only the ambient**: the diffuse indirect, the sky's specular with Lagarde's specular
+occlusion. Direct light already has its shadows. Each camera keeps its own targets, sized to its
+render.
+
+**Near bounce — SSILVB (#2185).** Each sample's newly hidden sectors also gather the radiance last
+frame drew there (Therrien et al. 2023, as SSRT3): the share of the slice they cover, times the
+cosine to the normal. The shading's HDR is copied aside after the shade, since the next frame
+clears it before the occlusion runs. The bounce rides in the same texture as the occlusion (x the
+occlusion, yzw the bounce) through the denoise and the temporal pass, and the ambient becomes
+`near + visibility · surfels`: the screen carries the first metre or two, the surfels what lies past
+it. Where no bounce was measured, Jimenez's multibounce fit stands in for it; with one, both would
+count a crevice's light twice.
 
 `.rendersettings`, group *Ambient occlusion*: `ao_enabled` (off by default), `ao_radius` in metres,
-`ao_thickness` (how deep a sample still occludes) and `ao_quality` (Low 1×2 … Ultra 9×3). The **AO**
+`ao_thickness` (how deep a sample still occludes), `ao_quality` (Low 1×2 … Ultra 9×3) and
+`ao_bounce` (the near bounce's strength, 1; 0 is off). The **AO**
 debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
-first; the **GI** view multiplies it in. Not yet: bent normals, half resolution.
+first; the **GI** view multiplies it in and adds the bounce. Not yet: bent normals, half
+resolution, the open sectors projected onto the surfels' SH, a sample's own normal (a surface
+facing away still bounces).
 
 What it does not do yet: half resolution and bent normals.
 

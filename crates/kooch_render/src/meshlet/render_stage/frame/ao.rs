@@ -39,12 +39,14 @@ impl MeshletRenderStage {
             .ao_pass
             .get_or_insert_with(|| AoPass::new(device, queue));
         let mut targets = self.ao_targets.remove(view_id);
+        let radiance = view.vbuf64_stage.as_ref().map(|v| v.last_radiance());
         pass.record(
             device,
             queue,
             encoder,
             &mut targets,
             &view.depth_sample_view,
+            radiance,
             view.render_size,
             clip_from_world,
             eye,

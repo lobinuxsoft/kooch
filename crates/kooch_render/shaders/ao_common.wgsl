@@ -17,7 +17,8 @@ struct AoFrame {
     // Last frame's camera, which the history is reprojected through.
     last_clip: mat4x4<f32>,
     last_eye: vec4<f32>,
-    // x 1 when the history holds last frame, y the frame index that turns the noise.
+    // x 1 when the history holds last frame, y the frame index that turns the noise, z the near
+    // bounce's strength, 0 without last frame's image (#2185).
     history: vec4<f32>,
 }
 
@@ -36,6 +37,16 @@ fn ao_position(f: AoFrame, uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - 2.0 * uv.y, depth, 1.0);
     let w = f.world_from_clip * clip;
     return w.xyz / w.w - f.eye.xyz;
+}
+
+// Where last frame drew `world`, in uv; outside [0, 1) when it was off screen.
+fn ao_last_uv(f: AoFrame, world: vec3<f32>) -> vec2<f32> {
+    let clip = f.last_clip * vec4<f32>(world, 1.0);
+    if !(clip.w > 1e-4) {
+        return vec2<f32>(-1.0);
+    }
+    let ndc = clip.xy / clip.w;
+    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
 fn ao_uv(f: AoFrame, rel: vec3<f32>) -> vec2<f32> {

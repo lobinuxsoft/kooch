@@ -40,6 +40,9 @@ pub struct GiSettings {
     pub hardware_reach: f32,
     /// The finest terrain field cascade's side in metres; each coarser one is four times wider.
     pub field_reach: f32,
+    /// How far off its plane a surfel still lights a pixel, in metres near the camera (#2185):
+    /// thin, so light stops leaking through gaps and walls; grows with the pixel's footprint.
+    pub surfel_slab: f32,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -61,6 +64,7 @@ impl Default for GiSettings {
             ray_provider: RAYS_AUTO,
             hardware_reach: 500.0,
             field_reach: 32.0,
+            surfel_slab: 0.12,
         }
     }
 }
