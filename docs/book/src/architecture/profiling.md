@@ -71,6 +71,7 @@ cannot answer:
 | *(none)* | the ranking, and the frame's GPU tree with self times |
 | `--slowest` | the worst single frame, whole. A mean hides a stall by definition: one 700 ms frame in a thousand moves it by 0.7 ms. |
 | `--split` | the fastest quarter of frames against the slowest, by self time, plus each frame against the GPU work that produced it. |
+| `--requests` | who asked for the work: each GPU scope's `key=value` data (`GpuScopes::note`), its mean a frame, in the fastest and slowest quarter, and its max. A requester whose count climbs with the slow quarter is the one dropping the FPS. |
 | `--over-time` | the capture in ten chronological buckets, and a warning when the last drifts more than 10 % from the first. |
 
 🔴 **`--split` is the one to reach for on a capture where the camera

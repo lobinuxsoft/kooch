@@ -135,7 +135,10 @@ impl MeshletRenderStage {
             primary,
             config,
             reject_overlay,
-            stage_counters: super::super::stage_counters::MeshletStageCounters::new(device),
+            stage_counters: super::super::stage_counters::MeshletStageCounters::new(
+                device,
+                "meshlet_stage_counters",
+            ),
             instance_capacity,
             // GPU timers default to disabled — tests don't pay for them, and the editor / game
             // runtime opts in via [`Self::enable_gpu_timers`] at startup once the queue and adapter

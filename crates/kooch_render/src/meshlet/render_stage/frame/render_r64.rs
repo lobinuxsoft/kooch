@@ -279,7 +279,7 @@ impl MeshletRenderStage {
                 scopes.end(&mut encoder, query);
             }
             let rays_query = scopes.as_deref().map(|s| s.begin("gi rays", &mut encoder));
-            self.record_surfel_trace(&mut encoder, view_id);
+            self.record_surfel_trace(&mut encoder, view_id, scopes.is_some());
             if let (Some(scopes), Some(query)) = (scopes.as_deref(), rays_query) {
                 scopes.end(&mut encoder, query);
             }
@@ -346,6 +346,7 @@ impl MeshletRenderStage {
                 self.stage_counters.write_copy(
                     &mut encoder,
                     self.views[view_id].cull.stage_counters_buffer(),
+                    0,
                     idx,
                 );
             }
@@ -372,6 +373,9 @@ impl MeshletRenderStage {
         }
         if let Some(slot_idx) = stage_slot {
             self.stage_counters.submit_readback(slot_idx);
+        }
+        if let Some(scopes) = scopes.as_deref() {
+            self.note_surfel_requests(view_id, scopes);
         }
 
         let pool = self.pipeline.pool();

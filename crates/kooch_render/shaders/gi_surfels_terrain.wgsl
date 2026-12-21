@@ -81,8 +81,6 @@ const TERRAIN_PLANE: u32 = 4u;
 const TERRAIN_STEPS: u32 = 48u;
 // A shadow only asks whether anything blocks: a coarser march.
 const TERRAIN_SHADOW_STEPS: u32 = 24u;
-// Closer than this, in texels, is the surface.
-const TERRAIN_HIT: f32 = 0.3;
 // Farther than this, in texels, a ray has left the surface it started on.
 const TERRAIN_CLEAR: f32 = 1.0;
 // The least step, in texels, so a grazing ray still advances.
@@ -184,10 +182,13 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
         }
         let texel = gi_field.cascades[i].texel;
         let d = field_sample(i, w);
-        if d < TERRAIN_HIT * texel && clear {
-            let n = field_normal(i, w);
+        // Only entering the solid is a hit: above the relief band and in empty leaves the field is
+        // a lower bound, near zero at the band's top, and "close" there hit air (#2173).
+        if d < 0.0 && clear {
+            let back = w + dir * d;
+            let n = field_normal(i, back);
             let len = length(n);
-            return TerrainHit(t, select(-dir, n / len, len > 0.0), terrain_planet_at(w), texel);
+            return TerrainHit(max(t + d, 0.0), select(-dir, n / len, len > 0.0), terrain_planet_at(back), texel);
         }
         clear = clear || d > TERRAIN_CLEAR * texel;
         t = t + max(d, TERRAIN_CREEP * texel);

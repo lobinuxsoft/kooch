@@ -4,8 +4,6 @@
 const ITEMS_PER_SURFEL: u64 = 16;
 /// Levels of the cascaded grid, as `SURFEL_LEVELS` in `gi_surfels.wgsl`.
 const LEVELS: u64 = 16;
-/// The counters `gi_surfels.wgsl` keeps in `state`.
-const STATE_WORDS: u64 = 8;
 /// What the shading's ambient reads (#2150).
 pub(super) const IRRADIANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -52,6 +50,9 @@ pub struct SurfelPool {
     pub(super) radial: wgpu::Buffer,
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
+    /// `state` read back for the capture, and the ring slot this frame copied into.
+    pub(super) requests: crate::meshlet::CounterRing<{ super::requests::STATE_WORDS }>,
+    pub(super) pending: Option<usize>,
 }
 
 fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
@@ -117,7 +118,12 @@ impl SurfelPool {
             place: storage(device, "gi_surfel_place", slots * 16),
             meta: storage(device, "gi_surfel_meta", slots * 16),
             lists: storage(device, "gi_surfel_lists", slots * 3 * 4),
-            state: storage(device, "gi_surfel_state", STATE_WORDS * 4),
+            state: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gi_surfel_state"),
+                size: super::requests::STATE_WORDS as u64 * 4,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
             grid: storage(device, "gi_surfel_grid", LEVELS * u64::from(table) * 2 * 4),
             items: storage(device, "gi_surfel_items", slots * ITEMS_PER_SURFEL * 4),
             sh: storage(device, "gi_surfel_sh", slots * 24),
@@ -133,6 +139,8 @@ impl SurfelPool {
             guiding: storage(device, "gi_surfel_guiding", slots * 72 * 4),
             radial: storage(device, "gi_surfel_radial", slots * 16 * 16),
             bound: None,
+            requests: crate::meshlet::CounterRing::new(device, "gi_surfel_state"),
+            pending: None,
         }
     }
 

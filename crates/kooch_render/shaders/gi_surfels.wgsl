@@ -24,7 +24,7 @@ struct SurfelFrame {
     // The sky a missed ray sees, as radiance `a + B·d`: rgb `a`, then B's x, y and z columns.
     // `inti_ambient`'s two colours, or the atmosphere's sky-view LUT projected on the GPU (#248).
     sky: array<vec4<f32>, 4>,
-    // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays per surfel a frame, z 1 when last
+    // x the debug paint (0 off, 1 surfels, 2 irradiance), y rays a surfel on its turn, z 1 when last
     // frame's history matches this frame's view, w the boosted rays a frame may hand out.
     mode: vec4<u32>,
     // The casting sun: xyz where its light travels, w 1 when the scene has one; then its colour
@@ -92,6 +92,16 @@ const STATE_DROPPED: u32 = 5u;
 const STATE_RETIRED: u32 = 6u;
 // Boosted rays handed out this frame against the budget.
 const STATE_RAYS: u32 = 7u;
+// Who asked for the rays (#2176), read back into the capture's `gi rays` note: surfels that traced
+// and that waited for their turn, then rays by requester and the extra the budget refused.
+const STATE_TRACED: u32 = 8u;
+const STATE_WAITED: u32 = 9u;
+const STATE_BASE: u32 = 10u;
+const STATE_BOOST: u32 = 11u;
+const STATE_NEWBORN: u32 = 12u;
+const STATE_ASLEEP: u32 = 13u;
+const STATE_DENIED: u32 = 14u;
+const STATE_WORDS: u32 = 16u;
 
 @group(0) @binding(0) var<uniform> surfels: SurfelFrame;
 // xyz the position, w the radius, which is its level's cell size.
@@ -365,11 +375,9 @@ fn gi_clear(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&state[STATE_COUNT], clamp(atomicLoad(&state[STATE_NEXT]), 0, cap));
         atomicStore(&state[STATE_NEXT], 0);
         atomicStore(&state[STATE_DEAD], clamp(atomicLoad(&state[STATE_DEAD]), 0, cap));
-        atomicStore(&state[STATE_CELLS], 0);
-        atomicStore(&state[STATE_SPAWNED], 0);
-        atomicStore(&state[STATE_DROPPED], 0);
-        atomicStore(&state[STATE_RETIRED], 0);
-        atomicStore(&state[STATE_RAYS], 0);
+        for (var i = STATE_CELLS; i < STATE_WORDS; i = i + 1u) {
+            atomicStore(&state[i], 0);
+        }
     }
 }
 

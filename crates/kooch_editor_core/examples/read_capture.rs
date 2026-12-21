@@ -130,6 +130,10 @@ fn main() -> anyhow::Result<()> {
         split(&view, &frames)?;
     }
 
+    if std::env::args().any(|a| a == "--requests") {
+        requests(&view, &frames)?;
+    }
+
     let mut ranked: Vec<_> = totals.into_iter().collect();
     ranked.sort_by_key(|(_, (ns, _))| -*ns);
     println!("\n── flat, by total cost ──");
@@ -448,5 +452,80 @@ fn print_children(node: &Node, frames: f64, depth: usize) {
             format!("… {} smaller scopes", folded.1),
             folded.0 as f64 / 1e6 / frames,
         );
+    }
+}
+
+/// Each frame's requester counts (`key=value` in a scope's data, #2176), against its time.
+fn requests(
+    view: &puffin::FrameView,
+    frames: &[std::sync::Arc<puffin::FrameData>],
+) -> anyhow::Result<()> {
+    let mut rows: Vec<(f64, HashMap<String, f64>)> = Vec::new();
+    for frame in frames {
+        let unpacked = frame.unpacked()?;
+        let mut counts = HashMap::new();
+        for stream_info in unpacked.thread_streams.values() {
+            let stream = &stream_info.stream;
+            if let Ok(scopes) = puffin::Reader::from_start(stream).read_top_scopes() {
+                collect_requests(view, stream, &scopes, &mut counts);
+            }
+        }
+        rows.push((unpacked.duration_ns() as f64 / 1e6, counts));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let quarter = (rows.len() / 4).max(1);
+    let keys: std::collections::BTreeSet<&String> = rows.iter().flat_map(|r| r.1.keys()).collect();
+    let mean = |group: &[(f64, HashMap<String, f64>)], key: &str| {
+        group.iter().filter_map(|r| r.1.get(key)).sum::<f64>() / group.len().max(1) as f64
+    };
+    println!("\n── requests a frame: all, fastest quarter, slowest quarter ──");
+    println!(
+        "{:>11} {:>11} {:>11} {:>11}   scope.requester",
+        "mean", "fast", "slow", "max"
+    );
+    for key in keys {
+        let max = rows
+            .iter()
+            .filter_map(|r| r.1.get(key))
+            .fold(0.0f64, |m, v| m.max(*v));
+        println!(
+            "{:>11.0} {:>11.0} {:>11.0} {:>11.0}   {key}",
+            mean(&rows, key),
+            mean(&rows[..quarter], key),
+            mean(&rows[rows.len() - quarter..], key),
+            max,
+        );
+    }
+    Ok(())
+}
+
+fn collect_requests(
+    view: &puffin::FrameView,
+    stream: &puffin::Stream,
+    scopes: &[puffin::Scope<'_>],
+    counts: &mut HashMap<String, f64>,
+) {
+    for scope in scopes {
+        if !scope.record.data.is_empty() {
+            let name = view
+                .scope_collection()
+                .fetch_by_id(&scope.id)
+                .map(|d| d.name().to_string())
+                .unwrap_or_else(|| format!("scope#{:?}", scope.id));
+            for (key, value) in scope
+                .record
+                .data
+                .split_whitespace()
+                .filter_map(|t| t.split_once('='))
+            {
+                if let Ok(value) = value.parse::<f64>() {
+                    *counts.entry(format!("{name}.{key}")).or_default() += value;
+                }
+            }
+        }
+        if let Ok(reader) = puffin::Reader::with_offset(stream, scope.child_begin_position) {
+            let children: Vec<_> = reader.flatten().collect();
+            collect_requests(view, stream, &children, counts);
+        }
     }
 }
