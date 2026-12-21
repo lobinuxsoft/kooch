@@ -8,6 +8,11 @@
 // floor keeps a spot only newborns reach lit with their neighbour-seeded light instead of a hole.
 const SURFEL_FADE_FRAMES: f32 = 64.0;
 const SURFEL_FADE_FLOOR: f32 = 0.05;
+// W298's removal: when even a tile's least covered pixel sums more than this, the surfel adding most
+// to it goes, with this chance a frame. Without it a camera backing away left a crowd behind, its
+// edge a visible cut.
+const SURFEL_REMOVE_COVER: f32 = 4.0;
+const SURFEL_REMOVE_CHANCE: f32 = 0.25;
 // Spawns expected per world cell a frame however near the camera, where many subtiles share a cell.
 const SURFEL_SPAWN_PER_CELL: f32 = 3.0;
 // A surfel lights a pixel like a decal (#2185): only within `tune.z` metres of its plane, widened by
@@ -64,8 +69,11 @@ fn accumulate(fresh: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 struct Gather {
     light: vec3<f32>,
     weight: f32,
-    // The spawn's measure: radial falloff times facing, summed.
+    // The spawn's and removal's measure, as W298's coverage: smoothstep(facing · linear falloff),
+    // summed; and the surfel adding most to it.
     cover: f32,
+    top: u32,
+    top_cover: f32,
     // Squared distance to the nearest surfel facing the same way; the debug view draws it as a disc
     // of its own light, sized to its spawn gap so neighbours do not overlap.
     nearest: f32,
@@ -88,7 +96,7 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
     let footprint = surfels.eye.w * distance(world, surfels.eye.xyz);
     let slab = surfels.tune.z + footprint * SURFEL_SLAB_PIXELS;
@@ -122,7 +130,12 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             }
             var falloff = 1.0 - d2 / r2;
             falloff = falloff * falloff;
-            g.cover = g.cover + facing * falloff;
+            let covers = smoothstep(0.0, 1.0, saturate(facing) * saturate(1.0 - sqrt(d2 / r2)));
+            g.cover = g.cover + covers;
+            if covers > g.top_cover {
+                g.top_cover = covers;
+                g.top = slot;
+            }
             if facing > 0.5 && d2 < g.nearest {
                 g.nearest = d2;
                 g.near_light = surfel_irradiance(slot, sn);
@@ -151,6 +164,8 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
 }
 
 var<workgroup> spawn_key: array<atomic<u32>, 4>;
+// The tile's least covered pixel: f16 coverage over the lane.
+var<workgroup> crowd_key: atomic<u32>;
 // The tile's covered light, summed down to [0], for the pixels no surfel reaches yet (#2168).
 var<workgroup> tile_lit: array<vec4<f32>, 256>;
 
@@ -163,13 +178,16 @@ fn gi_cover(
     if lane < 4u {
         atomicStore(&spawn_key[lane], SURFEL_NO_KEY);
     }
+    if lane == 0u {
+        atomicStore(&crowd_key, SURFEL_NO_KEY);
+    }
     workgroupBarrier();
     let pixel = id.xy;
     let subtile = (local.y / SURFEL_SUBTILE) * 2u + local.x / SURFEL_SUBTILE;
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
     let inside = all(pixel < surfels.size.xy);
     var reached = false;
@@ -183,6 +201,8 @@ fn gi_cover(
             world = world_at(pixel, depth);
             n = depth_normal(pixel, world);
             g = gather(world, n, true);
+            // Uncovered pixels count too: a tile with a hole is not over-covered.
+            atomicMin(&crowd_key, ((pack2x16float(vec2<f32>(g.cover, 0.0)) & 0xffffu) << 16u) | lane);
             if g.weight > 0.0 {
                 let light = accumulate(g.light / g.weight, world);
                 // Any reach is trusted: a newborn starts from its neighbours' light or the sky's, so
@@ -210,6 +230,11 @@ fn gi_cover(
         workgroupBarrier();
     }
     let tile = tile_lit[0];
+    let crowd = atomicLoad(&crowd_key);
+    if crowd != SURFEL_NO_KEY && (crowd & 0xffffu) == lane && g.cover > SURFEL_REMOVE_COVER
+        && hash01(lane ^ (surfels.life.x * 2246822519u) ^ (id.x * 3266489917u)) < SURFEL_REMOVE_CHANCE {
+        surfel_meta[g.top].y = surfel_meta[g.top].y | SURFEL_CROWDED;
+    }
     // Uncovered floor takes its tile's light: the sky is far brighter than a shadow, so falling
     // back to it painted a bright trail wherever the camera revealed ground (#2168).
     if reached && out.a == 0.0 && tile.w > 0.0 {

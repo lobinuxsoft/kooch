@@ -1756,7 +1756,9 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    surface. A row that now draws something else recycles it. Then each alive surfel is resized to its distance (a camera
    coming closer opens gaps the spawn fills; one backing away crowds them and the thinning recycles
    the surplus) or is recycled: long unseen once the pool passes 75% of its target, any surfel
-   past the target, and a redundant one 10% a frame. Survivors go to the next frame's alive list and
+   past the target, a redundant one 10% a frame, and, as W298's removal, the surfel adding most to a
+   16×16 tile whose least covered pixel still sums a coverage over 4 (a 25% chance a frame): a camera
+   backing away otherwise left a crowd behind with a visible edge. Survivors go to the next frame's alive list and
    count themselves into every cell they touch; the recycled go on the dead stack.
 2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They
    are rebuilt from scratch every frame, so no list points at a slot another surfel has taken.

@@ -65,6 +65,8 @@ const SURFEL_CELL_LIMIT: u32 = 256u;
 const SURFEL_NO_KEY: u32 = 0xffffffffu;
 // Set on `surfel_meta.y` when a lower slot already sits where this one does.
 const SURFEL_REDUNDANT: u32 = 0x100u;
+// Set by the cover pass on the surfel that most covers an over-covered tile: recycled next update.
+const SURFEL_CROWDED: u32 = 0x200u;
 // Mirrors `INSTANCE_PLANET` in kooch_render, and the tint's planet half.
 const SURFEL_PLANET: u32 = 32u;
 const SURFEL_PLANET_MASK: u32 = 0xffff0000u;
@@ -390,6 +392,9 @@ fn recycle_odds(p: vec4<f32>, m: vec4<u32>, alive: u32) -> f32 {
     );
     if (m.y & SURFEL_REDUNDANT) != 0u {
         odds = max(odds, SURFEL_THIN_RATE);
+    }
+    if (m.y & SURFEL_CROWDED) != 0u {
+        odds = 1.0;
     }
     return odds;
 }
