@@ -4,8 +4,8 @@
 // the surfels' reach, which the far layer lights.
 // "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky.
 // "GI rays" (#2155): where a few rays from each pixel end, green on screen, blue in the TLAS, orange
-// the sunlit terrain, dark red the terrain in shadow, grey
-// the sky, mixed by share; the same directions every frame, so it holds still. The top
+// the sunlit terrain, dark red the terrain in shadow, magenta terrain within two field texels of
+// the start (a ray hitting the ground it left), grey the sky, mixed by share; the same directions every frame, so it holds still. The top
 // rows are the ledger: green while alive + dead = capacity, red when a slot was lost or handed out
 // twice, orange when a cell list overflowed.
 
@@ -21,13 +21,14 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
 }
 
 const PAINT_RAYS: u32 = 8u;
-// By `ray_kind`: sky, unused, TLAS, sunlit terrain, terrain in shadow.
-const RAY_COLORS: array<vec3<f32>, 5> = array<vec3<f32>, 5>(
+// By `ray_kind`: sky, unused, TLAS, sunlit terrain, terrain in shadow, terrain at the start.
+const RAY_COLORS: array<vec3<f32>, 6> = array<vec3<f32>, 6>(
     vec3<f32>(0.15),
     vec3<f32>(0.1, 0.8, 0.2),
     vec3<f32>(0.15, 0.35, 1.0),
     vec3<f32>(1.0, 0.55, 0.1),
     vec3<f32>(0.45, 0.08, 0.05),
+    vec3<f32>(1.0, 0.0, 1.0),
 );
 
 fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
@@ -41,7 +42,7 @@ fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let phi = 6.2831853 * u.y;
         let dir = frame_basis * vec3<f32>(ring * cos(phi), ring * sin(phi), u.x);
         let kind = ray_kind(origin, dir);
-        rgb = rgb + RAY_COLORS[min(kind, 4u)];
+        rgb = rgb + RAY_COLORS[min(kind, 5u)];
     }
     return rgb / f32(PAINT_RAYS);
 }

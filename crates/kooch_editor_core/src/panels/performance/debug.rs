@@ -147,7 +147,8 @@ pub(super) fn debug_controls(
     if *meshlet_debug_mode == MeshletDebugMode::GiRays {
         ui.label(
             egui::RichText::new(
-                "green = screen · blue = hardware TLAS · orange = terrain · grey = sky",
+                "blue = TLAS · orange = sunlit terrain · dark red = terrain in shadow · \
+                 magenta = terrain at the start · grey = sky",
             )
             .small()
             .weak(),
@@ -155,7 +156,8 @@ pub(super) fn debug_controls(
         .on_hover_text(
             "Eight fixed rays from each pixel, mixed by where they end. Blue needs the Hardware \
              ray provider on a GPU with ray queries. Ground that should be in the TLAS and reads \
-             grey is missing from it.",
+             grey is missing from it. Magenta is a ray hitting the ground it left, within two \
+             field texels: open ground under a clear sky should read mostly grey and orange.",
         );
     }
     // The scale is a control, not a caption. A heatmap's top of scale is the one number that

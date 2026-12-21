@@ -51,6 +51,9 @@ fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
     let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
     let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
     if ground.t >= 0.0 {
+        if ground.t < 2.0 * ground.voxel {
+            return 5u;
+        }
         let p = origin + dir * ground.t;
         let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
         return select(4u, 3u, sunlit);

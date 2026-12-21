@@ -9,12 +9,15 @@ fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(hit_light(p, hit.n, dir, terrain_albedo(hit.planet), terrain_lit(hit, p)), hit.t);
 }
 
-// Where a ray ends, for the "GI rays" view: 3 the sunlit terrain, 4 the terrain in shadow, 0 the
-// sky.
+// Where a ray ends, for the "GI rays" view: 3 the sunlit terrain, 4 the terrain in shadow, 5 the
+// terrain within two texels of the start, 0 the sky.
 fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
     let hit = terrain_trace(origin, dir, surfels.hardware.y, TERRAIN_STEPS);
     if hit.t < 0.0 {
         return 0u;
+    }
+    if hit.t < 2.0 * hit.voxel {
+        return 5u;
     }
     return select(4u, 3u, terrain_lit(hit, origin + dir * hit.t));
 }
