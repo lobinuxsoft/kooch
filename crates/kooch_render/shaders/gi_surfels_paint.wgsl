@@ -5,7 +5,9 @@
 // "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky.
 // "GI rays" (#2155): where a few rays from each pixel end, green on screen, blue in the TLAS, orange
 // the sunlit terrain, dark red the terrain in shadow, magenta terrain within two field texels of
-// the start (a ray hitting the ground it left), grey the sky, mixed by share; the same directions every frame, so it holds still. The top
+// the start (a ray hitting the ground it left), grey the sky, mixed by share; the same directions
+// every frame, so it holds still. Cyan paints a pixel drawn more than two texels inside the terrain
+// field's solid, yellow one floating above it: the field is not where the ground is. The top
 // rows are the ledger: green while alive + dead = capacity, red when a slot was lost or handed out
 // twice, orange when a cell list overflowed.
 
@@ -32,6 +34,18 @@ const RAY_COLORS: array<vec3<f32>, 6> = array<vec3<f32>, 6>(
 );
 
 fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if terrain_on() {
+        let i = field_pick(world);
+        if i < FIELD_CASCADES {
+            let gap = field_sample(i, world) / gi_field.cascades[i].texel;
+            if gap < -2.0 {
+                return vec3<f32>(0.0, 1.0, 1.0);
+            }
+            if gap > 2.0 {
+                return vec3<f32>(1.0, 0.9, 0.0);
+            }
+        }
+    }
     let frame_basis = surfel_basis(n);
     let origin = world + n * (cell_size(level_of(world)) * 0.25);
     var rgb = vec3<f32>(0.0);
