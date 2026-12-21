@@ -72,6 +72,8 @@ pub struct GpuScopes {
     /// The last finished frame's milliseconds per label, summed over every scope that carries it:
     /// what one shader cost across all the materials using it (#1159).
     totals: std::collections::HashMap<String, f32>,
+    /// Who asked for each scope's work, by label: the capture's `data` on that scope (#2176).
+    notes: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 /// Handle for one open GPU scope, closed by [`GpuScopes::end`].
@@ -105,6 +107,7 @@ impl GpuScopes {
                 reported_error: false,
                 frame_ms: None,
                 totals: std::collections::HashMap::new(),
+                notes: std::sync::Mutex::default(),
             }),
             Err(err) => {
                 tracing::warn!(?err, "GPU scopes disabled: profiler creation failed");
@@ -116,6 +119,16 @@ impl GpuScopes {
     /// What the GPU spent this frame, across EVERY scope — shadows included.
     pub fn frame_ms(&self) -> Option<f32> {
         self.frame_ms
+    }
+
+    /// Attaches `data` to every later scope labelled `label`, until replaced: the requester counts a
+    /// capture shows beside the scope's time, so a slow frame says who asked for the work.
+    pub fn note(&self, label: &str, data: String) {
+        let mut notes = self
+            .notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        notes.insert(label.to_owned(), data);
     }
 
     /// Opens a top-level scope on `encoder` and hands the encoder back.
@@ -202,7 +215,11 @@ impl GpuScopes {
             self.frame_ms = Some(gpu_span_ms(&results));
             self.totals.clear();
             sum_by_label(&results, &mut self.totals);
-            puffin_bridge::report(&results);
+            let notes = self
+                .notes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            puffin_bridge::report(&results, &notes);
         }
     }
 }
@@ -261,6 +278,8 @@ impl GpuScopes {
     }
 
     pub fn end(&self, _encoder: &mut wgpu::CommandEncoder, _query: GpuQuery) {}
+
+    pub fn note(&self, _label: &str, _data: String) {}
 
     #[must_use]
     pub fn begin_in<R>(

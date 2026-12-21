@@ -1,5 +1,7 @@
 //! Turns a finished `wgpu-profiler` frame into puffin scopes on a thread named `GPU`.
 
+use std::collections::HashMap;
+
 use puffin::{GlobalProfiler, NanoSecond, ScopeDetails, StreamInfo, ThreadInfo};
 use wgpu_profiler::GpuTimerQueryResult;
 
@@ -13,7 +15,7 @@ mod tests;
 /// empties its current frame in `new_frame`, which a host calls while recording; reporting anyway
 /// piled every GPU frame of the session into one buffer — 62 MiB in the editor, faster the more it
 /// redrew (#1592).
-pub fn report(results: &[GpuTimerQueryResult]) {
+pub fn report(results: &[GpuTimerQueryResult], notes: &HashMap<String, String>) {
     if !puffin::are_scopes_on() {
         return;
     }
@@ -22,7 +24,7 @@ pub fn report(results: &[GpuTimerQueryResult]) {
     };
     let mut profiler = GlobalProfiler::lock();
     let mut stream = StreamInfo::default();
-    collect(&mut profiler, &mut stream, results, offset_ns, 0);
+    collect(&mut profiler, &mut stream, results, notes, offset_ns, 0);
     if stream.num_scopes == 0 {
         return;
     }
@@ -64,6 +66,7 @@ fn collect(
     profiler: &mut GlobalProfiler,
     stream: &mut StreamInfo,
     results: &[GpuTimerQueryResult],
+    notes: &HashMap<String, String>,
     offset_ns: i64,
     depth: usize,
 ) {
@@ -86,11 +89,13 @@ fn collect(
         stream.range_ns.0 = stream.range_ns.0.min(start);
         stream.range_ns.1 = stream.range_ns.1.max(end);
 
-        let (offset, _) = stream.stream.begin_scope(|| start, id, "");
+        let data = notes.get(&query.label).map_or("", String::as_str);
+        let (offset, _) = stream.stream.begin_scope(|| start, id, data);
         collect(
             profiler,
             stream,
             &query.nested_queries,
+            notes,
             offset_ns,
             depth + 1,
         );

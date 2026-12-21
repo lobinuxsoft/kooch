@@ -1,22 +1,10 @@
-//! Async CPU mirror of the cull pipeline's per-stage survivor
-//! counters (#454.6).
+//! Async CPU mirror of a few GPU counters: the cull pipeline's per-stage survivors (#454.6) and the
+//! surfel GI's ray requesters (#2173).
 //!
-//! The cull shader atomicAdds into [`MeshletCull::stage_counters_buffer`]
-//! every frame the editor selects a debug mode that flips
-//! `CullParams.debug_active`. To surface the result in the editor's
-//! stats overlay without stalling on `device.poll`, this module
-//! mirrors the [`super::gpu_timers::MeshletGpuTimers`] state machine:
-//! a 3-slot ring of `MAP_READ` buffers, async `map_async` callbacks,
-//! and a `last_frame_counts` cache the renderer reads cheaply.
-//!
-//! Synchronous readback would force one stall per frame for a
-//! 16-byte payload — measurable on Steam Deck and OneXFly. The ring
-//! lets the loop write a fresh slot every frame while older slots
-//! drain on the wgpu driver thread; if every slot is in flight the
-//! frame skips the readback and the HUD keeps the previously-cached
-//! value.
-//!
-//! ## State machine per slot
+//! A 3-slot ring of `MAP_READ` buffers mapped with `map_async` after the frame's submit, so the
+//! CPU never stalls on `device.poll` for a few bytes; when every slot is in flight the frame skips
+//! the copy and the last good value stays. Same state machine as
+//! [`super::gpu_timers::MeshletGpuTimers`]:
 //!
 //! ```text
 //!   Writable ── encode + submit + map_async ──► InFlight
@@ -25,19 +13,10 @@
 //!       │                                          ▼
 //!       └───── drain_ready: read + unmap ◄──── Ready
 //! ```
-//!
-//! ## Activation gate
-//!
-//! Allocated unconditionally inside [`MeshletRenderStage::new`] —
-//! the GPU buffer is 48 bytes total (3 slots × 16 B) and the ring
-//! state is a few hundred bytes. The render path only schedules a
-//! copy + `map_async` when the active frame's `debug_active` is
-//! true; production rendering pays nothing beyond the allocation.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const SLOT_COUNT: usize = 3;
-const READBACK_BYTES: u64 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlotState {
@@ -51,34 +30,37 @@ struct CounterSlot {
     state: Arc<Mutex<SlotState>>,
 }
 
+fn state_of(slot: &CounterSlot) -> std::sync::MutexGuard<'_, SlotState> {
+    slot.state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// 4-element snapshot pulled out of the cull shader's `stage_counters[]` buffer.
 pub type CullStageCounts = [u32; 4];
 
-/// Owned by [`super::MeshletRenderStage`]. See module docs for the
-/// state machine.
-pub struct MeshletStageCounters {
+/// The cull's survivor counters.
+pub type MeshletStageCounters = CounterRing<4>;
+
+/// `N` u32 counters read back from the GPU a few frames late. See the module docs.
+pub struct CounterRing<const N: usize> {
     slots: Vec<CounterSlot>,
     next_write_idx: usize,
-    last_frame_counts: Option<CullStageCounts>,
+    last_frame_counts: Option<[u32; N]>,
 }
 
-impl MeshletStageCounters {
-    /// Allocates the ring of MAP_READ buffers. Cheap (48 B GPU + a
-    /// few hundred B CPU); always called from
-    /// [`super::MeshletRenderStage::new`].
-    pub fn new(device: &wgpu::Device) -> Self {
+impl<const N: usize> CounterRing<N> {
+    const BYTES: u64 = (N * 4) as u64;
+
+    /// Allocates the ring of MAP_READ buffers: `3 × N × 4` bytes of GPU memory.
+    pub fn new(device: &wgpu::Device, label: &str) -> Self {
         let slots = (0..SLOT_COUNT)
-            .map(|i| {
-                let label = format!("meshlet_stage_counters_readback_{i}");
-                CounterSlot {
-                    buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some(&label),
-                        size: READBACK_BYTES,
-                        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    }),
-                    state: Arc::new(Mutex::new(SlotState::Writable)),
-                }
+            .map(|i| CounterSlot {
+                buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{label}_readback_{i}")),
+                    size: Self::BYTES,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                state: Arc::new(Mutex::new(SlotState::Writable)),
             })
             .collect();
         Self {
@@ -88,84 +70,72 @@ impl MeshletStageCounters {
         }
     }
 
-    /// Most recent successfully-read counts, or `None` until the
-    /// first slot completes its readback (typically 1-2 frames
-    /// after the first debug-mode dispatch).
-    pub fn last_frame_counts(&self) -> Option<CullStageCounts> {
+    /// Most recent successfully-read counts, or `None` until the first slot completes.
+    pub fn last_frame_counts(&self) -> Option<[u32; N]> {
         self.last_frame_counts
     }
 
-    /// Walks every slot, reads any that fired their callback, updates [`Self::last_frame_counts`],
-    /// and resets those slots to `Writable`. Cheap when nothing has fired — `Mutex::lock` + state
-    /// compare per slot.
+    /// Reads every slot whose callback fired into [`Self::last_frame_counts`] and frees it.
     pub fn drain_ready(&mut self) {
         for slot in &self.slots {
-            let mut state_guard = slot.state.lock().unwrap();
-            if *state_guard == SlotState::Ready {
-                {
-                    let view = slot
-                        .buffer
-                        .slice(..)
-                        .get_mapped_range()
-                        .expect("mapped buffer");
-                    let words: &[u32] = bytemuck::cast_slice(&view);
-                    self.last_frame_counts = Some([words[0], words[1], words[2], words[3]]);
-                }
-                slot.buffer.unmap();
-                *state_guard = SlotState::Writable;
+            let mut state = state_of(slot);
+            if *state != SlotState::Ready {
+                continue;
             }
+            if let Ok(view) = slot.buffer.slice(..).get_mapped_range() {
+                let words: &[u32] = bytemuck::cast_slice(&view);
+                let mut counts = [0u32; N];
+                for (out, word) in counts.iter_mut().zip(words) {
+                    *out = *word;
+                }
+                self.last_frame_counts = Some(counts);
+            }
+            slot.buffer.unmap();
+            *state = SlotState::Writable;
         }
     }
 
-    /// Returns the index of the next `Writable` slot, advancing the round-robin pointer. Returns
-    /// `None` when every slot is in flight — the caller should skip the readback for this frame and
-    /// rely on the cached [`Self::last_frame_counts`].
+    /// The next `Writable` slot, or `None` when every slot is in flight: skip this frame's copy.
     pub fn acquire_slot(&mut self) -> Option<usize> {
         for _ in 0..self.slots.len() {
             let idx = self.next_write_idx;
             self.next_write_idx = (self.next_write_idx + 1) % self.slots.len();
-            let state = *self.slots[idx].state.lock().unwrap();
-            if state == SlotState::Writable {
+            if *state_of(&self.slots[idx]) == SlotState::Writable {
                 return Some(idx);
             }
         }
         None
     }
 
-    /// Records a `copy_buffer_to_buffer` from the cull's
-    /// `stage_counters` buffer into the ring slot at `slot_idx`.
-    /// Pair with [`Self::submit_readback`] AFTER `queue.submit`.
+    /// Copies `N` words of `source` from byte `offset` into the slot. Pair with
+    /// [`Self::submit_readback`] AFTER `queue.submit`.
     pub fn write_copy(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        cull_stage_counters: &wgpu::Buffer,
+        source: &wgpu::Buffer,
+        offset: u64,
         slot_idx: usize,
     ) {
-        encoder.copy_buffer_to_buffer(
-            cull_stage_counters,
-            0,
-            &self.slots[slot_idx].buffer,
-            0,
-            READBACK_BYTES,
-        );
+        if let Some(slot) = self.slots.get(slot_idx) {
+            encoder.copy_buffer_to_buffer(source, offset, &slot.buffer, 0, Self::BYTES);
+        }
     }
 
-    /// Schedules the slot's buffer for async map_async. wgpu's
-    /// driver thread fires the closure when the GPU has finished
-    /// the copy AND the buffer is host-visible.
+    /// Maps the slot; wgpu's driver thread fires the closure once the copy has landed.
     pub fn submit_readback(&self, slot_idx: usize) {
-        let slot = &self.slots[slot_idx];
-        *slot.state.lock().unwrap() = SlotState::InFlight;
+        let Some(slot) = self.slots.get(slot_idx) else {
+            return;
+        };
+        *state_of(slot) = SlotState::InFlight;
         let state = slot.state.clone();
         slot.buffer
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
+                // A map error is device loss: the slot stays InFlight, acquires skip it, and the
+                // last good counts keep being reported.
                 if result.is_ok() {
-                    *state.lock().unwrap() = SlotState::Ready;
+                    *state.lock().unwrap_or_else(PoisonError::into_inner) = SlotState::Ready;
                 }
-                // Map errors are device-loss territory; leave the slot InFlight so subsequent
-                // acquires skip it. The cached `last_frame_counts` keeps reporting the last good
-                // value instead of crashing.
             });
     }
 }
