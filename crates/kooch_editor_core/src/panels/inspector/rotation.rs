@@ -66,7 +66,7 @@ pub(super) fn draw_quat_with_cache(
     }
     let new_euler = Vec3::new(dx.to_radians(), dy.to_radians(), dz.to_radians());
     euler_cache.insert(key, new_euler);
-    let new_display_quat = Quat::from_euler(EulerRot::XYZ, new_euler.x, new_euler.y, new_euler.z);
+    let new_display_quat = quat_of(new_euler);
     // Convert the edited display-space quaternion back to local space so
     // the Transform storage remains authoritative.
     let new_local = match mode {
@@ -90,13 +90,24 @@ fn fresh_cached_euler(
     actual: Quat,
 ) -> Vec3 {
     if let Some(cached) = euler_cache.get(key).copied() {
-        let reconstructed = Quat::from_euler(EulerRot::XYZ, cached.x, cached.y, cached.z);
+        let reconstructed = quat_of(cached);
         if actual.dot(reconstructed).abs() > 1.0 - EULER_CACHE_EPS {
             return cached;
         }
     }
-    let (x, y, z) = actual.to_euler(EulerRot::XYZ);
-    let euler = Vec3::new(x, y, z);
+    let euler = euler_of(actual);
     euler_cache.insert(key.clone(), euler);
     euler
+}
+
+/// Yaw about up, then pitch, then roll (Unity's order, #2167): Y turns about the vertical and X is
+/// the elevation. glam's XYZ applied X last about the world axis, so Y pitched a sun instead.
+pub(crate) fn quat_of(euler: Vec3) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, euler.y, euler.x, euler.z)
+}
+
+/// The inverse of [`quat_of`], as `(x, y, z)` radians.
+pub(crate) fn euler_of(rotation: Quat) -> Vec3 {
+    let (y, x, z) = rotation.to_euler(EulerRot::YXZ);
+    Vec3::new(x, y, z)
 }

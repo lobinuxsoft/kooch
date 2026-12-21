@@ -285,10 +285,10 @@ pub(in crate::panels::inspector) fn draw_value_widget(
         }
         ReflectValue::Quat(v) => {
             // Display as Euler angles (degrees) for intuitive editing.
-            let (rx, ry, rz) = v.to_euler(glam::EulerRot::XYZ);
-            let mut dx = rx.to_degrees() + 0.0; // eliminate -0.0
-            let mut dy = ry.to_degrees() + 0.0;
-            let mut dz = rz.to_degrees() + 0.0;
+            let e = crate::panels::inspector::rotation::euler_of(*v);
+            let mut dx = e.x.to_degrees() + 0.0; // eliminate -0.0
+            let mut dy = e.y.to_degrees() + 0.0;
+            let mut dz = e.z.to_degrees() + 0.0;
             let mut changed = false;
             ui.horizontal(|ui| {
                 ui.label("x");
@@ -304,12 +304,13 @@ pub(in crate::panels::inspector) fn draw_value_widget(
                     .add(crate::numeric::drag(&mut dz).speed(0.5).suffix("\u{00b0}"))
                     .changed();
             });
-            changed.then_some(ReflectValue::Quat(glam::Quat::from_euler(
-                glam::EulerRot::XYZ,
-                dx.to_radians(),
-                dy.to_radians(),
-                dz.to_radians(),
-            )))
+            changed.then_some(ReflectValue::Quat(
+                crate::panels::inspector::rotation::quat_of(glam::Vec3::new(
+                    dx.to_radians(),
+                    dy.to_radians(),
+                    dz.to_radians(),
+                )),
+            ))
         }
         ReflectValue::AssetRef { guid, asset_type } => {
             draw_asset_picker(ui, *guid, asset_type, asset_catalog)
@@ -321,7 +322,11 @@ pub(in crate::panels::inspector) fn draw_value_widget(
         ReflectValue::Struct(members) => super::nested::draw_struct(ui, members, field),
         ReflectValue::Mat4(m) => {
             let (scale, rotation, translation) = m.to_scale_rotation_translation();
-            let (ex, ey, ez) = rotation.to_euler(glam::EulerRot::XYZ);
+            let glam::Vec3 {
+                x: ex,
+                y: ey,
+                z: ez,
+            } = crate::panels::inspector::rotation::euler_of(rotation);
             // Reuse GlobalTransform's shear detector so the inspector
             // flags the same configurations the engine considers risky
             // for TRS round-trip. See #214 for the full discussion.
