@@ -1759,22 +1759,23 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    coming closer opens gaps the spawn fills; one backing away crowds them and the thinning recycles
    the surplus) or is recycled: long unseen once the pool passes 75% of its target, any surfel
    past the target, a redundant one 10% a frame, and, as W298's removal, the surfel adding most to a
-   16×16 tile whose least covered pixel still sums a coverage over 4 (a 25% chance a frame): a camera
-   backing away otherwise left a crowd behind with a visible edge. A spawn needs a coverage under 2
-   (W298's placement), half the removal's, so the two never trade the same surfel back and forth;
-   a surfel walled off from a pixel by its own rays neither lights nor covers it, so a contact
-   corner spawns its own instead of staying a hole. Survivors go to the next frame's alive list and
-   count themselves into every cell they touch; the recycled go on the dead stack.
+   16×16 tile whose least covered pixel still sums a coverage over 4 (step 3): a camera backing
+   away otherwise left a crowd behind with a visible edge. Survivors go to the next frame's alive
+   list and count themselves into every froxel they touch; the recycled go on the dead stack.
 2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They
    are rebuilt from scratch every frame, so no list points at a slot another surfel has taken.
-3. **Gather and spawn** — each pixel reads the cells at its level and the two either side, and blends
+3. **Gather and spawn** — each pixel reads its froxel, and blends
    every surfel whose disc reaches it, by distance, facing and distance off its plane. A surfel
    lights a pixel **like a decal** (#2185): only within a thin slab along its normal,
    `gi_surfel_slab` metres (0.12) plus four pixel footprints of depth imprecision, never past 0.7 of
    its radius, and only where the pixel faces it by more than 0.3 (the far, broad levels drop that
    floor). A slab tied to the radius was metres thick on big far surfels and lit through gaps and
-   thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. One pixel in each 8×8 asks for a surfel and gets
-   one only if its nearest neighbour is farther than `gi_surfel_spacing` radii (wider far away). The
+   thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. The spawn is
+   W298 SurfelGI's `SurfelGenerationPass`, transpiled: the coverage sums smoothstep(facing × linear
+   falloff) over every surfel facing the pixel within its radius (the slab, the facing floor and the
+   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile's
+   least covered pixel spawns a surfel at a coverage of 2 or less and marks its top surfel for
+   removal over 4, either with a chance of 0.3 × its depth (near pixels less often). The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
