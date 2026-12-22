@@ -563,4 +563,10 @@ fn gi_budget_rows(ui: &mut egui::Ui, gi: kooch_render::gi::GiBudgetStats) {
             gi.far
         ),
     );
+    metric_with_tooltip(
+        ui,
+        "  · gi scene",
+        &format!("{:.3} ms", gi.measured[2]),
+        "The hardware rays' BLAS and TLAS builds: outside both targets, measured only.",
+    );
 }

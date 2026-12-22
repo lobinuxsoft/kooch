@@ -38,9 +38,8 @@ fn a_new_settings_file_parses() {
     );
 }
 
-/// Twice in the same folder must not overwrite the first. The menu
-/// disables the entry once a project has one, but the action is reachable
-/// from elsewhere and `unique_target` is what actually guarantees this.
+/// Twice in the same folder must not overwrite the first: a project holds one per target, and
+/// `unique_target` is what keeps the second from landing on the first.
 #[test]
 fn a_second_file_does_not_overwrite() {
     let dir = tmp("unique");

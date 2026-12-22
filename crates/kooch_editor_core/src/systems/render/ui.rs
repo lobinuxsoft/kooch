@@ -147,6 +147,7 @@ pub(super) fn run_editor_ui(
     // frame: every row of the asset tree compares against it, and the
     // manifest is not something a draw should be re-reading per file.
     let main_scene = crate::actions::main_scene_path(project_state.as_ref());
+    let active_settings = crate::actions::active_settings(project_state.as_ref());
     let mut current_folder = overlay.current_folder.take();
     let selected_before = selected.clone();
     let asset_before = selected_asset;
@@ -363,6 +364,7 @@ pub(super) fn run_editor_ui(
                 engine_assets_root,
                 project_assets_root,
                 main_scene: main_scene.as_deref(),
+                active_settings,
                 meshlet_debug_mode,
                 meshlet_debug_caps,
                 single_light_note,

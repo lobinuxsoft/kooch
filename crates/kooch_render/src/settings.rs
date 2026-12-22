@@ -529,7 +529,8 @@ mod environment;
 mod gi_choices;
 
 use ao_choices::*;
-pub use apply::apply_render_settings_system;
+pub(crate) use apply::manifest_settings;
+pub use apply::{ActiveRenderSettings, apply_render_settings_system};
 pub use choices::shadow_density_choices;
 use choices::*;
 use environment::*;

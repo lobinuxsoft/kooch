@@ -253,6 +253,25 @@ every `serde` default is *what the engine already did* — see the render
 pipeline page on why an old file silently taking a new default is how
 "you broke the whole render" gets reported.
 
+**One file per target (#2193).** A project may hold several `.rendersettings`
+— `handheld`, `desktop`, … — and applies one. In the asset browser, *Set as
+Active Render Settings* on a file writes its guid to `render_settings` in
+`project.kooch` and marks it in the tree like the main scene. The guid, not
+the path, so a rename keeps the choice. The editor applies it the next frame;
+the game reads the manifest at boot, and a build carries it. Game code switches
+at runtime by inserting the resource:
+
+```rust
+resources.insert(kooch_render::settings::ActiveRenderSettings(guid));
+```
+
+The editor publishes its choice only when it changes, so game code's own
+choice stands until someone picks another file. With none active and several
+files, the first found applies and a warning says so, once. The frame never
+reads the file itself: every frame the settings system derives `GiSettings`,
+`AoSettings` and the rest from the active asset and replaces them when a value
+moved, so a value written straight into those resources lasts one frame.
+
 ## The GPU record
 
 `GpuLight` is 80 bytes, `#[repr(C)]`, mirroring `IntiLight` in
@@ -1860,7 +1879,10 @@ base `gi_rays` of each surfel is not scaled), and `gi_far_ms` sets how many far 
 frame (1/8 to 4, a fraction carrying to the next frame). The time read is a few frames old, so it is
 smoothed over about ten readings and each step moves the work by 5 % at most. 0, the default, is no
 target: the whole budget and one far level a frame, as before. The performance overlay's *Frame*
-card shows each layer's measured time against its target; its tooltip, the work granted. A handheld
+card shows each layer's measured time against its target; its tooltip, the work granted. A third row,
+*gi scene*, times the hardware rays' BLAS and TLAS builds: they cost GPU every frame Auto or
+Hardware runs and no target scales them yet, so a handheld that meets `gi_rays_ms` can still be
+over its frame there. A handheld
 and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
 (#2193).
 

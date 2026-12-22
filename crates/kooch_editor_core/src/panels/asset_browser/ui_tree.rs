@@ -75,8 +75,9 @@ pub(super) struct Inputs<'a> {
     pub roots: &'a [(&'a str, &'a Path, bool)],
     pub needle: &'a str,
     pub main_scene: Option<&'a Path>,
+    /// The `.rendersettings` the project applies (#2193), marked like the main scene.
+    pub active_settings: Option<kooch_core::Guid>,
     pub project_root: Option<&'a Path>,
-    pub has_settings: bool,
     /// The project's data asset types, by short name.
     pub data_types: &'a [String],
 }
@@ -279,13 +280,19 @@ fn rebuilt(
     }
 }
 
-/// Changes when a file, the search or the main scene does.
+/// Changes when a file, the search, the main scene or the active settings does.
 fn stamp(inputs: &Inputs<'_>, disk: u64) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in inputs.catalog {
         (&entry.path, entry.guid).hash(&mut hasher);
     }
-    (disk, inputs.needle, inputs.main_scene).hash(&mut hasher);
+    (
+        disk,
+        inputs.needle,
+        inputs.main_scene,
+        inputs.active_settings,
+    )
+        .hash(&mut hasher);
     hasher.finish()
 }
 

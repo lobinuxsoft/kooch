@@ -37,6 +37,7 @@ mod prefab_overrides;
 pub(crate) mod prefab_propagate;
 
 pub(crate) use self::asset_ops::main_scene_path;
+pub(crate) use self::asset_ops::{active_settings, sync_active_settings_system};
 pub(crate) use self::codegen::{
     initial_registrations, migrate_to_library, register_scripts, split_authoring,
 };
@@ -416,6 +417,10 @@ pub(crate) enum EditorAction {
     },
     SetMainScene {
         path: PathBuf,
+    },
+    /// Make the `.rendersettings` with `guid` the one the project — and its game — applies (#2193).
+    SetActiveRenderSettings {
+        guid: kooch_core::Guid,
     },
     /// Open `file` in an external IDE, with the project's **crate root** as the workspace, so the
     /// whole project (Rust source, `Cargo.toml`, …) is editable rather than the assets folder

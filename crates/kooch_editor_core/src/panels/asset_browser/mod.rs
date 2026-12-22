@@ -27,6 +27,7 @@ pub(crate) fn draw_asset_browser_content(
     engine_root: Option<&Path>,
     project_root: Option<&Path>,
     main_scene: Option<&Path>,
+    active_settings: Option<Guid>,
     ui_panel: Option<&mut crate::ui_panel::UiPanel>,
     data_types: &[String],
     actions: &mut Vec<EditorAction>,
@@ -126,8 +127,8 @@ pub(crate) fn draw_asset_browser_content(
             roots: &roots,
             needle: &needle,
             main_scene,
+            active_settings,
             project_root,
-            has_settings: has_render_settings(catalog, project_root),
             data_types,
         };
         let edits = ui_tree::Edits {
@@ -283,14 +284,6 @@ fn draw_drop_banner(ui: &mut egui::Ui, project_root: Option<&Path>, dest: Option
             ));
         }
     }
-}
-
-/// Whether the project already holds a `.rendersettings`.
-fn has_render_settings(catalog: &[AssetCatalogEntry], project_root: Option<&Path>) -> bool {
-    let wanted = std::any::type_name::<kooch_render::settings::RenderSettings>();
-    catalog.iter().any(|entry| {
-        entry.type_name == wanted && project_root.is_some_and(|root| entry.path.starts_with(root))
-    })
 }
 
 /// Moves the cursor through the tree, and acts on the row it lands on.

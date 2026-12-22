@@ -25,6 +25,9 @@ pub struct ProjectManifest {
     pub version: String,
     pub engine_version: String,
     pub main_scene: Option<String>,
+    /// Guid of the `.rendersettings` the game applies (#2193); none, the project's only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_settings: Option<String>,
     pub window: WindowSettings,
     /// Assets that ship even though no scene or prefab names them.
     #[serde(default)]
@@ -66,6 +69,7 @@ impl ProjectManifest {
             version: "0.1.0".to_owned(),
             engine_version: env!("CARGO_PKG_VERSION").to_owned(),
             main_scene: None,
+            render_settings: None,
             build: BuildIncludes::default(),
             window: WindowSettings {
                 title: name.to_owned(),

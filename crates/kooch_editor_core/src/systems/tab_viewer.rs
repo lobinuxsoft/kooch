@@ -148,6 +148,8 @@ pub(crate) struct EditorTabViewer<'a> {
     /// The scene the project opens with, for the Asset Browser to mark
     /// (#808). Resolved once per frame from the manifest.
     pub(crate) main_scene: Option<&'a std::path::Path>,
+    /// The `.rendersettings` the project applies (#2193).
+    pub(crate) active_settings: Option<kooch_core::Guid>,
     /// Selector for the meshlet pipeline's debug visualization
     /// (#451). Mutated by the View toolbar dropdown.
     pub(crate) meshlet_debug_mode: &'a mut MeshletDebugMode,
@@ -515,6 +517,7 @@ impl<'a> TabViewer for EditorTabViewer<'a> {
                     self.engine_assets_root,
                     self.project_assets_root,
                     self.main_scene,
+                    self.active_settings,
                     panel,
                     data_types,
                     self.actions,
