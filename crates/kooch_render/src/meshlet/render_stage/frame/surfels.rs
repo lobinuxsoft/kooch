@@ -5,7 +5,8 @@ use glam::{Mat4, Vec3};
 use kooch_core::resource::Resources;
 
 use crate::gi::{
-    GiSettings, HardwareRays, RAYS_SCREEN, SceneRays, SurfelPaint, SurfelPass, SurfelView,
+    FAR_STAGE, GiBudget, GiSettings, HardwareRays, RAYS_SCREEN, RAYS_STAGE, SceneRays, SurfelPaint,
+    SurfelPass, SurfelView,
 };
 use crate::meshlet::MeshletDebugMode;
 
@@ -55,11 +56,26 @@ impl MeshletRenderStage {
         let paint = paint_of(debug);
         if !settings.enabled && paint == SurfelPaint::Off {
             self.surfel_pools.clear();
+            self.gi_budgets.clear();
             self.surfel_rays = None;
             self.lights.bind_gi(device, None);
             return;
         }
         profiling::scope!("gi surfels");
+        if !self.gi_budgets.contains_key(view_id) {
+            self.gi_budgets
+                .insert(view_id, crate::gi::GiBudget::new(device, queue));
+        }
+        let mut budget = self.gi_budgets.get_mut(view_id);
+        if let Some(budget) = budget.as_deref_mut() {
+            budget.begin([settings.rays_ms, settings.far_ms]);
+        }
+        let steered = GiSettings {
+            ray_budget: budget
+                .as_deref()
+                .map_or(settings.ray_budget, |b| b.ray_budget(settings.ray_budget)),
+            ..settings
+        };
         let hardware = settings.ray_provider != RAYS_SCREEN && crate::gi::hardware_rays(device);
         if self
             .surfel_pass
@@ -95,10 +111,17 @@ impl MeshletRenderStage {
         let field = resources.get::<crate::gi::GiField>();
         let far = resources.get::<crate::gi::GiFar>();
         let sun = self.light_frame.as_ref().and_then(|(_, f)| sun_of(f));
+        // Timed with or without a planet: the resolve reads only a frame that wrote both stages.
+        if let Some(budget) = budget.as_deref() {
+            budget.start(encoder, FAR_STAGE);
+        }
         if let Some(far) = far.as_deref() {
-            self.far_pass
-                .get_or_insert_with(|| crate::gi::FarPass::new(device))
-                .record(
+            let levels = budget.as_deref_mut().map_or(1, GiBudget::far_levels);
+            let pass = self
+                .far_pass
+                .get_or_insert_with(|| crate::gi::FarPass::new(device));
+            for _ in 0..levels {
+                pass.record(
                     device,
                     queue,
                     encoder,
@@ -106,6 +129,10 @@ impl MeshletRenderStage {
                     sun.map(|(d, _)| d),
                     settings.far_albedo,
                 );
+            }
+        }
+        if let Some(budget) = budget {
+            budget.end(encoder, FAR_STAGE);
         }
         // What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
         let pages = match (&self.page_raster, &self.page_marker) {
@@ -174,7 +201,7 @@ impl MeshletRenderStage {
                 pages,
                 sky: sky.as_ref(),
             },
-            settings,
+            steered,
         );
         if let (Some(scopes), Some(query)) = (scopes, query) {
             scopes.end(encoder, query);
@@ -197,14 +224,21 @@ impl MeshletRenderStage {
         view_id: ViewId,
         noted: bool,
     ) {
+        if let Some(budget) = self.gi_budgets.get(view_id) {
+            budget.start(encoder, RAYS_STAGE);
+        }
         if let (Some(pass), Some(pool)) = (
             self.surfel_pass.as_ref(),
             self.surfel_pools.get_mut(view_id),
         ) {
             pass.record_trace(encoder, pool);
-            if noted {
-                pool.copy_requests(encoder);
-            }
+        }
+        if let Some(budget) = self.gi_budgets.get_mut(view_id) {
+            budget.end(encoder, RAYS_STAGE);
+        }
+        // After the timer's end: the copy is the capture's, not the rays' cost.
+        if let (true, Some(pool)) = (noted, self.surfel_pools.get_mut(view_id)) {
+            pool.copy_requests(encoder);
         }
     }
 

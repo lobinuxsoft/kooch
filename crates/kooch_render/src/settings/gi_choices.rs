@@ -186,6 +186,14 @@ pub(super) const GI_FAR_ALBEDO_RANGE: kooch_ecs::reflect::FieldRange =
         step: 0.01,
     };
 
+/// A layer's GPU time target: up to a whole handheld frame, 13.9 ms.
+pub(super) const GI_TARGET_MS_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.0,
+        max: 14.0,
+        step: 0.05,
+    };
+
 impl super::RenderSettings {
     /// The surfel GI, as the frame wants it.
     pub fn gi(&self) -> crate::gi::GiSettings {
@@ -203,6 +211,8 @@ impl super::RenderSettings {
             far_from: self.gi_far_from,
             far_reach: self.gi_far_reach,
             far_albedo: self.gi_far_albedo,
+            rays_ms: self.gi_rays_ms,
+            far_ms: self.gi_far_ms,
         }
     }
 }

@@ -1853,6 +1853,17 @@ the bounce, crossfaded in over the last quarter before `gi_far_from`, and it is 
 no surfel reaches falls back to when its whole tile is uncovered, and what seeds a lone newborn.
 Two levels blend over their last 8 texels. It holds 1.25 MiB.
 
+**Time targets (#2177).** Each layer times itself with its own GPU timestamps, so this works without
+the profiler, and steers its work toward a target in milliseconds, as dynamic resolution does:
+`gi_rays_ms` shrinks or grows the share of `gi_ray_budget` the surfels may spend (down to 1/64; the
+base `gi_rays` of each surfel is not scaled), and `gi_far_ms` sets how many far levels are lit a
+frame (1/8 to 4, a fraction carrying to the next frame). The time read is a few frames old, so it is
+smoothed over about ten readings and each step moves the work by 5 % at most. 0, the default, is no
+target: the whole budget and one far level a frame, as before. The performance overlay's *Frame*
+card shows each layer's measured time against its target; its tooltip, the work granted. A handheld
+and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
+(#2193).
+
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
 terrain, bounces the albedo its nearby surfels learnt, so a textured or layered material bounces the

@@ -107,9 +107,23 @@ impl MeshletGpuTimers {
         adapter: &wgpu::Adapter,
         stage_count: u32,
     ) -> Self {
+        Self::on_features(device, queue, adapter.features(), stage_count)
+    }
+
+    /// As [`Self::new_with_stages`], for a caller holding the device but not the adapter: what the
+    /// device was created with is what its encoders may write.
+    pub fn new_on_device(device: &wgpu::Device, queue: &wgpu::Queue, stage_count: u32) -> Self {
+        Self::on_features(device, queue, device.features(), stage_count)
+    }
+
+    fn on_features(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        f: wgpu::Features,
+        stage_count: u32,
+    ) -> Self {
         assert!(stage_count >= 1, "stage_count must be >= 1");
         // Two distinct features are required.
-        let f = adapter.features();
         let supported = f.contains(wgpu::Features::TIMESTAMP_QUERY)
             && f.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         if !supported {
@@ -212,10 +226,11 @@ impl MeshletGpuTimers {
 
     /// Walks every slot, reads timestamps from any that fired their callback, updates
     /// `Self::last_stage_timings_ms`, and resets those slots to `Writable`. Cheap when nothing
-    /// has fired — `Mutex::lock` + state compare per slot.
-    pub fn drain_ready(&mut self) {
+    /// has fired — `Mutex::lock` + state compare per slot. True when a reading landed.
+    pub fn drain_ready(&mut self) -> bool {
+        let mut landed = false;
         if !self.enabled {
-            return;
+            return landed;
         }
         for slot in &self.slots {
             let mut state_guard = slot.state.lock().unwrap();
@@ -236,11 +251,13 @@ impl MeshletGpuTimers {
                         timings.push(ms as f32);
                     }
                     self.last_stage_timings_ms = Some(timings);
+                    landed = true;
                 }
                 slot.buffer.unmap();
                 *state_guard = SlotState::Writable;
             }
         }
+        landed
     }
 
     /// Returns the index of the next `Writable` slot, advancing the round-robin pointer. Returns

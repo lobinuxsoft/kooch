@@ -3,6 +3,7 @@
 //! (#2149), lit by world rays from every surfel after webgiya, guided and occluded by each surfel's
 //! radial depth (#2166), gathered per pixel into the irradiance the shading's ambient reads (#2150).
 
+mod budget;
 mod far;
 mod far_pass;
 mod field;
@@ -11,6 +12,7 @@ mod pool;
 mod rays;
 mod requests;
 
+pub use budget::{FAR as FAR_STAGE, GiBudget, GiBudgetStats, RAYS as RAYS_STAGE};
 pub use far::{FAR_FORMAT, FAR_GROWTH, FAR_LEVELS, FAR_SIDE, FarLevel, FarUniform, GiFar};
 pub use far_pass::FarPass;
 pub use field::{
@@ -54,6 +56,10 @@ pub struct GiSettings {
     pub far_reach: f32,
     /// The ground's albedo in the far layer's sun bounce.
     pub far_albedo: f32,
+    /// GPU milliseconds the surfels' rays aim for (#2177), scaling `ray_budget`; 0 is no target.
+    pub rays_ms: f32,
+    /// GPU milliseconds the far layer's light aims for, scaling the levels lit a frame; 0 is one.
+    pub far_ms: f32,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -79,6 +85,8 @@ impl Default for GiSettings {
             far_from: 100.0,
             far_reach: 2_048.0,
             far_albedo: 0.3,
+            rays_ms: 0.0,
+            far_ms: 0.0,
         }
     }
 }
