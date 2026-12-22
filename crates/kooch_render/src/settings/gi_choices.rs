@@ -213,6 +213,7 @@ impl super::RenderSettings {
             far_albedo: self.gi_far_albedo,
             rays_ms: self.gi_rays_ms,
             far_ms: self.gi_far_ms,
+            cascades: self.gi_cascades,
         }
     }
 }

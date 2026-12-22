@@ -19,6 +19,7 @@ const SOURCE: &str = concat!(
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
+    include_str!("../../shaders/gi_surfels_cascades.wgsl"),
 );
 /// The same passes with hardware rays: compiled only on a device that has them, since naga rejects
 /// a ray query without the feature.
@@ -36,6 +37,7 @@ const HARDWARE: &str = concat!(
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
+    include_str!("../../shaders/gi_surfels_cascades.wgsl"),
 );
 const FILTER: &str = include_str!("../../shaders/gi_irradiance_filter.wgsl");
 const GROUP: u32 = 64;
@@ -153,6 +155,8 @@ pub struct SurfelPass {
     bin: wgpu::ComputePipeline,
     cover: wgpu::ComputePipeline,
     trace: wgpu::ComputePipeline,
+    cascade_trace: wgpu::ComputePipeline,
+    cascade_merge: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
     filter_layout: wgpu::BindGroupLayout,
     filter: wgpu::ComputePipeline,
@@ -191,6 +195,8 @@ impl SurfelPass {
             bin: pipeline("gi_bin"),
             cover: pipeline("gi_cover"),
             trace: pipeline("gi_trace"),
+            cascade_trace: pipeline("gi_cascade_trace"),
+            cascade_merge: pipeline("gi_cascade_merge"),
             paint: pipeline("gi_paint"),
             hardware,
             layout,
@@ -237,6 +243,7 @@ impl SurfelPass {
         pool.fresh = false;
         pool.world = Some(view.world);
         pool.pixels = pixels;
+        pool.cascaded = settings.cascades;
         pool.fit_grid(device, view.render_size, pixels);
         // Last frame's next list is this frame's alive list.
         pool.flip = !pool.flip;
@@ -298,7 +305,7 @@ impl SurfelPass {
                     .map_or([0.0, -1.0, 0.0, 0.0], |(d, _)| [d.x, d.y, d.z, 1.0]),
                 sun_color: view.sun.map_or([0.0; 4], |(_, c)| [c.x, c.y, c.z, 0.0]),
                 hardware: [
-                    0.0,
+                    if settings.cascades { 1.0 } else { 0.0 },
                     settings.hardware_reach.clamp(1.0, 10_000.0),
                     if view.terrain.is_some() && view.field.is_some() {
                         1.0
@@ -407,8 +414,16 @@ impl SurfelPass {
             timestamp_writes: None,
         });
         pass.set_bind_group(0, bound, &[]);
-        pass.set_pipeline(&self.trace);
-        pass.dispatch_counted(pool.capacity.div_ceil(GROUP), 1, 1);
+        let groups = pool.capacity.div_ceil(GROUP);
+        if pool.cascaded {
+            // Every interval traced before any merges: a c0 surfel reads its c1 neighbours'.
+            pass.set_pipeline(&self.cascade_trace);
+            pass.dispatch_counted(groups, 1, 1);
+            pass.set_pipeline(&self.cascade_merge);
+        } else {
+            pass.set_pipeline(&self.trace);
+        }
+        pass.dispatch_counted(groups, 1, 1);
     }
 
     /// The debug view over the frame's final colour, after the shading and any upscaler cut.

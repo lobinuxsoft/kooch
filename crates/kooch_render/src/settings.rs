@@ -325,6 +325,11 @@ pub struct RenderSettings {
     #[serde(default)]
     #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
     pub gi_far_ms: f32,
+    /// Spike (#2178): the near layer's rays as Surfel Radiance Cascades (src-dgi), short c0
+    /// intervals per surfel merged with a coarser c1. Compare its `gi rays` time against off.
+    #[serde(default)]
+    #[reflect(group = "Global illumination")]
+    pub gi_cascades: bool,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]

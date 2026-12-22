@@ -1886,6 +1886,16 @@ over its frame there. A handheld
 and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
 (#2193).
 
+**Surfel Radiance Cascades, a spike (#2178).** `gi_cascades` swaps the surfels' rays for
+src-dgi's cascades (MIT, mxcop/src-dgi). Every surfel is a c0 probe of 16 world octahedral
+directions that look only two radii out; every fourth slot is also a c1 probe of 64 directions that
+run from there to `gi_hardware_reach` and alone see the sky. Each frame traces one direction in every
+4×4 block (src-dgi's temporal mode), skips those under the surfel's horizon, merges each c0
+direction with its four nearest c1 probes' children, and projects the result into the same SH the
+shading reads. It costs about two rays a surfel a frame and does not use `gi_rays` or
+`gi_ray_budget`; a direction is up to 16 frames old. It exists to be measured against off on the
+OneXFly, and the verdict goes into #2178.
+
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
 terrain, bounces the albedo its nearby surfels learnt, so a textured or layered material bounces the

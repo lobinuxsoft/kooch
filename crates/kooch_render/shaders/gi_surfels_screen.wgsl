@@ -1,7 +1,12 @@
 // Rays without ray queries (#2151, #2166): only the terrain's field stands in for webgiya's BVH, so
 // a mesh is invisible to them and the sky shows through it.
 fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
-    let hit = terrain_trace(origin, dir, surfels.hardware.y, TERRAIN_STEPS);
+    return ray_light_to(origin, dir, surfels.hardware.y);
+}
+
+// `ray_light` within `reach` metres: a cascade's interval (#2178).
+fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec4<f32> {
+    let hit = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
     if hit.t < 0.0 {
         return vec4<f32>(sky_radiance(dir), -1.0);
     }

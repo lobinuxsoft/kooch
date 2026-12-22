@@ -62,6 +62,7 @@ impl Default for RenderSettings {
             gi_far_albedo: default_gi_far_albedo(),
             gi_rays_ms: 0.0,
             gi_far_ms: 0.0,
+            gi_cascades: false,
             ao_enabled: false,
             ao_radius: default_ao_radius(),
             ao_thickness: default_ao_thickness(),
