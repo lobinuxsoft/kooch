@@ -10,6 +10,16 @@ pub(super) fn default_ao_thickness() -> f32 {
     crate::ao::AoSettings::default().thickness
 }
 
+pub(super) fn default_ao_bounce() -> f32 {
+    crate::ao::AoSettings::default().bounce
+}
+
+pub(super) const AO_BOUNCE_RANGE: kooch_ecs::reflect::FieldRange = kooch_ecs::reflect::FieldRange {
+    min: 0.0,
+    max: 2.0,
+    step: 0.05,
+};
+
 pub(super) fn default_ao_quality() -> u32 {
     crate::ao::AoSettings::default().quality
 }
@@ -54,6 +64,7 @@ impl RenderSettings {
             radius: self.ao_radius,
             thickness: self.ao_thickness,
             quality: self.ao_quality,
+            bounce: self.ao_bounce,
         }
     }
 }

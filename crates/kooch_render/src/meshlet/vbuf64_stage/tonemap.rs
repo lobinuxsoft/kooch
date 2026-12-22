@@ -28,6 +28,9 @@ pub(super) struct Tonemap {
     ubo: wgpu::Buffer,
     hdr: wgpu::Texture,
     hdr_view: wgpu::TextureView,
+    /// Last frame's radiance, kept past the clear for the occlusion's near bounce (#2185).
+    last: wgpu::Texture,
+    last_view: wgpu::TextureView,
 }
 
 impl Tonemap {
@@ -105,6 +108,7 @@ impl Tonemap {
         });
 
         let (hdr, hdr_view) = create_hdr(device, size);
+        let (last, last_view) = create_last(device, size);
         Self {
             kept: Default::default(),
             pipeline,
@@ -112,6 +116,8 @@ impl Tonemap {
             ubo,
             hdr,
             hdr_view,
+            last,
+            last_view,
         }
     }
 
@@ -119,6 +125,23 @@ impl Tonemap {
         let (hdr, hdr_view) = create_hdr(device, size);
         self.hdr = hdr;
         self.hdr_view = hdr_view;
+        let (last, last_view) = create_last(device, size);
+        self.last = last;
+        self.last_view = last_view;
+    }
+
+    /// Last frame's radiance, as [`Self::keep_radiance`] left it.
+    pub(super) fn last_view(&self) -> &wgpu::TextureView {
+        &self.last_view
+    }
+
+    /// Copies this frame's radiance aside before the next frame's clear wipes it.
+    pub(super) fn keep_radiance(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.copy_texture_to_texture(
+            self.hdr.as_image_copy(),
+            self.last.as_image_copy(),
+            self.hdr.size(),
+        );
     }
 
     /// Where the shading writes at full rate, and where the upsample
@@ -207,7 +230,27 @@ fn create_hdr(device: &wgpu::Device, size: (u32, u32)) -> (wgpu::Texture, wgpu::
         // upsample, TEXTURE_BINDING for this pass reading it back.
         usage: wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn create_last(device: &wgpu::Device, size: (u32, u32)) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shading_last_hdr"),
+        size: wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_COLOR_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

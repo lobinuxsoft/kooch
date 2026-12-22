@@ -1,13 +1,17 @@
 // The occlusion itself (#2162), after Bevy's visibility-bitmask `ssao` (MIT/Apache): each slice
 // marks which of its sectors a nearby surface hides, so thin objects stop hiding everything behind
 // them. Stores occlusion, not visibility, so a cleared target reads as open.
+// SSILVB (#2185, Therrien et al. 2023; SSRT3): the sectors a sample hides first also gather its
+// radiance from last frame's image, the near bounce the surfels are too coarse to carry.
 
 @group(0) @binding(0) var<uniform> ao: AoFrame;
 @group(0) @binding(1) var depth_mips: texture_2d<f32>;
 @group(0) @binding(2) var hilbert_index_lut: texture_2d<u32>;
-@group(0) @binding(3) var occlusion_out: texture_storage_2d<r32float, write>;
+// x the occlusion, yzw the near bounce.
+@group(0) @binding(3) var occlusion_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var depth_differences: texture_storage_2d<r32uint, write>;
 @group(0) @binding(5) var point_clamp: sampler;
+@group(0) @binding(6) var radiance: texture_2d<f32>;
 
 // The radius on screen, in pixels, over which the occlusion fades in.
 const AO_FADE_PIXELS: vec2<f32> = vec2<f32>(1.5, 4.0);
@@ -74,6 +78,27 @@ fn depth_normal(pixel: vec2<i32>, centre: vec3<f32>, depth: f32) -> vec3<f32> {
     return select(normalize(-centre), n, all(n == n));
 }
 
+// Last frame's radiance where `world` was drawn; black off screen or when it is not finite.
+fn last_radiance(world: vec3<f32>) -> vec3<f32> {
+    let uv = ao_last_uv(ao, world);
+    if any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) {
+        return vec3<f32>(0.0);
+    }
+    let last = vec2<i32>(textureDimensions(radiance)) - 1;
+    let l = textureLoad(radiance, min(vec2<i32>(uv * ao.size.xy), last), 0).rgb;
+    return select(vec3<f32>(0.0), l, all(l >= vec3<f32>(0.0)) && all(l < vec3<f32>(65000.0)));
+}
+
+// What a sample's newly hidden sectors bounce onto the pixel: its radiance over their share of the
+// slice, cosine-weighted, scaled so a slice hidden all round by a uniform L returns L.
+fn bounce_of(delta: vec3<f32>, n: vec3<f32>, fresh: u32, sectors: f32) -> vec3<f32> {
+    if fresh == 0u {
+        return vec3<f32>(0.0);
+    }
+    let cosine = saturate(dot(n, normalize(delta)));
+    return last_radiance(delta + ao.eye.xyz) * (f32(countOneBits(fresh)) / sectors * cosine * AO_HALF_PI);
+}
+
 fn update_sectors(min_horizon: f32, max_horizon: f32, samples_per_slice: f32, bitmask: u32) -> u32 {
     let start_horizon = u32(min_horizon * samples_per_slice);
     let angle_horizon = u32(ceil((max_horizon - min_horizon) * samples_per_slice));
@@ -127,6 +152,9 @@ fn ao_trace(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let sample_scale = length(ao_uv(ao, pixel_position + ao.right.xyz * safe_radius) - uv);
 
     var occluded_sample_count = 0u;
+    var bounce = vec3<f32>(0.0);
+    let bouncing = ao.history.z > 0.0;
+    let sectors = samples_per_slice_side * 2.0;
     for (var slice_t = 0.0; slice_t < slice_count; slice_t += 1.0) {
         let slice = slice_t + noise.x;
         let phi = (AO_PI / slice_count) * slice;
@@ -158,10 +186,18 @@ fn ao_trace(@builtin(global_invocation_id) global_id: vec3<u32>) {
             let b = position_at(uv - offset, mip);
             // A sample on the sky hides nothing.
             if a.w > 0.0 {
-                process_sample(a.xyz - pixel_position, view_vec, -1.0, n, samples_per_slice_side * 2.0, &bitmask);
+                let before = bitmask;
+                process_sample(a.xyz - pixel_position, view_vec, -1.0, n, sectors, &bitmask);
+                if bouncing {
+                    bounce += bounce_of(a.xyz - pixel_position, pixel_normal, bitmask & ~before, sectors);
+                }
             }
             if b.w > 0.0 {
-                process_sample(b.xyz - pixel_position, view_vec, 1.0, n, samples_per_slice_side * 2.0, &bitmask);
+                let before = bitmask;
+                process_sample(b.xyz - pixel_position, view_vec, 1.0, n, sectors, &bitmask);
+                if bouncing {
+                    bounce += bounce_of(b.xyz - pixel_position, pixel_normal, bitmask & ~before, sectors);
+                }
             }
         }
 
@@ -173,5 +209,6 @@ fn ao_trace(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // A radius under a few pixels samples the depth's own quantisation steps: stripes, not occlusion.
     let fade = smoothstep(AO_FADE_PIXELS.x, AO_FADE_PIXELS.y, sample_scale * ao.size.x);
 
-    textureStore(occlusion_out, pixel_coordinates, vec4<f32>((1.0 - visibility) * fade, 0.0, 0.0, 0.0));
+    bounce *= ao.history.z / max(slice_count, 1.0);
+    textureStore(occlusion_out, pixel_coordinates, vec4<f32>((1.0 - visibility) * fade, bounce * fade));
 }

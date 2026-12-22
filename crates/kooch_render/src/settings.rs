@@ -301,6 +301,10 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_field_reach")]
     #[reflect(group = "Global illumination", range = GI_FIELD_REACH_RANGE)]
     pub gi_field_reach: f32,
+    /// How far off its plane a surfel still lights a pixel, in metres near the camera.
+    #[serde(default = "default_gi_surfel_slab")]
+    #[reflect(group = "Global illumination", range = GI_SURFEL_SLAB_RANGE)]
+    pub gi_surfel_slab: f32,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]
@@ -317,6 +321,10 @@ pub struct RenderSettings {
     #[serde(default = "default_ao_quality")]
     #[reflect(group = "Ambient occlusion", choices = AO_QUALITY_CHOICES)]
     pub ao_quality: u32,
+    /// Light the nearby surfaces bounce onto a pixel, from last frame's image: colour bleeding.
+    #[serde(default = "default_ao_bounce")]
+    #[reflect(group = "Ambient occlusion", range = AO_BOUNCE_RANGE)]
+    pub ao_bounce: f32,
 }
 
 impl Default for RenderSettings {
@@ -373,10 +381,12 @@ impl Default for RenderSettings {
             gi_ray_provider: default_gi_ray_provider(),
             gi_hardware_reach: default_gi_hardware_reach(),
             gi_field_reach: default_gi_field_reach(),
+            gi_surfel_slab: default_gi_surfel_slab(),
             ao_enabled: false,
             ao_radius: default_ao_radius(),
             ao_thickness: default_ao_thickness(),
             ao_quality: default_ao_quality(),
+            ao_bounce: default_ao_bounce(),
         }
     }
 }
@@ -541,6 +551,7 @@ impl RenderSettings {
             ray_provider: self.gi_ray_provider,
             hardware_reach: self.gi_hardware_reach,
             field_reach: self.gi_field_reach,
+            surfel_slab: self.gi_surfel_slab,
         }
     }
 }

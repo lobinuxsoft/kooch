@@ -47,7 +47,7 @@ fn rays_color(pixel: vec2<u32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         }
     }
     let frame_basis = surfel_basis(n);
-    let origin = world + n * (cell_size(level_of(world)) * 0.25);
+    let origin = world + n * (surfel_radius(world) * 0.25);
     var rgb = vec3<f32>(0.0);
     for (var k = 0u; k < PAINT_RAYS; k = k + 1u) {
         let h = surfel_hash(pixel.x * 7919u + pixel.y * 104729u + k * 26699u);
@@ -112,10 +112,12 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
         let c = g.light / g.weight * surfels.tune.y;
         rgb = mix(rgb, c / (vec3<f32>(1.0) + c), saturate(g.weight));
     } else {
-        rgb = g.tint / g.weight;
-        let dot_size = cell_size(level_of(world)) * 0.1;
-        if g.nearest < dot_size * dot_size {
-            rgb = vec3<f32>(1.0);
+        // Each surfel as a disc of its own light, as W298's view; dark between them.
+        let disc = 0.5 * g.near_gap;
+        rgb = vec3<f32>(0.02);
+        if g.nearest < disc * disc {
+            let c = g.near_light * surfels.tune.y;
+            rgb = c / (vec3<f32>(1.0) + c);
         }
     }
     paint_block(pixel, rgb);

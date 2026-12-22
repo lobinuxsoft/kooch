@@ -261,7 +261,8 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, fresh_b.yzw * kept.z), alpha));
     surfel_meta[slot].w = min(samples + 1u, SURFEL_SAMPLES_CAP);
     let traced = min((m.y & 0xffu) + 1u, 255u);
-    surfel_meta[slot].y = traced | select(0u, SURFEL_REDUNDANT, traced > 1u && redundant(slot, p, n));
+    let crowded = m.y & SURFEL_CROWDED;
+    surfel_meta[slot].y = traced | crowded | select(0u, SURFEL_REDUNDANT, traced > 1u && redundant(slot, p, n));
 }
 
 // Irradiance over π facing `n`: `mean / 2 + (mean · ω) · n` is SH L1 convolved with the cosine,

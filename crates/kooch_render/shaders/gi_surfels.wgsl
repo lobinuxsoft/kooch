@@ -16,7 +16,7 @@ struct SurfelFrame {
     size: vec4<u32>,
     // x the frame, y the cell lists' capacity, z this frame's alive list, w the next frame's.
     life: vec4<u32>,
-    // x the radius in pixels, y the exposure, z unused, w the spawn gap
+    // x the radius in pixels, y the exposure, z the decal slab in metres near the camera, w the spawn gap
     // near the camera, as a fraction of the radius.
     tune: vec4<f32>,
     // xy output pixels per render pixel, zw the output size.
@@ -60,13 +60,13 @@ const SURFEL_TRI_BITS: u32 = 7u;
 const SURFEL_LEVELS: u32 = 16u;
 // Level 0's cell and radius in metres; each level doubles it.
 const SURFEL_MIN_RADIUS: f32 = 0.05;
-// Past this distance a surfel grows faster than its screen size, so a far field needs few.
-const SURFEL_GROWTH: f32 = 50.0;
 // A cell stops spawning at this many surfels; a gather reads at most twice it.
 const SURFEL_CELL_LIMIT: u32 = 256u;
 const SURFEL_NO_KEY: u32 = 0xffffffffu;
 // Set on `surfel_meta.y` when a lower slot already sits where this one does.
 const SURFEL_REDUNDANT: u32 = 0x100u;
+// Set by the cover pass on the surfel that most covers an over-covered tile: recycled next update.
+const SURFEL_CROWDED: u32 = 0x200u;
 // Mirrors `INSTANCE_PLANET` in kooch_render, and the tint's planet half.
 const SURFEL_PLANET: u32 = 32u;
 const SURFEL_PLANET_MASK: u32 = 0xffff0000u;
@@ -208,10 +208,19 @@ fn cell_first(k: u32) -> u32 {
     return atomicLoad(&grid[cell_total() + k]);
 }
 
-// The cascade level, unfloored, whose radius keeps `tune.x` pixels on screen at `p`.
+// The radius that keeps exactly `tune.x` pixels on screen at `p`, unquantised (#2185, W298
+// SurfelGI's `calcSurfelRadius`, MIT): recomputed every frame, so every surfel looks the same size
+// and their count follows the screen, not the distance.
+fn surfel_radius(p: vec3<f32>) -> f32 {
+    let dist = distance(p, surfels.eye.xyz);
+    let want = surfels.tune.x * surfels.eye.w * dist;
+    return clamp(want, SURFEL_MIN_RADIUS, cell_size(SURFEL_LEVELS - 1u));
+}
+
+// The cascade level, unfloored, of the radius at `p`. Levels are only the grid's cell sizes now.
 fn level_continuous(p: vec3<f32>) -> f32 {
     let dist = distance(p, surfels.eye.xyz);
-    let want = surfels.tune.x * surfels.eye.w * dist * (1.0 + dist / SURFEL_GROWTH);
+    let want = surfels.tune.x * surfels.eye.w * dist;
     return log2(max(want / SURFEL_MIN_RADIUS, 1.0));
 }
 
@@ -225,23 +234,10 @@ fn level_of(p: vec3<f32>) -> u32 {
     return u32(clamp(floor(level_continuous(p)), 0.0, f32(SURFEL_LEVELS - 1u)));
 }
 
+// The finest level whose cell holds the radius: binning walks only the 27 cells around the centre.
 fn level_of_radius(radius: f32) -> u32 {
-    return min(firstLeadingBit(max(1u, u32(radius / SURFEL_MIN_RADIUS + 0.5))), SURFEL_LEVELS - 1u);
-}
-
-// A live surfel's level, with a dead band and a per-surfel dithered threshold: without them a flat
-// region the camera moves over crosses a level on one frame and respawns all at once.
-fn stable_level(p: vec3<f32>, radius: f32, slot: u32) -> u32 {
-    let want = level_continuous(p);
-    let current = level_of_radius(radius);
-    let dither = hash01(slot) - 0.5;
-    if want >= f32(current) + 1.25 + dither {
-        return min(current + 1u, SURFEL_LEVELS - 1u);
-    }
-    if current > 0u && want < f32(current) - 0.25 + dither {
-        return current - 1u;
-    }
-    return current;
+    let level = ceil(log2(max(radius / SURFEL_MIN_RADIUS, 1.0)) - 1e-4);
+    return u32(clamp(level, 0.0, f32(SURFEL_LEVELS - 1u)));
 }
 
 // The gap a spawn needs to its nearest neighbour, as a fraction of the radius: dense near, sparse far.
@@ -397,10 +393,13 @@ fn recycle_odds(p: vec4<f32>, m: vec4<u32>, alive: u32) -> f32 {
     if (m.y & SURFEL_REDUNDANT) != 0u {
         odds = max(odds, SURFEL_THIN_RATE);
     }
+    if (m.y & SURFEL_CROWDED) != 0u {
+        odds = 1.0;
+    }
     return odds;
 }
 
-// Per alive surfel: recycled to the dead stack, or resized to its level, moved to the next list and
+// Per alive surfel: recycled to the dead stack, or resized to its distance, moved to the next list and
 // counted into the cells it touches. Past the surfels' reach a slot only holds the pool back from
 // the near field, so it goes back at once; a spawn rewrites every buffer the slot owns.
 @compute @workgroup_size(SURFEL_GROUP)
@@ -429,8 +428,8 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAdd(&state[STATE_RETIRED], 1);
         return;
     }
-    let level = stable_level(p.xyz, p.w, slot);
-    p.w = cell_size(level);
+    p.w = surfel_radius(p.xyz);
+    let level = level_of_radius(p.w);
     place[slot] = p;
     surfel_meta[slot].x = m.x;
     let at = u32(atomicAdd(&state[STATE_NEXT], 1));

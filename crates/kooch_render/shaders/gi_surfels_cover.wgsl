@@ -1,18 +1,31 @@
 
 // Per pixel, before the shading (#2149, #2150), after Wicked Engine's surfel_coverageCS: gather the
 // surfels whose disc reaches the pixel into the irradiance the shading reads, mark them seen, and
-// spawn one where the nearest is farther than the level's spacing. Spawning by spacing rather than
-// by cover is what stops it: big surfels saturate the cover while they are still sparse.
+// spawn one where the nearest is farther than the level's spacing and the cover is still thin, as
+// W298's placement; its removal thins what is over twice that.
 
 // A newborn's weight ramps in over this many traced frames, so its first noisy rays do not pop; the
 // floor keeps a spot only newborns reach lit with their neighbour-seeded light instead of a hole.
 const SURFEL_FADE_FRAMES: f32 = 64.0;
 const SURFEL_FADE_FLOOR: f32 = 0.05;
+// W298's removal: when even a tile's least covered pixel sums more than this, the surfel adding most
+// to it goes, with this chance a frame. Without it a camera backing away left a crowd behind, its
+// edge a visible cut.
+const SURFEL_REMOVE_COVER: f32 = 4.0;
+// W298's placement: a spawn only where the cover is under this. Half the removal's, so a spawn can
+// never push a tile over it and the two never trade the same surfel back and forth (flicker).
+const SURFEL_SPAWN_COVER: f32 = 2.0;
+// Cosine floor of the grazing widening, about 87 degrees.
+const SURFEL_GRAZE_MIN: f32 = 0.05;
+const SURFEL_REMOVE_CHANCE: f32 = 0.25;
 // Spawns expected per world cell a frame however near the camera, where many subtiles share a cell.
 const SURFEL_SPAWN_PER_CELL: f32 = 3.0;
-// How far off its plane a surfel still lights a point, as a fraction of its radius: the anti-leak
-// across a corner.
-const SURFEL_PLANE_SCALE: f32 = 0.7;
+// A surfel lights a pixel like a decal (#2185): only within `tune.z` metres of its plane, widened by
+// this many pixel footprints of depth imprecision and never past the old fraction of its radius.
+const SURFEL_SLAB_PIXELS: f32 = 4.0;
+const SURFEL_SLAB_MAX: f32 = 0.7;
+// The decal's facing floor near the camera; broad levels drop it, their pixel normals are noise.
+const SURFEL_FACING_MIN: f32 = 0.3;
 const SURFEL_SUBTILE: u32 = 8u;
 // What a consistent history keeps of the fresh gather a frame, and how fast a disagreeing one gives
 // way to it, as Wicked's coverage pass.
@@ -61,10 +74,16 @@ fn accumulate(fresh: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 struct Gather {
     light: vec3<f32>,
     weight: f32,
-    // The spawn's measure: radial falloff times facing, summed.
+    // The spawn's and removal's measure, as W298's coverage: smoothstep(facing · linear falloff),
+    // summed; and the surfel adding most to it.
     cover: f32,
-    // Squared distance to the nearest surfel facing the same way.
+    top: u32,
+    top_cover: f32,
+    // Squared distance to the nearest surfel facing the same way; the debug view draws it as a disc
+    // of its own light, sized to its spawn gap so neighbours do not overlap.
     nearest: f32,
+    near_light: vec3<f32>,
+    near_gap: f32,
     // The debug view's colour, weighted like the light.
     tint: vec3<f32>,
     // The albedo the surfels learnt, weighted like the light, and the weight of those that did.
@@ -82,8 +101,13 @@ fn surfel_color(slot: u32) -> vec3<f32> {
 
 // The surfels of `world`'s level and the two either side, as Wicked's gather.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let base = level_of(world);
+    // A grazing pixel's depth error along the normal grows as the view flattens onto it.
+    let toward = surfels.eye.xyz - world;
+    let graze = max(abs(dot(normalize(toward), n)), SURFEL_GRAZE_MIN);
+    let footprint = surfels.eye.w * length(toward) / graze;
+    let slab = surfels.tune.z + footprint * SURFEL_SLAB_PIXELS;
     let lo = select(0u, base - 1u, base > 0u);
     let hi = min(base + 1u, SURFEL_LEVELS - 1u);
     for (var level = lo; level <= hi; level = level + 1u) {
@@ -102,30 +126,42 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             let m = surfel_meta[slot];
             let sn = oct_unpack(m.x);
             let facing = dot(n, sn);
-            // Off its plane it is another surface's surfel: it neither counts as a neighbour here
+            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
+            // Off its slab it is another surface's surfel: it neither counts as a neighbour here
             // nor is seen from here.
-            let plane = saturate(1.0 - abs(dot(d, sn)) / (s.w * SURFEL_PLANE_SCALE));
-            if !(facing > 0.0) || !(plane > 0.0) {
+            let plane = saturate(1.0 - abs(dot(d, sn)) / min(slab, s.w * SURFEL_SLAB_MAX));
+            if !(facing > SURFEL_FACING_MIN * (1.0 - broad)) || !(plane > 0.0) {
                 continue;
             }
             if mark {
                 surfel_meta[slot].z = surfels.life.x;
             }
+            // webgiya's radial occlusion: what the surfel's rays found nearer than here is a wall.
+            // A surfel walled off from here does not cover it either, or the hole never spawns one.
+            let dist = sqrt(d2);
+            var seen = 1.0;
+            if dist > 1e-4 {
+                seen = radial_visibility(slot, d / dist, sn, dist, true);
+            }
+            if !(seen > 0.0) {
+                continue;
+            }
             var falloff = 1.0 - d2 / r2;
             falloff = falloff * falloff;
-            g.cover = g.cover + facing * falloff;
-            if facing > 0.5 {
-                g.nearest = min(g.nearest, d2);
+            let covers = smoothstep(0.0, 1.0, saturate(facing) * saturate(1.0 - dist / s.w));
+            g.cover = g.cover + covers;
+            if covers > g.top_cover {
+                g.top_cover = covers;
+                g.top = slot;
+            }
+            if facing > 0.5 && d2 < g.nearest {
+                g.nearest = d2;
+                g.near_light = surfel_irradiance(slot, sn);
+                g.near_gap = s.w * spacing(level_of_radius(s.w));
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
-            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
             let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
-            var w = spatial * fade;
-            // webgiya's radial occlusion: what the surfel's rays found nearer than here is a wall.
-            let dist = sqrt(d2);
-            if w > 0.0 && dist > 1e-4 {
-                w = w * radial_visibility(slot, d / dist, sn, dist, true);
-            }
+            let w = spatial * fade * seen;
             if w > 0.0 {
                 g.light = g.light + w * surfel_irradiance(slot, n);
                 g.weight = g.weight + w;
@@ -141,6 +177,8 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
 }
 
 var<workgroup> spawn_key: array<atomic<u32>, 4>;
+// The tile's least covered pixel: f16 coverage over the lane.
+var<workgroup> crowd_key: atomic<u32>;
 // The tile's covered light, summed down to [0], for the pixels no surfel reaches yet (#2168).
 var<workgroup> tile_lit: array<vec4<f32>, 256>;
 
@@ -153,13 +191,16 @@ fn gi_cover(
     if lane < 4u {
         atomicStore(&spawn_key[lane], SURFEL_NO_KEY);
     }
+    if lane == 0u {
+        atomicStore(&crowd_key, SURFEL_NO_KEY);
+    }
     workgroupBarrier();
     let pixel = id.xy;
     let subtile = (local.y / SURFEL_SUBTILE) * 2u + local.x / SURFEL_SUBTILE;
     var key = SURFEL_NO_KEY;
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
-    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 1e30, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+    var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     var level = 0u;
     let inside = all(pixel < surfels.size.xy);
     var reached = false;
@@ -173,6 +214,8 @@ fn gi_cover(
             world = world_at(pixel, depth);
             n = depth_normal(pixel, world);
             g = gather(world, n, true);
+            // Uncovered pixels count too: a tile with a hole is not over-covered.
+            atomicMin(&crowd_key, ((pack2x16float(vec2<f32>(g.cover, 0.0)) & 0xffffu) << 16u) | lane);
             if g.weight > 0.0 {
                 let light = accumulate(g.light / g.weight, world);
                 // Any reach is trusted: a newborn starts from its neighbours' light or the sky's, so
@@ -200,6 +243,11 @@ fn gi_cover(
         workgroupBarrier();
     }
     let tile = tile_lit[0];
+    let crowd = atomicLoad(&crowd_key);
+    if crowd != SURFEL_NO_KEY && (crowd & 0xffffu) == lane && g.cover > SURFEL_REMOVE_COVER
+        && hash01(lane ^ (surfels.life.x * 2246822519u) ^ (id.x * 3266489917u)) < SURFEL_REMOVE_CHANCE {
+        surfel_meta[g.top].y = surfel_meta[g.top].y | SURFEL_CROWDED;
+    }
     // Uncovered floor takes its tile's light: the sky is far brighter than a shadow, so falling
     // back to it painted a bright trail wherever the camera revealed ground (#2168).
     if reached && out.a == 0.0 && tile.w > 0.0 {
@@ -214,9 +262,9 @@ fn gi_cover(
     if key == SURFEL_NO_KEY || key != atomicLoad(&spawn_key[subtile]) {
         return;
     }
-    let radius = cell_size(level);
+    let radius = surfel_radius(world);
     let gap = radius * spacing(level);
-    if g.nearest < gap * gap {
+    if g.nearest < gap * gap || !(g.cover < SURFEL_SPAWN_COVER) {
         return;
     }
     let span = f32(SURFEL_SUBTILE) * surfels.eye.w * distance(world, surfels.eye.xyz);

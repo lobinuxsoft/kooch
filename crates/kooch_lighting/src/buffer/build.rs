@@ -242,7 +242,7 @@ impl GpuLights {
         let dummy_page_atlas = create_dummy_page_atlas(device, wgpu::TextureFormat::Depth32Float);
         let dummy_page_glass = create_dummy_page_atlas(device, wgpu::TextureFormat::R8Unorm);
         let dummy_gi = create_dummy(device, "inti_dummy_gi", wgpu::TextureFormat::Rgba16Float);
-        let dummy_ao = create_dummy(device, "inti_dummy_ao", wgpu::TextureFormat::R16Float);
+        let dummy_ao = create_dummy(device, "inti_dummy_ao", wgpu::TextureFormat::Rgba16Float);
         let clusters = GpuClusters::new(device);
         let bind_group = create_bind_group(
             device,
