@@ -1,4 +1,4 @@
-//! The surfel passes, after Wicked Engine's surfel GI: reset, update, the world grid's binning, the
+//! The surfel passes, after Wicked Engine's surfel GI: reset, update, the froxel binning, the
 //! per-pixel gather and spawn (#2149, #2150), the rays (#2151), and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
@@ -14,6 +14,8 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_far_common.wgsl"),
+    include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
@@ -29,6 +31,8 @@ const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_far_common.wgsl"),
+    include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
@@ -113,6 +117,8 @@ pub struct SurfelView<'a> {
     pub terrain: Option<&'a crate::meshlet::TerrainField>,
     /// The terrain's SDF cascades, which every provider marches off screen (#2158).
     pub field: Option<&'a super::GiField>,
+    /// The far layer, which lights the terrain past the surfels (#2153).
+    pub far: Option<&'a super::GiFar>,
     /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
     pub pages: Option<SurfelPages<'a>>,
     /// The atmosphere's sky radiance in `SurfelFrame::sky`'s layout, when one drew last frame.
@@ -231,6 +237,7 @@ impl SurfelPass {
         pool.fresh = false;
         pool.world = Some(view.world);
         pool.pixels = pixels;
+        pool.fit_grid(device, view.render_size, pixels);
         // Last frame's next list is this frame's alive list.
         pool.flip = !pool.flip;
         let (now, next) = if pool.flip {
@@ -260,7 +267,7 @@ impl SurfelPass {
                 last_clip: last.0.to_cols_array_2d(),
                 last_eye: [last.1.x, last.1.y, last.1.z, 0.0],
                 eye: [view.eye.x, view.eye.y, view.eye.z, pixel],
-                size: [view.render_size.0, view.render_size.1, pool.table, capacity],
+                size: [view.render_size.0, view.render_size.1, pool.cells, capacity],
                 life: [view.frame, pool.items(), now, next],
                 tune: [
                     pixels,
@@ -318,7 +325,7 @@ impl SurfelPass {
         // resize, and a bind group kept across one reads the dropped texture.
         let bound = bind(device, &self.layout, pool, view, &self.blank);
         let slots = capacity.div_ceil(GROUP);
-        let cells = pool.cells().div_ceil(GROUP);
+        let cells = pool.cells.div_ceil(GROUP);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("gi: surfels"),

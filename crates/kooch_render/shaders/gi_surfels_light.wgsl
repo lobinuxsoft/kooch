@@ -127,9 +127,12 @@ fn sh_unpack(v: vec2<u32>) -> vec4<f32> {
 // Whether a lower slot facing the same way already sits within the thinning gap: the surplus of a
 // camera backing away, recycled a little each frame by `gi_update`.
 fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
-    let level = level_of_radius(p.w);
-    let gap = p.w * spacing(level) * SURFEL_THIN_HYSTERESIS;
-    let k = cell_index(cell_of(p.xyz, level), level);
+    let f = froxels_of(p);
+    if any(f.lo > f.hi) {
+        return false;
+    }
+    let gap = p.w * spacing(p.w) * SURFEL_THIN_HYSTERESIS;
+    let k = froxel_of(p.xyz);
     let first = cell_first(k);
     let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
     for (var i = first; i < last; i = i + 1u) {

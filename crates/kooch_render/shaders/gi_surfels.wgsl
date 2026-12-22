@@ -1,8 +1,8 @@
 // gi_surfels.wgsl — the GIBS surfel pool (#2149), after Wicked Engine's surfel GI (MIT,
-// github.com/turanszkij/WickedEngine, shaders/surfel_*.hlsl). Surfels live in a world-space grid
-// of cascaded levels, each level's cell as wide as its surfels' radius and hashed so the world has
-// no edge. Alive and dead slots are index lists under atomics: nothing links one slot to another
-// (#2114, #2130).
+// github.com/turanszkij/WickedEngine, shaders/surfel_*.hlsl). Surfels are listed in the camera's
+// froxels, rebuilt every frame: a surfel keeps its size on screen and a froxel grows with depth,
+// so each touches a bounded few. Alive and dead slots are index lists under atomics: nothing links
+// one slot to another (#2114, #2130).
 
 struct SurfelFrame {
     clip_from_world: mat4x4<f32>,
@@ -12,7 +12,7 @@ struct SurfelFrame {
     last_eye: vec4<f32>,
     // xyz the eye, w the world size of one pixel one metre away.
     eye: vec4<f32>,
-    // xy the render size, z the hash table's cells a level, w the capacity.
+    // xy the render size, z the froxels, w the capacity.
     size: vec4<u32>,
     // x the frame, y the cell lists' capacity, z this frame's alive list, w the next frame's.
     life: vec4<u32>,
@@ -56,11 +56,20 @@ struct SurfelInstance {
 const SURFEL_GROUP: u32 = 64u;
 // `TRI_ID_BITS` in vbuf64.rs.
 const SURFEL_TRI_BITS: u32 = 7u;
-// Sixteen reach 1.6 km: at ten the 25.6 m cap bit at ~100 m and a far field needed ~400× its surfels.
+// Radius doublings past the smallest surfel: the radius cap, and the scale the spacing grows over.
 const SURFEL_LEVELS: u32 = 16u;
-// Level 0's cell and radius in metres; each level doubles it.
+// The smallest radius in metres.
 const SURFEL_MIN_RADIUS: f32 = 0.05;
-// A cell stops spawning at this many surfels; a gather reads at most twice it.
+// Depth slices of the froxel grid, from `SURFEL_NEAR` metres, each as deep as a froxel is wide.
+// Mirrors `SLICES` in pool.rs.
+const SURFEL_SLICES: u32 = 128u;
+const SURFEL_NEAR: f32 = 0.05;
+// A froxel's side in pixels never drops under this, or a tiny radius makes millions of cells.
+// Mirrors `FROXEL_MIN` in pool.rs.
+const SURFEL_FROXEL_MIN: f32 = 16.0;
+// A surfel is listed in at most this many froxels either side of its centre, per axis.
+const SURFEL_SPAN: i32 = 4;
+// A froxel stops spawning at this many surfels; a gather reads at most twice it.
 const SURFEL_CELL_LIMIT: u32 = 256u;
 const SURFEL_NO_KEY: u32 = 0xffffffffu;
 // Set on `surfel_meta.y` when a lower slot already sits where this one does.
@@ -147,7 +156,7 @@ fn capacity() -> u32 {
 }
 
 fn cell_total() -> u32 {
-    return SURFEL_LEVELS * surfels.size.z;
+    return surfels.size.z;
 }
 
 fn dead_base() -> u32 {
@@ -194,18 +203,69 @@ fn cell_size(level: u32) -> f32 {
     return SURFEL_MIN_RADIUS * f32(1u << level);
 }
 
-fn cell_of(p: vec3<f32>, level: u32) -> vec3<i32> {
-    return vec3<i32>(floor(p / cell_size(level)));
+// Two surfel radii on screen: a surfel spans about two froxels a side.
+fn froxel_side() -> f32 {
+    return max(2.0 * surfels.tune.x, SURFEL_FROXEL_MIN);
 }
 
-fn cell_index(c: vec3<i32>, level: u32) -> u32 {
-    let u = bitcast<vec3<u32>>(c);
-    let h = (u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u);
-    return level * surfels.size.z + h % surfels.size.z;
+fn froxel_dims() -> vec3<i32> {
+    let xy = vec2<i32>(ceil(vec2<f32>(surfels.size.xy) / froxel_side()));
+    return vec3<i32>(xy, i32(SURFEL_SLICES));
+}
+
+// The slice of a view depth: each slice is as deep as a froxel is wide there.
+fn slice_of(depth: f32) -> i32 {
+    let ratio = log(1.0 + froxel_side() * surfels.eye.w);
+    let slice = floor(log(max(depth, SURFEL_NEAR) / SURFEL_NEAR) / ratio);
+    return i32(clamp(slice, 0.0, f32(SURFEL_SLICES - 1u)));
+}
+
+fn froxel_index(c: vec3<i32>) -> u32 {
+    let dims = froxel_dims();
+    let k = (u32(c.y) * u32(dims.x) + u32(c.x)) * SURFEL_SLICES + u32(c.z);
+    return min(k, max(cell_total(), 1u) - 1u);
 }
 
 fn cell_first(k: u32) -> u32 {
     return atomicLoad(&grid[cell_total() + k]);
+}
+
+// `world` in render pixels, z its view depth; the pixel is clamped so a point far off screen stays
+// in integer range.
+fn froxel_pixel(world: vec3<f32>) -> vec3<f32> {
+    let clip = surfels.clip_from_world * vec4<f32>(world, 1.0);
+    let w = max(clip.w, SURFEL_NEAR);
+    let uv = clip.xy / w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    let pixel = clamp(uv * vec2<f32>(surfels.size.xy), vec2<f32>(-1e6), vec2<f32>(1e6));
+    return vec3<f32>(pixel, clip.w);
+}
+
+// The froxel a point falls in, clamped onto the grid.
+fn froxel_of(world: vec3<f32>) -> u32 {
+    let at = froxel_pixel(world);
+    let xy = clamp(vec2<i32>(floor(at.xy / froxel_side())), vec2<i32>(0), froxel_dims().xy - 1);
+    return froxel_index(vec3<i32>(xy, slice_of(at.z)));
+}
+
+struct Froxels {
+    lo: vec3<i32>,
+    hi: vec3<i32>,
+}
+
+// The froxels a surfel's sphere overlaps, none (`lo` past `hi`) behind the eye or off screen.
+fn froxels_of(p: vec4<f32>) -> Froxels {
+    let at = froxel_pixel(p.xyz);
+    if !(at.z + p.w > SURFEL_NEAR) {
+        return Froxels(vec3<i32>(1), vec3<i32>(0));
+    }
+    let side = froxel_side();
+    let reach = p.w / (surfels.eye.w * max(at.z, SURFEL_NEAR));
+    let centre = vec3<i32>(vec2<i32>(floor(at.xy / side)), slice_of(at.z));
+    var lo = vec3<i32>(vec2<i32>(floor((at.xy - reach) / side)), slice_of(at.z - p.w));
+    var hi = vec3<i32>(vec2<i32>(floor((at.xy + reach) / side)), slice_of(at.z + p.w));
+    lo = max(lo, max(centre - vec3<i32>(SURFEL_SPAN), vec3<i32>(0)));
+    hi = min(hi, min(centre + vec3<i32>(SURFEL_SPAN), froxel_dims() - 1));
+    return Froxels(lo, hi);
 }
 
 // The radius that keeps exactly `tune.x` pixels on screen at `p`, unquantised (#2185, W298
@@ -217,44 +277,29 @@ fn surfel_radius(p: vec3<f32>) -> f32 {
     return clamp(want, SURFEL_MIN_RADIUS, cell_size(SURFEL_LEVELS - 1u));
 }
 
-// The cascade level, unfloored, of the radius at `p`. Levels are only the grid's cell sizes now.
+// The radius at `p` in doublings of the smallest, unfloored.
 fn level_continuous(p: vec3<f32>) -> f32 {
     let dist = distance(p, surfels.eye.xyz);
     let want = surfels.tune.x * surfels.eye.w * dist;
     return log2(max(want / SURFEL_MIN_RADIUS, 1.0));
 }
 
-// Past here a surfel would need more than twice the top level's radius to cover its pixels: no
-// count of them covers the view, so the far layer lights it (#2153) and none spawn (#2158).
+fn radius_level(radius: f32) -> f32 {
+    return log2(max(radius / SURFEL_MIN_RADIUS, 1.0));
+}
+
+// Past here a surfel would need more than twice the top radius to cover its pixels, or the far
+// layer lights the ground instead (#2153): none spawn (#2158) and those there go.
 fn beyond_reach(p: vec3<f32>) -> bool {
-    return level_continuous(p) >= f32(SURFEL_LEVELS);
+    return level_continuous(p) >= f32(SURFEL_LEVELS) || far_takes(p);
 }
 
-fn level_of(p: vec3<f32>) -> u32 {
-    return u32(clamp(floor(level_continuous(p)), 0.0, f32(SURFEL_LEVELS - 1u)));
-}
-
-// The finest level whose cell holds the radius: binning walks only the 27 cells around the centre.
-fn level_of_radius(radius: f32) -> u32 {
-    let level = ceil(log2(max(radius / SURFEL_MIN_RADIUS, 1.0)) - 1e-4);
-    return u32(clamp(level, 0.0, f32(SURFEL_LEVELS - 1u)));
-}
-
-// The gap a spawn needs to its nearest neighbour, as a fraction of the radius: dense near, sparse far.
-fn spacing(level: u32) -> f32 {
+// The gap a spawn needs to its nearest neighbour, as a fraction of the radius: dense near, sparse
+// far, growing smoothly so no distance shows a step.
+fn spacing(radius: f32) -> f32 {
     let near = surfels.tune.w;
-    return mix(near, min(near + 0.3, 1.0), f32(level) / f32(SURFEL_LEVELS - 1u));
-}
-
-fn cell_touches(p: vec4<f32>, c: vec3<i32>, level: u32) -> bool {
-    let size = cell_size(level);
-    let lo = vec3<f32>(c) * size;
-    let closest = clamp(p.xyz, lo, lo + vec3<f32>(size));
-    return distance(closest, p.xyz) < p.w;
-}
-
-fn neighbour(centre: vec3<i32>, i: i32) -> vec3<i32> {
-    return centre + vec3<i32>(i % 3 - 1, (i / 3) % 3 - 1, i / 9 - 1);
+    let t = saturate(radius_level(radius) / f32(SURFEL_LEVELS - 1u));
+    return mix(near, min(near + 0.3, 1.0), t);
 }
 
 fn inverse3(m: mat3x3<f32>) -> mat3x3<f32> {
@@ -429,16 +474,16 @@ fn gi_update(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     p.w = surfel_radius(p.xyz);
-    let level = level_of_radius(p.w);
     place[slot] = p;
     surfel_meta[slot].x = m.x;
     let at = u32(atomicAdd(&state[STATE_NEXT], 1));
     lists[surfels.life.w + at] = slot;
-    let centre = cell_of(p.xyz, level);
-    for (var i = 0; i < 27; i = i + 1) {
-        let c = neighbour(centre, i);
-        if cell_touches(p, c, level) {
-            atomicAdd(&grid[cell_index(c, level)], 1u);
+    let f = froxels_of(p);
+    for (var z = f.lo.z; z <= f.hi.z; z = z + 1) {
+        for (var y = f.lo.y; y <= f.hi.y; y = y + 1) {
+            for (var x = f.lo.x; x <= f.hi.x; x = x + 1) {
+                atomicAdd(&grid[froxel_index(vec3<i32>(x, y, z))], 1u);
+            }
         }
     }
 }
@@ -467,17 +512,18 @@ fn gi_bin(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let slot = lists[surfels.life.w + id.x];
     let p = place[slot];
-    let level = level_of_radius(p.w);
-    let centre = cell_of(p.xyz, level);
-    for (var i = 0; i < 27; i = i + 1) {
-        let c = neighbour(centre, i);
-        if cell_touches(p, c, level) {
-            let k = cell_index(c, level);
-            let at = cell_first(k) + atomicAdd(&grid[k], 1u);
-            if at < surfels.life.y {
-                items[at] = slot;
-            } else {
-                atomicAdd(&state[STATE_DROPPED], 1);
+    // The same froxels `gi_update` counted it in: the camera and the radius are this frame's.
+    let f = froxels_of(p);
+    for (var z = f.lo.z; z <= f.hi.z; z = z + 1) {
+        for (var y = f.lo.y; y <= f.hi.y; y = y + 1) {
+            for (var x = f.lo.x; x <= f.hi.x; x = x + 1) {
+                let k = froxel_index(vec3<i32>(x, y, z));
+                let at = cell_first(k) + atomicAdd(&grid[k], 1u);
+                if at < surfels.life.y {
+                    items[at] = slot;
+                } else {
+                    atomicAdd(&state[STATE_DROPPED], 1);
+                }
             }
         }
     }

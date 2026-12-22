@@ -117,6 +117,8 @@ pub struct MeshletRenderStage {
     pub(super) page_marker: Option<crate::shadow::pages::mark::PageMarker>,
     /// The GI surfel passes (#2149), built the first frame the debug view asks for them.
     pub(super) surfel_pass: Option<crate::gi::SurfelPass>,
+    /// The far layer's light (#2153), built once a planet feeds it.
+    pub(super) far_pass: Option<crate::gi::FarPass>,
     /// Each camera's surfels. Empty while nothing reads them.
     pub(super) surfel_pools: slotmap::SecondaryMap<ViewId, crate::gi::SurfelPool>,
     /// The short-range occlusion pass (#2162), built the first frame it is enabled.

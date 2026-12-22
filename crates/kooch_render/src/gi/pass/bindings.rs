@@ -11,6 +11,8 @@ pub(super) struct Blank {
     atlas: wgpu::TextureView,
     /// Bound for the shadow pages while a camera has none.
     pages: wgpu::TextureView,
+    /// Bound for the far layer's light while no planet feeds it; the zeroed uniform counts none.
+    far: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
 
@@ -66,10 +68,30 @@ impl Blank {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             });
+        let far = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("gi_surfels_blank_far"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::gi::FAR_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
         Self {
             buffer,
             atlas,
             pages,
+            far,
             sampler,
         }
     }
@@ -163,6 +185,15 @@ pub(super) fn bind(
         wgpu::BindGroupEntry {
             binding: 35,
             resource: wgpu::BindingResource::TextureView(pages.map_or(&blank.pages, |p| p.atlas)),
+        },
+    ]);
+    entries.extend([
+        buffer(36, view.far.map_or(&blank.buffer, |f| f.uniform())),
+        wgpu::BindGroupEntry {
+            binding: 37,
+            resource: wgpu::BindingResource::TextureView(
+                view.far.map_or(&blank.far, |f| f.light()),
+            ),
         },
     ]);
     for (i, binding) in (25..29).enumerate() {
@@ -353,6 +384,29 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        },
+    ]);
+    // The far layer (#2153).
+    entries.extend([
+        wgpu::BindGroupLayoutEntry {
+            binding: 36,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 37,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2Array,
                 multisampled: false,
             },

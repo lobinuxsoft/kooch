@@ -1741,12 +1741,14 @@ discs that cache the light arriving at them. With `gi_enabled` on, the ambient's
 from them instead of the flat sky; specular keeps the sky. Off, the pool runs only under its two
 debug views.
 
-Surfels live in a **world-space grid of 16 cascaded levels**: level 0's cells are 5 cm and each level
-doubles, to 1.6 km. A surfel's radius is **continuous** (#2185, as W298's SurfelGI): recomputed every frame from
-its distance so it keeps exactly `gi_surfel_pixels` on screen at any distance; their count follows the
-screen, not the distance. The levels are only the grid's cell sizes: a surfel is binned at the finest
-level whose cell holds its radius, so it never jumps a power of two in size. Cells are hashed, so the
-world has no edge.
+A surfel's radius is **continuous** (#2185, as W298's SurfelGI): recomputed every frame from its
+distance so it keeps exactly `gi_surfel_pixels` on screen, from 5 cm up to a cap of 16 doublings;
+their count follows the screen, not the distance. Surfels are listed in the **camera's froxels**,
+rebuilt every frame: a froxel is two surfel radii on screen a side (16 px at least) and its depth
+slice as deep as it is wide, 128 slices from 5 cm. A surfel keeps its size on screen and a froxel
+grows with depth, so each surfel touches a bounded few (at most 4 either side per axis) and a pixel
+reads only its own froxel: no levels, no hash collisions, and no world-aligned cell faces to show
+as straight seams in the cover. A surfel off screen is in no froxel; it sleeps until seen again.
 
 Every frame, all in compute; steps 1–3 between the raster and the shading, step 4 after it:
 
@@ -1757,22 +1759,23 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    coming closer opens gaps the spawn fills; one backing away crowds them and the thinning recycles
    the surplus) or is recycled: long unseen once the pool passes 75% of its target, any surfel
    past the target, a redundant one 10% a frame, and, as W298's removal, the surfel adding most to a
-   16×16 tile whose least covered pixel still sums a coverage over 4 (a 25% chance a frame): a camera
-   backing away otherwise left a crowd behind with a visible edge. A spawn needs a coverage under 2
-   (W298's placement), half the removal's, so the two never trade the same surfel back and forth;
-   a surfel walled off from a pixel by its own rays neither lights nor covers it, so a contact
-   corner spawns its own instead of staying a hole. Survivors go to the next frame's alive list and
-   count themselves into every cell they touch; the recycled go on the dead stack.
+   16×16 tile whose least covered pixel still sums a coverage over 4 (step 3): a camera backing
+   away otherwise left a crowd behind with a visible edge. Survivors go to the next frame's alive
+   list and count themselves into every froxel they touch; the recycled go on the dead stack.
 2. **Binning** — counts become offsets and each survivor writes itself into its cells' lists. They
    are rebuilt from scratch every frame, so no list points at a slot another surfel has taken.
-3. **Gather and spawn** — each pixel reads the cells at its level and the two either side, and blends
+3. **Gather and spawn** — each pixel reads its froxel, and blends
    every surfel whose disc reaches it, by distance, facing and distance off its plane. A surfel
    lights a pixel **like a decal** (#2185): only within a thin slab along its normal,
    `gi_surfel_slab` metres (0.12) plus four pixel footprints of depth imprecision, never past 0.7 of
    its radius, and only where the pixel faces it by more than 0.3 (the far, broad levels drop that
    floor). A slab tied to the radius was metres thick on big far surfels and lit through gaps and
-   thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. One pixel in each 8×8 asks for a surfel and gets
-   one only if its nearest neighbour is farther than `gi_surfel_spacing` radii (wider far away). The
+   thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. The spawn is
+   W298 SurfelGI's `SurfelGenerationPass`, transpiled: the coverage sums smoothstep(facing × linear
+   falloff) over every surfel facing the pixel within its radius (the slab, the facing floor and the
+   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile's
+   least covered pixel spawns a surfel at a coverage of 2 or less and marks its top surfel for
+   removal over 4, either with a chance of 0.3 × its depth (near pixels less often). The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
@@ -1833,6 +1836,23 @@ coloured by what the surfels near it learnt. Up to 48 steps a ray, within `gi_ha
 past the outermost cascade a ray sees the sky. With `gi_ray_provider` on *Terrain field only*, or
 without hardware rays, the field is all a ray sees: meshes neither bounce nor shadow the GI.
 
+**Far layer (#2153).** Past `gi_far_from` metres (100 by default, where the near surfels end; 0 turns it off) no surfel lives
+on a planet's ground: the far layer lights it, with no rays. It is a camera-centred 2D clipmap over
+the nearest planet's surface, four levels of 128² texels, each four times as wide as the one inside
+it, the finest `gi_far_reach` metres across (2048 by default, 16 m texels). Texels sit on a gnomonic projection
+onto the tangent plane at an anchor that moves only when the camera travels about 20° round the
+planet; a flat planet uses its own XZ plane. The terrain fills each texel's ground height by
+sphere-tracing its distance down from above its highest stamp, only the strip the camera moved into
+plus one refresh slice a frame. The GI then lights one level a frame, as Stewart's horizon maps:
+from each texel it marches eight azimuths over the heights, 16 steps each growing ×1.42, and keeps
+the horizon. The sky it sees is one minus the cosine-weighted ground, and the ground that rises into
+view gives back the sun it caught last frame times `gi_far_albedo` (0.3): a one-bounce term with no
+rays. Its own sunlight is the sun's elevation against the horizon interpolated at the sun's azimuth.
+The surfels' gather composes it: the sky's radiance times the visibility plus the sun's colour times
+the bounce, crossfaded in over the last quarter before `gi_far_from`, and it is also what a pixel
+no surfel reaches falls back to when its whole tile is uncovered, and what seeds a lone newborn.
+Two levels blend over their last 8 texels. It holds 1.25 MiB.
+
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
 terrain, bounces the albedo its nearby surfels learnt, so a textured or layered material bounces the
@@ -1842,7 +1862,7 @@ in. The fragment shading path writes none, and falls back the same way.
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre, magenta where none reaches yet and grey past the surfels' reach: where a
 surfel would need more than twice the top level's 1.6 km radius to cover its pixels, as a planet seen
-from orbit, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
+from orbit, or past `gi_far_from` on a planet, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
 receives before the blur, magenta where it falls back to the sky. A pixel no surfel reaches takes
 the mean light of the covered pixels in its 16×16 tile, and a surfel born there starts from it; only
 a tile with none falls back to the sky, which in a shadow is far brighter (#2168). In both, the bar across the top is

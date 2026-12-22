@@ -93,6 +93,20 @@ impl MeshletRenderStage {
             .get::<crate::meshlet::GpuMeshes>()
             .and_then(|m| m.field().cloned());
         let field = resources.get::<crate::gi::GiField>();
+        let far = resources.get::<crate::gi::GiFar>();
+        let sun = self.light_frame.as_ref().and_then(|(_, f)| sun_of(f));
+        if let Some(far) = far.as_deref() {
+            self.far_pass
+                .get_or_insert_with(|| crate::gi::FarPass::new(device))
+                .record(
+                    device,
+                    queue,
+                    encoder,
+                    far,
+                    sun.map(|(d, _)| d),
+                    settings.far_albedo,
+                );
+        }
         // What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
         let pages = match (&self.page_raster, &self.page_marker) {
             (Some(raster), Some(marker)) if super::pages::page_settings(resources).enabled => {
@@ -148,7 +162,7 @@ impl MeshletRenderStage {
                     .copied()
                     .unwrap_or_default(),
                 exposure,
-                sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
+                sun,
                 body: resources.get::<kooch_lighting::Bodies>().and_then(|b| {
                     b.nearest(kooch_ecs::hierarchy::WorldOrigin::get(resources).cell, eye)
                 }),
@@ -156,6 +170,7 @@ impl MeshletRenderStage {
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),
                 field: field.as_deref(),
+                far: far.as_deref(),
                 pages,
                 sky: sky.as_ref(),
             },

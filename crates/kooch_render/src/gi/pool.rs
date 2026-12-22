@@ -1,18 +1,20 @@
 //! The surfel pool's buffers, one set per camera.
 
-/// Cell list entries per surfel: as wide as its cell, a surfel touches up to 27 and ~10 on average.
+/// Froxel list entries per surfel: two froxels a side and one or two slices deep, ~8 on average.
 const ITEMS_PER_SURFEL: u64 = 16;
-/// Levels of the cascaded grid, as `SURFEL_LEVELS` in `gi_surfels.wgsl`.
-const LEVELS: u64 = 16;
+/// The froxel grid's depth slices and smallest side in pixels, as `SURFEL_SLICES` and
+/// `SURFEL_FROXEL_MIN` in `gi_surfels.wgsl`.
+const SLICES: u32 = 128;
+const FROXEL_MIN: f32 = 16.0;
 /// What the shading's ambient reads (#2150).
 pub(super) const IRRADIANCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// One camera's surfels, as parallel arrays indexed by slot, the world grid's cell lists, and the
+/// One camera's surfels, as parallel arrays indexed by slot, the froxel grid's lists, and the
 /// irradiance it resolves for the shading.
 pub struct SurfelPool {
     pub(super) capacity: u32,
-    /// Hash table cells a grid level.
-    pub(super) table: u32,
+    /// Froxels in the grid, sized by the render size and the surfels' radius in pixels.
+    pub(super) cells: u32,
     /// Which half of `lists` is this frame's alive list; flips every frame.
     pub(super) flip: bool,
     /// Whether the next frame starts from an empty pool.
@@ -64,9 +66,18 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
     })
 }
 
-/// A quarter of the capacity a level, as a power of two the hash folds into.
-fn table_of(capacity: u32) -> u32 {
-    (capacity / 4).next_power_of_two().clamp(4_096, 1 << 18)
+/// The froxels a render size holds at two surfel radii a side, as `froxel_dims` in the shader.
+fn froxels_of(size: (u32, u32), pixels: f32) -> u32 {
+    let side = (2.0 * pixels).max(FROXEL_MIN);
+    let across = |n: u32| (n.max(1) as f32 / side).ceil() as u32;
+    across(size.0)
+        .saturating_mul(across(size.1))
+        .saturating_mul(SLICES)
+}
+
+fn grid_buffer(device: &wgpu::Device, cells: u32) -> wgpu::Buffer {
+    // Each froxel's count, then its first item.
+    storage(device, "gi_surfel_grid", u64::from(cells) * 2 * 4)
 }
 
 fn irradiance_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
@@ -101,10 +112,10 @@ fn hop_buffer(device: &wgpu::Device, stride: i32) -> wgpu::Buffer {
 impl SurfelPool {
     pub(super) fn new(device: &wgpu::Device, capacity: u32, size: (u32, u32)) -> Self {
         let slots = u64::from(capacity);
-        let table = table_of(capacity);
+        let cells = froxels_of(size, FROXEL_MIN / 2.0);
         Self {
             capacity,
-            table,
+            cells,
             flip: false,
             fresh: true,
             world: None,
@@ -124,7 +135,7 @@ impl SurfelPool {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
-            grid: storage(device, "gi_surfel_grid", LEVELS * u64::from(table) * 2 * 4),
+            grid: grid_buffer(device, cells),
             items: storage(device, "gi_surfel_items", slots * ITEMS_PER_SURFEL * 4),
             sh: storage(device, "gi_surfel_sh", slots * 24),
             anchor: storage(device, "gi_surfel_anchor", slots * 32),
@@ -149,9 +160,14 @@ impl SurfelPool {
         u32::try_from(u64::from(self.capacity) * ITEMS_PER_SURFEL).unwrap_or(u32::MAX)
     }
 
-    /// Cells in the grid, all levels.
-    pub(super) fn cells(&self) -> u32 {
-        u32::try_from(LEVELS).unwrap_or(1) * self.table
+    /// Regrows the froxel grid when the render size or the radius changes its cell count: the grid
+    /// is rebuilt every frame, so nothing in it is lost.
+    pub(super) fn fit_grid(&mut self, device: &wgpu::Device, size: (u32, u32), pixels: f32) {
+        let cells = froxels_of(size, pixels);
+        if cells != self.cells {
+            self.cells = cells;
+            self.grid = grid_buffer(device, cells);
+        }
     }
 
     /// A new render size needs a new irradiance target; the surfels are kept.

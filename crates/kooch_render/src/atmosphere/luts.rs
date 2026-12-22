@@ -130,40 +130,45 @@ impl PlanetLuts {
 
 impl AtmosphereLuts {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, settings: AtmosphereSettings) -> Self {
+        let texture = |view_dimension| wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: LUT_FORMAT,
+            view_dimension,
+        };
+        let flat = texture(wgpu::TextureViewDimension::D2);
+        // Each pass names its output: a `const` is copied at every use, so its address identifies nothing.
         let passes = [
             (
                 TRANSMITTANCE,
                 TRANSMITTANCE_READS,
+                flat,
                 "atmosphere_transmittance",
             ),
             (
                 MULTISCATTERING,
                 MULTISCATTERING_READS,
+                flat,
                 "atmosphere_multiscattering",
             ),
-            (SKY_VIEW, SKY_VIEW_READS, "atmosphere_sky_view"),
-            (AERIAL_VIEW, AERIAL_VIEW_READS, "atmosphere_aerial_view"),
-            (AMBIENT, AMBIENT_READS, "atmosphere_ambient"),
-        ]
-        .map(|(source, reads, label)| {
-            let texture = |view_dimension| wgpu::BindingType::StorageTexture {
-                access: wgpu::StorageTextureAccess::WriteOnly,
-                format: LUT_FORMAT,
-                view_dimension,
-            };
-            let output = if std::ptr::eq(source, AERIAL_VIEW) {
-                texture(wgpu::TextureViewDimension::D3)
-            } else if std::ptr::eq(source, AMBIENT) {
+            (SKY_VIEW, SKY_VIEW_READS, flat, "atmosphere_sky_view"),
+            (
+                AERIAL_VIEW,
+                AERIAL_VIEW_READS,
+                texture(wgpu::TextureViewDimension::D3),
+                "atmosphere_aerial_view",
+            ),
+            (
+                AMBIENT,
+                AMBIENT_READS,
                 wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
                     min_binding_size: None,
-                }
-            } else {
-                texture(wgpu::TextureViewDimension::D2)
-            };
-            pass(device, source, reads, output, label)
-        });
+                },
+                "atmosphere_ambient",
+            ),
+        ]
+        .map(|(source, reads, output, label)| pass(device, source, reads, output, label));
         let shared = [
             uniform(
                 device,
