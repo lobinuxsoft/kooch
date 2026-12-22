@@ -366,6 +366,9 @@ impl MeshletRenderStage {
             self.gpu_timers.write_stage_end(&mut encoder, 2);
             self.gpu_timers.resolve_and_copy(&mut encoder, slot_idx);
         }
+        if let Some(budget) = self.gi_budgets.get(view_id) {
+            budget.resolve(&mut encoder);
+        }
         queue.submit(std::iter::once(encoder.finish()));
         // The counters' ring maps after the submit, the way every other
         // readback here does.
@@ -377,6 +380,9 @@ impl MeshletRenderStage {
         }
         if let Some(slot_idx) = stage_slot {
             self.stage_counters.submit_readback(slot_idx);
+        }
+        if let Some(budget) = self.gi_budgets.get_mut(view_id) {
+            budget.submit();
         }
         if let Some(scopes) = scopes.as_deref() {
             self.note_surfel_requests(view_id, scopes);
@@ -419,6 +425,7 @@ impl MeshletRenderStage {
                 None
             },
             stage_timings,
+            gi_budget: self.gi_budgets.get(view_id).map(crate::gi::GiBudget::stats),
         }
     }
 }

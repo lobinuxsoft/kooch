@@ -38,4 +38,6 @@ pub struct MeshletRenderStats {
     /// Per-pass GPU timings in milliseconds (#252). Each entry is `(label, ms)` for one stage of
     /// the meshlet frame; the labels describe the path-specific breakdown.
     pub stage_timings: Option<[(&'static str, f32); 3]>,
+    /// Each GI layer's measured and target GPU time, while the GI runs (#2177).
+    pub gi_budget: Option<crate::gi::GiBudgetStats>,
 }

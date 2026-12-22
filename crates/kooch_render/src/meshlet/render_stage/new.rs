@@ -96,6 +96,7 @@ impl MeshletRenderStage {
             surfel_pass: None,
             far_pass: None,
             surfel_pools: slotmap::SecondaryMap::new(),
+            gi_budgets: slotmap::SecondaryMap::new(),
             surfel_rays: None,
             ao_pass: None,
             ao_targets: slotmap::SecondaryMap::new(),
@@ -478,6 +479,7 @@ impl MeshletRenderStage {
             return false;
         }
         self.surfel_pools.remove(id);
+        self.gi_budgets.remove(id);
         self.ao_targets.remove(id);
         self.views.remove(id).is_some()
     }

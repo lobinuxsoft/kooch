@@ -317,6 +317,14 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_far_albedo")]
     #[reflect(group = "Global illumination", range = GI_FAR_ALBEDO_RANGE)]
     pub gi_far_albedo: f32,
+    /// GPU milliseconds the surfels' rays aim for: their extra rays shrink or grow toward it; 0 off.
+    #[serde(default)]
+    #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
+    pub gi_rays_ms: f32,
+    /// GPU milliseconds the far layer's light aims for: levels lit a frame follow it; 0 lights one.
+    #[serde(default)]
+    #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
+    pub gi_far_ms: f32,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]
@@ -337,73 +345,6 @@ pub struct RenderSettings {
     #[serde(default = "default_ao_bounce")]
     #[reflect(group = "Ambient occlusion", range = AO_BOUNCE_RANGE)]
     pub ao_bounce: f32,
-}
-
-impl Default for RenderSettings {
-    /// What a NEW settings asset holds, and what the engine uses with no asset at all.
-    fn default() -> Self {
-        Self {
-            shadow_normal_offset: default_shadow_normal_offset(),
-            shadow_page_march: false,
-            shadow_page_geometry: default_shadow_page_geometry(),
-            shadow_page_halo: default_shadow_page_halo(),
-            shadow_clipmap_levels: default_shadow_clipmap_levels(),
-            shadow_clipmap_base: default_shadow_clipmap_base(),
-            meshlet_lod_error: default_meshlet_lod_error(),
-            meshlet_min_pixels: default_meshlet_min_pixels(),
-            meshlet_two_level: default_meshlet_two_level(),
-            mesh_shaders: default_mesh_shaders(),
-            aperture_f_stops: default_aperture(),
-            shutter_speed_s: default_shutter(),
-            sensitivity_iso: default_iso(),
-            ambient_sky_color: default_sky(),
-            ambient_ground_color: default_ground(),
-            ambient_intensity: default_ambient_intensity(),
-            shadows_enabled: default_shadows_enabled(),
-            shadow_distance: default_shadow_distance(),
-            shadow_cascade_texels: default_cascade_texels(),
-            shadow_softness: default_shadow_softness(),
-            shadow_penumbra_reach: default_shadow_penumbra_reach(),
-            shadow_min_pixels: default_shadow_min_pixels(),
-            shadow_light_reach: default_shadow_light_reach(),
-            sun_softness: default_sun_softness(),
-            shadow_first_cascade_distance: default_first_cascade(),
-            contact_shadow_steps: default_contact_steps(),
-            contact_shadow_length: default_contact_length(),
-            contact_shadow_thickness: default_contact_thickness(),
-            contact_shadow_dominant: default_contact_dominant(),
-            point_shadows: default_point_shadows(),
-            compute_shading: default_compute_shading(),
-            shading_rate: default_shading_rate(),
-            upscale: default_upscale(),
-            render_scale: default_render_scale(),
-            shadow_density: default_shadow_density(),
-            virtual_shadows: default_virtual_shadows(),
-            shadow_pool_pages: default_shadow_pool_pages(),
-            sharpening: default_sharpening(),
-            anisotropy: default_anisotropy(),
-            vsync: default_vsync(),
-            window_mode: default_window_mode(),
-            gi_enabled: false,
-            gi_surfels: default_gi_surfels(),
-            gi_surfel_pixels: default_gi_surfel_pixels(),
-            gi_surfel_spacing: default_gi_surfel_spacing(),
-            gi_rays: default_gi_rays(),
-            gi_ray_budget: default_gi_ray_budget(),
-            gi_ray_provider: default_gi_ray_provider(),
-            gi_hardware_reach: default_gi_hardware_reach(),
-            gi_field_reach: default_gi_field_reach(),
-            gi_surfel_slab: default_gi_surfel_slab(),
-            gi_far_from: default_gi_far_from(),
-            gi_far_reach: default_gi_far_reach(),
-            gi_far_albedo: default_gi_far_albedo(),
-            ao_enabled: false,
-            ao_radius: default_ao_radius(),
-            ao_thickness: default_ao_thickness(),
-            ao_quality: default_ao_quality(),
-            ao_bounce: default_ao_bounce(),
-        }
-    }
 }
 
 impl RenderSettings {
@@ -583,6 +524,7 @@ pub fn to_ron(settings: &RenderSettings) -> Result<String, ron::Error> {
 mod ao_choices;
 mod apply;
 mod choices;
+mod defaults;
 mod environment;
 mod gi_choices;
 

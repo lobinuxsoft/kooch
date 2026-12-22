@@ -109,6 +109,9 @@ pub(crate) fn draw_performance_content(
                                 metric(ui, &format!("  · {label}"), &format!("{ms:.3} ms"));
                             }
                         }
+                        if let Some(gi) = meshlet_stats.gi_budget {
+                            gi_budget_rows(ui, gi);
+                        }
                     });
                 },
             );
@@ -532,3 +535,32 @@ use planets::planet_readout;
 use shadow_pages::*;
 pub(crate) use widgets::stack_card;
 use widgets::*;
+
+/// Each GI layer's smoothed GPU time against its target, and the work the target left it (#2177).
+fn gi_budget_rows(ui: &mut egui::Ui, gi: kooch_render::gi::GiBudgetStats) {
+    let target = |ms: f32| {
+        if ms > 0.0 {
+            format!("{ms:.2}")
+        } else {
+            "—".to_string()
+        }
+    };
+    metric_with_tooltip(
+        ui,
+        "  · gi rays",
+        &format!("{:.3} / {} ms", gi.measured[0], target(gi.target[0])),
+        &format!(
+            "Measured / target (gi_rays_ms). {:.0} % of gi_ray_budget granted.",
+            gi.rays * 100.0
+        ),
+    );
+    metric_with_tooltip(
+        ui,
+        "  · gi far",
+        &format!("{:.3} / {} ms", gi.measured[1], target(gi.target[1])),
+        &format!(
+            "Measured / target (gi_far_ms). {:.2} far levels lit a frame.",
+            gi.far
+        ),
+    );
+}

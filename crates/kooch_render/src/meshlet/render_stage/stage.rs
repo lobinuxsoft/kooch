@@ -121,6 +121,8 @@ pub struct MeshletRenderStage {
     pub(super) far_pass: Option<crate::gi::FarPass>,
     /// Each camera's surfels. Empty while nothing reads them.
     pub(super) surfel_pools: slotmap::SecondaryMap<ViewId, crate::gi::SurfelPool>,
+    /// Each camera's GI timer and the work it grants (#2177).
+    pub(super) gi_budgets: slotmap::SecondaryMap<ViewId, crate::gi::GiBudget>,
     /// The short-range occlusion pass (#2162), built the first frame it is enabled.
     pub(super) ao_pass: Option<crate::ao::AoPass>,
     /// Each camera's occlusion targets, sized to its own render.
