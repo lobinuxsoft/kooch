@@ -76,8 +76,8 @@ impl Default for GiSettings {
             hardware_reach: 500.0,
             field_reach: 32.0,
             surfel_slab: 0.12,
-            far_from: 2_000.0,
-            far_reach: 8_192.0,
+            far_from: 100.0,
+            far_reach: 2_048.0,
             far_albedo: 0.3,
         }
     }

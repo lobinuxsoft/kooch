@@ -1833,10 +1833,10 @@ coloured by what the surfels near it learnt. Up to 48 steps a ray, within `gi_ha
 past the outermost cascade a ray sees the sky. With `gi_ray_provider` on *Terrain field only*, or
 without hardware rays, the field is all a ray sees: meshes neither bounce nor shadow the GI.
 
-**Far layer (#2153).** Past `gi_far_from` metres (2000 by default; 0 turns it off) no surfel lives
+**Far layer (#2153).** Past `gi_far_from` metres (100 by default, where the near surfels end; 0 turns it off) no surfel lives
 on a planet's ground: the far layer lights it, with no rays. It is a camera-centred 2D clipmap over
 the nearest planet's surface, four levels of 128² texels, each four times as wide as the one inside
-it, the finest `gi_far_reach` metres across (8192 by default). Texels sit on a gnomonic projection
+it, the finest `gi_far_reach` metres across (2048 by default, 16 m texels). Texels sit on a gnomonic projection
 onto the tangent plane at an anchor that moves only when the camera travels about 20° round the
 planet; a flat planet uses its own XZ plane. The terrain fills each texel's ground height by
 sphere-tracing its distance down from above its highest stamp, only the strip the camera moved into
