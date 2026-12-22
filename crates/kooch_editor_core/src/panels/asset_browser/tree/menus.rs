@@ -15,7 +15,6 @@ pub(in crate::panels) fn folder_menu(
     actions: &mut Vec<EditorAction>,
     rename: &mut Option<RenameState>,
     pending: &mut Option<PendingCreate>,
-    has_settings: bool,
     data_types: &[String],
     role: FolderRole,
 ) {
@@ -147,19 +146,12 @@ pub(in crate::panels) fn folder_menu(
         start(CreateKind::File(NewFileKind::BuildPreset));
         ui.close();
     }
-    // Settings are per project, and the renderer finds them by type: a second file is read by
-    // nothing and warns where nobody looks.
-    let allowed = role.refusal(FolderRole::Assets).is_none() && !has_settings;
-    let settings = ui.add_enabled(
-        allowed,
-        egui::Button::new(format!("{} New Render Settings", icons::FADERS)),
-    );
-    if !allowed {
-        settings.on_disabled_hover_text(
-            role.refusal(FolderRole::Assets)
-                .unwrap_or("This project already has one — settings are per project."),
-        );
-    } else if settings.clicked() {
+    // One per target (handheld, desktop, …); Set as Active Render Settings picks the applied one.
+    if entry(
+        ui,
+        format!("{} New Render Settings", icons::FADERS),
+        FolderRole::Assets,
+    ) {
         start(CreateKind::File(NewFileKind::RenderSettings));
         ui.close();
     }
@@ -218,7 +210,7 @@ pub(in crate::panels) fn leaf_menu(
     _root: &Path,
     actions: &mut Vec<EditorAction>,
     rename: &mut Option<RenameState>,
-    is_main_scene: bool,
+    is_main: bool,
 ) {
     ui.set_min_width(240.0);
     // Opening comes first: it is what a scene is FOR, and it was the one thing this menu could not
@@ -252,13 +244,27 @@ pub(in crate::panels) fn leaf_menu(
         // that changes shape depending on a state nothing else displays is how you end up
         // right-clicking three scenes to find out which is which.
         let entry = egui::Button::new(format!("{} Set as Main Scene", icons::GLOBE));
-        let resp = ui.add_enabled(!is_main_scene, entry);
-        if is_main_scene {
+        let resp = ui.add_enabled(!is_main, entry);
+        if is_main {
             resp.on_disabled_hover_text("Already the scene this project opens with");
         } else if resp.clicked() {
             actions.push(EditorAction::SetMainScene {
                 path: leaf.path.clone(),
             });
+            ui.close();
+        }
+        ui.separator();
+    }
+    if let Some(guid) = active_settings_target(leaf, writable) {
+        let entry = egui::Button::new(format!("{} Set as Active Render Settings", icons::FADERS));
+        let resp = ui.add_enabled(!is_main, entry);
+        if is_main {
+            resp.on_disabled_hover_text("Already the settings this project and its game apply");
+        } else if resp
+            .on_hover_text("The editor and the game apply this file's settings from now on")
+            .clicked()
+        {
+            actions.push(EditorAction::SetActiveRenderSettings { guid });
             ui.close();
         }
         ui.separator();
@@ -361,6 +367,15 @@ pub(in crate::panels) fn leaf_menu(
         });
         ui.close();
     }
+}
+
+/// The guid "Set as Active Render Settings" would name, when it belongs on this file's menu (#2193).
+fn active_settings_target(leaf: &FileLeaf, writable: bool) -> Option<kooch_core::Guid> {
+    let settings = std::any::type_name::<kooch_render::settings::RenderSettings>();
+    leaf.asset
+        .as_ref()
+        .filter(|(_, type_name)| writable && type_name == settings)
+        .map(|(guid, _)| *guid)
 }
 
 /// Whether "Set as Main Scene" belongs on this file's menu (#808).

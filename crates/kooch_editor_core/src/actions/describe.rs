@@ -126,6 +126,7 @@ impl EditorAction {
             | Self::OpenInIde { .. }
             // The manifest is a file beside the project, not the world.
             | Self::SetMainScene { .. }
+            | Self::SetActiveRenderSettings { .. }
             | Self::WriteAsset { .. }
             | Self::CreateDataAsset { .. }
             | Self::CreateFile { .. } => false,
@@ -234,6 +235,7 @@ impl EditorAction {
             | Self::RevealInFileManager { .. }
             | Self::OpenInIde { .. }
             | Self::SetMainScene { .. }
+            | Self::SetActiveRenderSettings { .. }
             // 🔴 NOT a world edit, on purpose. Switching a system off
             // while it runs is the whole point of having the switch, so
             // the Play guard must not block it.

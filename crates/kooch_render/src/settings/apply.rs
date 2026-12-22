@@ -92,18 +92,53 @@ fn warn_once_about_missing_dlss() {
     });
 }
 
-/// The guid of the project's settings asset, if it has one.
+/// The settings asset the frame applies (#2193): one per target (handheld, desktop, …), switched
+/// by the editor or by game code. Read from `render_settings` in `project.kooch` at boot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveRenderSettings(pub kooch_core::Guid);
+
+/// The manifest's active settings, beside the executable then the cwd, as the window reads it.
+pub(crate) fn manifest_settings() -> Option<ActiveRenderSettings> {
+    use kooch_core::scene_paths::{PROJECT_MANIFEST_FILE, render_settings_of};
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::PathBuf::from));
+    let cwd = std::env::current_dir().ok();
+    let text = [exe_dir, cwd]
+        .into_iter()
+        .flatten()
+        .find_map(|base| std::fs::read_to_string(base.join(PROJECT_MANIFEST_FILE)).ok())?;
+    render_settings_of(&text).map(ActiveRenderSettings)
+}
+
+/// The guid of the settings asset to apply: the active one, else the project's only one.
 fn find_settings_guid(resources: &Resources) -> Option<kooch_core::Guid> {
     let db = resources.get::<kooch_core::asset_database::AssetDatabase>()?;
     let type_name = std::any::type_name::<RenderSettings>();
+    let active = resources.get::<ActiveRenderSettings>().map(|a| a.0);
+    if let Some(guid) = active
+        && db
+            .entry(guid)
+            .is_some_and(|e| e.type_name.as_deref() == Some(type_name))
+    {
+        return Some(guid);
+    }
     let mut found = db.entries_of_type(type_name);
     let first = found.next()?;
     if found.next().is_some() {
-        tracing::warn!(
-            target: "kooch_render::settings",
-            "more than one .rendersettings in the project; using the first found. \
-             Settings are per project, so the others do nothing.",
-        );
+        warn_once_about_several(active);
     }
     Some(first.0)
+}
+
+fn warn_once_about_several(active: Option<kooch_core::Guid>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::warn!(
+            target: "kooch_render::settings",
+            ?active,
+            "more than one .rendersettings and none of them active; using the first found. \
+             Choose one with Set as Active Render Settings, or ActiveRenderSettings in code.",
+        );
+    });
 }

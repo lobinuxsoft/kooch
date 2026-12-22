@@ -123,12 +123,15 @@ fn folder(
         if !inputs.needle.is_empty() && !leaf.name.to_lowercase().contains(inputs.needle) {
             continue;
         }
-        let main = inputs.main_scene == Some(leaf.path.as_path());
+        let scene = inputs.main_scene == Some(leaf.path.as_path());
+        let main = scene
+            || inputs.active_settings.is_some()
+                && leaf.asset.as_ref().map(|(guid, _)| *guid) == inputs.active_settings;
         let family = crate::palette::of_asset(
             &leaf.name,
             leaf.asset.as_ref().map(|(_, type_name)| type_name.as_str()),
         );
-        let icon = match (family, main) {
+        let icon = match (family, scene) {
             (_, true) => icons::PLAY,
             (Some(family), _) => family.icon(),
             (None, _) => icons::LIST_BULLETS,

@@ -28,6 +28,17 @@ pub fn main_scene_of(manifest: &str) -> Option<String> {
     fields.main_scene.filter(|s| !s.trim().is_empty())
 }
 
+/// The settings asset a manifest names as active (#2193), by guid: a rename keeps it.
+pub fn render_settings_of(manifest: &str) -> Option<crate::Guid> {
+    #[derive(serde::Deserialize)]
+    struct SettingsFields {
+        #[serde(default)]
+        render_settings: Option<String>,
+    }
+    let fields: SettingsFields = ron::from_str(manifest).ok()?;
+    fields.render_settings?.trim().parse().ok()
+}
+
 /// The `window` a manifest asks for: its title and its size in pixels.
 pub fn window_of(manifest: &str) -> Option<(String, u32, u32)> {
     #[derive(serde::Deserialize)]

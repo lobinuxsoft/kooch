@@ -205,6 +205,7 @@ impl Plugin for EditorPlugin {
         // eager-import. PreUpdate runs before the inspector renders, so the picker sees [project]
         // entries the same frame the user opens a project.
         app.add_system(Stage::PreUpdate, systems::scan_project_assets_system);
+        app.add_system(Stage::PreUpdate, actions::sync_active_settings_system);
         app.add_system(Stage::PreUpdate, systems::ensure_main_exists_system);
         // Keeps `registrations.rs` level with `src/` without being asked.
         // A system written in an external editor used to reach no

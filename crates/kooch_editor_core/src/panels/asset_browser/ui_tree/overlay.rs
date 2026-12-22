@@ -78,7 +78,6 @@ impl Overlay<'_> {
                 actions,
                 edits.rename,
                 edits.pending,
-                inputs.has_settings,
                 inputs.data_types,
                 FolderRole::of(&row.path, inputs.project_root),
             ),

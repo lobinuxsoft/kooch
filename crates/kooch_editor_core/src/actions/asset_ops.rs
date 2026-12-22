@@ -10,9 +10,12 @@ use kooch_render::material::Material;
 
 mod main_scene;
 mod owner;
+mod render_settings;
 
 pub(crate) use main_scene::main_scene_path;
 use main_scene::set_main_scene;
+use render_settings::set_active_settings;
+pub(crate) use render_settings::{active_settings, sync_active_settings_system};
 
 use super::{EditorAction, NewFileKind};
 use crate::systems::LastScannedProject;
@@ -45,6 +48,7 @@ pub(super) fn handle_asset_op(action: &EditorAction, resources: &mut Resources) 
         EditorAction::DeleteFolder { path } => delete_folder(resources, path),
         EditorAction::RevealInFileManager { path } => reveal(path),
         EditorAction::SetMainScene { path } => set_main_scene(resources, path),
+        EditorAction::SetActiveRenderSettings { guid } => set_active_settings(resources, *guid),
         EditorAction::OpenInIde { file } => open_in_ide(resources, file),
         EditorAction::OpenInputMap { path } => open_input_map(resources, path),
         EditorAction::OpenShaderGraph { path } => open_shader_graph(resources, path),

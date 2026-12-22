@@ -253,6 +253,25 @@ every `serde` default is *what the engine already did* — see the render
 pipeline page on why an old file silently taking a new default is how
 "you broke the whole render" gets reported.
 
+**One file per target (#2193).** A project may hold several `.rendersettings`
+— `handheld`, `desktop`, … — and applies one. In the asset browser, *Set as
+Active Render Settings* on a file writes its guid to `render_settings` in
+`project.kooch` and marks it in the tree like the main scene. The guid, not
+the path, so a rename keeps the choice. The editor applies it the next frame;
+the game reads the manifest at boot, and a build carries it. Game code switches
+at runtime by inserting the resource:
+
+```rust
+resources.insert(kooch_render::settings::ActiveRenderSettings(guid));
+```
+
+The editor publishes its choice only when it changes, so game code's own
+choice stands until someone picks another file. With none active and several
+files, the first found applies and a warning says so, once. The frame never
+reads the file itself: every frame the settings system derives `GiSettings`,
+`AoSettings` and the rest from the active asset and replaces them when a value
+moved, so a value written straight into those resources lasts one frame.
+
 ## The GPU record
 
 `GpuLight` is 80 bytes, `#[repr(C)]`, mirroring `IntiLight` in
