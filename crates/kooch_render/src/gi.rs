@@ -12,7 +12,9 @@ mod pool;
 mod rays;
 mod requests;
 
-pub use budget::{FAR as FAR_STAGE, GiBudget, GiBudgetStats, RAYS as RAYS_STAGE};
+pub use budget::{
+    FAR as FAR_STAGE, GiBudget, GiBudgetStats, RAYS as RAYS_STAGE, SCENE as SCENE_STAGE,
+};
 pub use far::{FAR_FORMAT, FAR_GROWTH, FAR_LEVELS, FAR_SIDE, FarLevel, FarUniform, GiFar};
 pub use far_pass::FarPass;
 pub use field::{

@@ -1879,7 +1879,10 @@ base `gi_rays` of each surfel is not scaled), and `gi_far_ms` sets how many far 
 frame (1/8 to 4, a fraction carrying to the next frame). The time read is a few frames old, so it is
 smoothed over about ten readings and each step moves the work by 5 % at most. 0, the default, is no
 target: the whole budget and one far level a frame, as before. The performance overlay's *Frame*
-card shows each layer's measured time against its target; its tooltip, the work granted. A handheld
+card shows each layer's measured time against its target; its tooltip, the work granted. A third row,
+*gi scene*, times the hardware rays' BLAS and TLAS builds: they cost GPU every frame Auto or
+Hardware runs and no target scales them yet, so a handheld that meets `gi_rays_ms` can still be
+over its frame there. A handheld
 and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
 (#2193).
 

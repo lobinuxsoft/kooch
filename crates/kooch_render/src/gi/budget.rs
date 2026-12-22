@@ -12,6 +12,10 @@ use crate::meshlet::MeshletGpuTimers;
 pub const RAYS: u32 = 0;
 /// Timer stage of the far layer's light.
 pub const FAR: u32 = 1;
+/// Timer stage of the hardware rays' BLAS and TLAS builds: measured, not steered yet.
+pub const SCENE: u32 = 2;
+/// Every stage written: the resolve reads only a whole frame.
+const WHOLE: u8 = 0b111;
 /// Weight of each new reading in the smoothed time: about ten readings to settle.
 const SMOOTHING: f32 = 0.1;
 /// Most a layer's work moves per reading, as a ratio.
@@ -21,11 +25,11 @@ const RAYS_FLOOR: f32 = 1.0 / 64.0;
 /// Least far levels lit a frame: a moving sun still reaches every level within 32 frames.
 const FAR_FLOOR: f32 = 1.0 / 8.0;
 
-/// What the overlay shows, `[rays, far]`.
+/// What the overlay shows, `[rays, far, scene]`; only the first two have targets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GiBudgetStats {
     /// Smoothed GPU milliseconds.
-    pub measured: [f32; 2],
+    pub measured: [f32; 3],
     /// Target milliseconds; 0 is no target.
     pub target: [f32; 2],
     /// Fraction of `gi_ray_budget` granted.
@@ -38,9 +42,9 @@ pub struct GiBudgetStats {
 pub struct GiBudget {
     timers: MeshletGpuTimers,
     slot: Option<usize>,
-    /// Stages written this frame, a bit each: the resolve reads only a frame that wrote both.
+    /// Stages written this frame, a bit each: the resolve reads only a frame that wrote all.
     written: u8,
-    smoothed: [f32; 2],
+    smoothed: [f32; 3],
     target: [f32; 2],
     rays: f32,
     far: f32,
@@ -50,10 +54,10 @@ pub struct GiBudget {
 impl GiBudget {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {
-            timers: MeshletGpuTimers::new_on_device(device, queue, 2),
+            timers: MeshletGpuTimers::new_on_device(device, queue, 3),
             slot: None,
             written: 0,
-            smoothed: [0.0; 2],
+            smoothed: [0.0; 3],
             target: [0.0; 2],
             rays: 1.0,
             far: 1.0,
@@ -118,14 +122,14 @@ impl GiBudget {
 
     /// Copies the frame's timestamps out, in the frame's last encoder.
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        if let Some(slot) = self.slot.filter(|_| self.written == 0b11) {
+        if let Some(slot) = self.slot.filter(|_| self.written == WHOLE) {
             self.timers.resolve_and_copy(encoder, slot);
         }
     }
 
     /// Maps the copy, after the submit that carries [`Self::resolve`].
     pub fn submit(&mut self) {
-        if let Some(slot) = self.slot.take().filter(|_| self.written == 0b11) {
+        if let Some(slot) = self.slot.take().filter(|_| self.written == WHOLE) {
             self.timers.submit_readback(slot);
         }
     }

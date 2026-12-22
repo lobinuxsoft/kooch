@@ -5,8 +5,8 @@ use glam::{Mat4, Vec3};
 use kooch_core::resource::Resources;
 
 use crate::gi::{
-    FAR_STAGE, GiBudget, GiSettings, HardwareRays, RAYS_SCREEN, RAYS_STAGE, SceneRays, SurfelPaint,
-    SurfelPass, SurfelView,
+    FAR_STAGE, GiBudget, GiSettings, HardwareRays, RAYS_SCREEN, RAYS_STAGE, SCENE_STAGE, SceneRays,
+    SurfelPaint, SurfelPass, SurfelView,
 };
 use crate::meshlet::MeshletDebugMode;
 
@@ -87,6 +87,10 @@ impl MeshletRenderStage {
         let pass = self
             .surfel_pass
             .get_or_insert_with(|| SurfelPass::new(device, hardware));
+        // Timed with or without hardware rays, as the far stage: a frame resolves whole or not at all.
+        if let Some(budget) = budget.as_deref() {
+            budget.start(encoder, SCENE_STAGE);
+        }
         if hardware {
             self.surfel_rays
                 .get_or_insert_with(|| SceneRays::new(device))
@@ -99,6 +103,9 @@ impl MeshletRenderStage {
                 );
         } else {
             self.surfel_rays = None;
+        }
+        if let Some(budget) = budget.as_deref_mut() {
+            budget.end(encoder, SCENE_STAGE);
         }
         let materials = resources.get::<crate::material::MaterialPipeline>();
         let rays = self
