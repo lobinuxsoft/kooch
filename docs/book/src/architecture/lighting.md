@@ -1741,12 +1741,14 @@ discs that cache the light arriving at them. With `gi_enabled` on, the ambient's
 from them instead of the flat sky; specular keeps the sky. Off, the pool runs only under its two
 debug views.
 
-Surfels live in a **world-space grid of 16 cascaded levels**: level 0's cells are 5 cm and each level
-doubles, to 1.6 km. A surfel's radius is **continuous** (#2185, as W298's SurfelGI): recomputed every frame from
-its distance so it keeps exactly `gi_surfel_pixels` on screen at any distance; their count follows the
-screen, not the distance. The levels are only the grid's cell sizes: a surfel is binned at the finest
-level whose cell holds its radius, so it never jumps a power of two in size. Cells are hashed, so the
-world has no edge.
+A surfel's radius is **continuous** (#2185, as W298's SurfelGI): recomputed every frame from its
+distance so it keeps exactly `gi_surfel_pixels` on screen, from 5 cm up to a cap of 16 doublings;
+their count follows the screen, not the distance. Surfels are listed in the **camera's froxels**,
+rebuilt every frame: a froxel is two surfel radii on screen a side (16 px at least) and its depth
+slice as deep as it is wide, 128 slices from 5 cm. A surfel keeps its size on screen and a froxel
+grows with depth, so each surfel touches a bounded few (at most 4 either side per axis) and a pixel
+reads only its own froxel: no levels, no hash collisions, and no world-aligned cell faces to show
+as straight seams in the cover. A surfel off screen is in no froxel; it sleeps until seen again.
 
 Every frame, all in compute; steps 1–3 between the raster and the shading, step 4 after it:
 

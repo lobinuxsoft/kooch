@@ -1,7 +1,7 @@
 
 // Per pixel, before the shading (#2149, #2150), after Wicked Engine's surfel_coverageCS: gather the
 // surfels whose disc reaches the pixel into the irradiance the shading reads, mark them seen, and
-// spawn one where the nearest is farther than the level's spacing and the cover is still thin, as
+// spawn one where the nearest is farther than the spacing and the cover is still thin, as
 // W298's placement; its removal thins what is over twice that.
 
 // A newborn's weight ramps in over this many traced frames, so its first noisy rays do not pop; the
@@ -111,19 +111,16 @@ fn surfel_color(slot: u32) -> vec3<f32> {
     return rgb * 0.8 + vec3<f32>(0.2);
 }
 
-// The surfels of `world`'s level and the two either side, as Wicked's gather.
+// The surfels listed in `world`'s froxel, as Wicked's gather reads its cell.
 fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
     var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
-    let base = level_of(world);
     // A grazing pixel's depth error along the normal grows as the view flattens onto it.
     let toward = surfels.eye.xyz - world;
     let graze = max(abs(dot(normalize(toward), n)), SURFEL_GRAZE_MIN);
     let footprint = surfels.eye.w * length(toward) / graze;
     let slab = surfels.tune.z + footprint * SURFEL_SLAB_PIXELS;
-    let lo = select(0u, base - 1u, base > 0u);
-    let hi = min(base + 1u, SURFEL_LEVELS - 1u);
-    for (var level = lo; level <= hi; level = level + 1u) {
-        let k = cell_index(cell_of(world, level), level);
+    {
+        let k = froxel_of(world);
         let first = cell_first(k);
         let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
         for (var i = first; i < last; i = i + 1u) {
@@ -138,7 +135,7 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             let m = surfel_meta[slot];
             let sn = oct_unpack(m.x);
             let facing = dot(n, sn);
-            let broad = saturate((f32(level) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
+            let broad = saturate((radius_level(s.w) - SURFEL_BROAD_FROM) / SURFEL_BROAD_SPAN);
             // Off its slab it is another surface's surfel: it neither counts as a neighbour here
             // nor is seen from here.
             let plane = saturate(1.0 - abs(dot(d, sn)) / min(slab, s.w * SURFEL_SLAB_MAX));
@@ -169,7 +166,7 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             if facing > 0.5 && d2 < g.nearest {
                 g.nearest = d2;
                 g.near_light = surfel_irradiance(slot, sn);
-                g.near_gap = s.w * spacing(level_of_radius(s.w));
+                g.near_gap = s.w * spacing(s.w);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
             let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
@@ -213,7 +210,6 @@ fn gi_cover(
     var world = vec3<f32>(0.0);
     var n = vec3<f32>(0.0, 1.0, 0.0);
     var g = Gather(vec3<f32>(0.0), 0.0, 0.0, 0u, 0.0, 1e30, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
-    var level = 0u;
     let inside = all(pixel < surfels.size.xy);
     var reached = false;
     var out = vec4<f32>(0.0);
@@ -245,8 +241,7 @@ fn gi_cover(
                 out = vec4<f32>(light, 1.0);
                 history = vec4<f32>(light, distance(world, surfels.eye.xyz));
             }
-            level = level_of(world);
-            let crowd = atomicLoad(&grid[cell_index(cell_of(world, level), level)]);
+            let crowd = atomicLoad(&grid[froxel_of(world)]);
             // A grazing pixel's position is too imprecise to anchor a surfel (src-dgi).
             let toward = normalize(surfels.eye.xyz - world);
             if crowd < SURFEL_CELL_LIMIT && dot(toward, n) > 0.05 {
@@ -291,7 +286,7 @@ fn gi_cover(
         return;
     }
     let radius = surfel_radius(world);
-    let gap = radius * spacing(level);
+    let gap = radius * spacing(radius);
     if g.nearest < gap * gap || !(g.cover < SURFEL_SPAWN_COVER) {
         return;
     }
