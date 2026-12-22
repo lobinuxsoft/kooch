@@ -94,6 +94,7 @@ impl MeshletRenderStage {
             // variable set; see the field's doc.
             page_marker: None,
             surfel_pass: None,
+            far_pass: None,
             surfel_pools: slotmap::SecondaryMap::new(),
             surfel_rays: None,
             ao_pass: None,

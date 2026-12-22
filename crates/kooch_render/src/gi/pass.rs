@@ -14,6 +14,8 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_far_common.wgsl"),
+    include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_screen.wgsl"),
@@ -29,6 +31,8 @@ const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_far_common.wgsl"),
+    include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
     include_str!("../../shaders/gi_surfels_pages.wgsl"),
     include_str!("../../shaders/gi_surfels_rays.wgsl"),
@@ -113,6 +117,8 @@ pub struct SurfelView<'a> {
     pub terrain: Option<&'a crate::meshlet::TerrainField>,
     /// The terrain's SDF cascades, which every provider marches off screen (#2158).
     pub field: Option<&'a super::GiField>,
+    /// The far layer, which lights the terrain past the surfels (#2153).
+    pub far: Option<&'a super::GiFar>,
     /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
     pub pages: Option<SurfelPages<'a>>,
     /// The atmosphere's sky radiance in `SurfelFrame::sky`'s layout, when one drew last frame.

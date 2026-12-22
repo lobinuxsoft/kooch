@@ -1833,6 +1833,23 @@ coloured by what the surfels near it learnt. Up to 48 steps a ray, within `gi_ha
 past the outermost cascade a ray sees the sky. With `gi_ray_provider` on *Terrain field only*, or
 without hardware rays, the field is all a ray sees: meshes neither bounce nor shadow the GI.
 
+**Far layer (#2153).** Past `gi_far_from` metres (2000 by default; 0 turns it off) no surfel lives
+on a planet's ground: the far layer lights it, with no rays. It is a camera-centred 2D clipmap over
+the nearest planet's surface, four levels of 128² texels, each four times as wide as the one inside
+it, the finest `gi_far_reach` metres across (8192 by default). Texels sit on a gnomonic projection
+onto the tangent plane at an anchor that moves only when the camera travels about 20° round the
+planet; a flat planet uses its own XZ plane. The terrain fills each texel's ground height by
+sphere-tracing its distance down from above its highest stamp, only the strip the camera moved into
+plus one refresh slice a frame. The GI then lights one level a frame, as Stewart's horizon maps:
+from each texel it marches eight azimuths over the heights, 16 steps each growing ×1.42, and keeps
+the horizon. The sky it sees is one minus the cosine-weighted ground, and the ground that rises into
+view gives back the sun it caught last frame times `gi_far_albedo` (0.3): a one-bounce term with no
+rays. Its own sunlight is the sun's elevation against the horizon interpolated at the sun's azimuth.
+The surfels' gather composes it: the sky's radiance times the visibility plus the sun's colour times
+the bounce, crossfaded in over the last quarter before `gi_far_from`, and it is also what a pixel
+no surfel reaches falls back to when its whole tile is uncovered, and what seeds a lone newborn.
+Two levels blend over their last 8 texels. It holds 1.25 MiB.
+
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the
 terrain, bounces the albedo its nearby surfels learnt, so a textured or layered material bounces the
@@ -1842,7 +1859,7 @@ in. The fragment shading path writes none, and falls back the same way.
 **GI surfels** blends the colours of the surfels reaching each pixel, as their light blends, with a
 white dot at a centre, magenta where none reaches yet and grey past the surfels' reach: where a
 surfel would need more than twice the top level's 1.6 km radius to cover its pixels, as a planet seen
-from orbit, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
+from orbit, or past `gi_far_from` on a planet, none spawn and the far layer (#2153) lights it. **GI irradiance** paints what the ambient
 receives before the blur, magenta where it falls back to the sky. A pixel no surfel reaches takes
 the mean light of the covered pixels in its 16×16 tile, and a surfel born there starts from it; only
 a tile with none falls back to the sky, which in a shadow is far brighter (#2168). In both, the bar across the top is

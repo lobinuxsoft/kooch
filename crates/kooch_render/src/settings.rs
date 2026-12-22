@@ -305,6 +305,18 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfel_slab")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_SLAB_RANGE)]
     pub gi_surfel_slab: f32,
+    /// Past this distance in metres the far layer lights the terrain instead of the surfels; 0 off.
+    #[serde(default = "default_gi_far_from")]
+    #[reflect(group = "Global illumination", range = GI_FAR_FROM_RANGE)]
+    pub gi_far_from: f32,
+    /// The far layer's finest window side in metres, each coarser one four times wider.
+    #[serde(default = "default_gi_far_reach")]
+    #[reflect(group = "Global illumination", range = GI_FAR_REACH_RANGE)]
+    pub gi_far_reach: f32,
+    /// The ground's albedo in the far layer's sun bounce.
+    #[serde(default = "default_gi_far_albedo")]
+    #[reflect(group = "Global illumination", range = GI_FAR_ALBEDO_RANGE)]
+    pub gi_far_albedo: f32,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]
@@ -382,6 +394,9 @@ impl Default for RenderSettings {
             gi_hardware_reach: default_gi_hardware_reach(),
             gi_field_reach: default_gi_field_reach(),
             gi_surfel_slab: default_gi_surfel_slab(),
+            gi_far_from: default_gi_far_from(),
+            gi_far_reach: default_gi_far_reach(),
+            gi_far_albedo: default_gi_far_albedo(),
             ao_enabled: false,
             ao_radius: default_ao_radius(),
             ao_thickness: default_ao_thickness(),
@@ -537,22 +552,6 @@ impl RenderSettings {
         resources.insert(self.meshlet_lod());
         resources.insert(self.gi());
         resources.insert(self.ao());
-    }
-
-    /// The surfel GI, as the frame wants it.
-    pub fn gi(&self) -> crate::gi::GiSettings {
-        crate::gi::GiSettings {
-            enabled: self.gi_enabled,
-            surfels: self.gi_surfels,
-            surfel_pixels: self.gi_surfel_pixels,
-            surfel_spacing: self.gi_surfel_spacing,
-            rays: self.gi_rays,
-            ray_budget: self.gi_ray_budget,
-            ray_provider: self.gi_ray_provider,
-            hardware_reach: self.gi_hardware_reach,
-            field_reach: self.gi_field_reach,
-            surfel_slab: self.gi_surfel_slab,
-        }
     }
 }
 

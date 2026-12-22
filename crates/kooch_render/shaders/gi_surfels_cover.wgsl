@@ -38,6 +38,18 @@ const SURFEL_DISOCCLUSION: f32 = 0.05;
 const SURFEL_BROAD_FROM: f32 = 6.0;
 const SURFEL_BROAD_SPAN: f32 = 6.0;
 
+// Over the last quarter before the far layer takes over, its light and how much of it to blend in,
+// so the hand-over has no edge.
+fn far_near(world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let start = far.north.w;
+    let d = distance(world, surfels.eye.xyz);
+    if far.count == 0u || !(start > 0.0) || d < start * 0.75 {
+        return vec4<f32>(0.0);
+    }
+    let f = far_irradiance(world, n);
+    return vec4<f32>(f.rgb, f.w * smoothstep(start * 0.75, start, d));
+}
+
 // Last frame's light at `world`, w 1 when it is the same surface's.
 fn reproject(world: vec3<f32>) -> vec4<f32> {
     if surfels.mode.z == 0u {
@@ -206,18 +218,28 @@ fn gi_cover(
     var reached = false;
     var out = vec4<f32>(0.0);
     var history = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    var far_lit = vec4<f32>(0.0);
     if inside {
         let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
         // Reversed-Z: zero is the sky, which neither reads nor spawns.
-        if depth > 0.0 && !beyond_reach(world_at(pixel, depth)) {
+        if depth > 0.0 && beyond_reach(world_at(pixel, depth)) {
+            world = world_at(pixel, depth);
+            far_lit = far_irradiance(world, depth_normal(pixel, world));
+            if far_lit.w > 0.0 {
+                out = vec4<f32>(far_lit.rgb, 1.0);
+                history = vec4<f32>(far_lit.rgb, distance(world, surfels.eye.xyz));
+            }
+        } else if depth > 0.0 {
             reached = true;
             world = world_at(pixel, depth);
             n = depth_normal(pixel, world);
             g = gather(world, n, true);
+            far_lit = far_near(world, n);
             // Uncovered pixels count too: a tile with a hole is not over-covered.
             atomicMin(&crowd_key, ((pack2x16float(vec2<f32>(g.cover, 0.0)) & 0xffffu) << 16u) | lane);
             if g.weight > 0.0 {
-                let light = accumulate(g.light / g.weight, world);
+                var light = accumulate(g.light / g.weight, world);
+                light = mix(light, far_lit.rgb, far_lit.w);
                 // Any reach is trusted: a newborn starts from its neighbours' light or the sky's, so
                 // a trust that dropped as one spawned only flashed the sky's brighter fallback.
                 out = vec4<f32>(light, 1.0);
@@ -254,6 +276,12 @@ fn gi_cover(
         let fill = tile.rgb / tile.w;
         out = vec4<f32>(fill, 1.0);
         history = vec4<f32>(fill, distance(world, surfels.eye.xyz));
+    } else if reached && out.a == 0.0 {
+        let fill = far_irradiance(world, n);
+        if fill.w > 0.0 {
+            out = vec4<f32>(fill.rgb, 1.0);
+            history = vec4<f32>(fill.rgb, distance(world, surfels.eye.xyz));
+        }
     }
     if inside {
         textureStore(irradiance_out, vec2<i32>(pixel), out);
@@ -302,6 +330,9 @@ fn gi_cover(
     } else if tile.w > 0.0 {
         e = tile.rgb / tile.w;
         seeded = 1u;
+    } else {
+        let f = far_irradiance(world, n);
+        e = mix(e, f.rgb, f.w);
     }
     let base = slot * 3u;
     sh[base] = sh_pack(vec4<f32>(e.r, 0.5 * e.r * n));

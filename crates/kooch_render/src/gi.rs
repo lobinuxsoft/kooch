@@ -3,12 +3,16 @@
 //! (#2149), lit by world rays from every surfel after webgiya, guided and occluded by each surfel's
 //! radial depth (#2166), gathered per pixel into the irradiance the shading's ambient reads (#2150).
 
+mod far;
+mod far_pass;
 mod field;
 mod pass;
 mod pool;
 mod rays;
 mod requests;
 
+pub use far::{FAR_FORMAT, FAR_GROWTH, FAR_LEVELS, FAR_SIDE, FarLevel, FarUniform, GiFar};
+pub use far_pass::FarPass;
 pub use field::{
     FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
 };
@@ -43,6 +47,13 @@ pub struct GiSettings {
     /// How far off its plane a surfel still lights a pixel, in metres near the camera (#2185):
     /// thin, so light stops leaking through gaps and walls; grows with the pixel's footprint.
     pub surfel_slab: f32,
+    /// Past this distance in metres the far layer (#2153) lights the terrain and no surfel lives;
+    /// 0 keeps the surfels to their own reach.
+    pub far_from: f32,
+    /// The far layer's finest window side in metres; each coarser one is four times wider.
+    pub far_reach: f32,
+    /// The ground's albedo in the far layer's sun bounce.
+    pub far_albedo: f32,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -65,6 +76,9 @@ impl Default for GiSettings {
             hardware_reach: 500.0,
             field_reach: 32.0,
             surfel_slab: 0.12,
+            far_from: 2_000.0,
+            far_reach: 8_192.0,
+            far_albedo: 0.3,
         }
     }
 }

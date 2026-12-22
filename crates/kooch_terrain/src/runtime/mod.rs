@@ -5,6 +5,7 @@
 mod audit;
 mod budget;
 mod buffers;
+mod far_fill;
 mod field_fill;
 mod frame;
 mod groups;
@@ -21,6 +22,7 @@ mod tables;
 
 #[cfg(test)]
 pub(crate) use audit::Audit;
+pub(crate) use far_fill::{FarFill, FarPlanet};
 pub(crate) use field_fill::FieldFill;
 pub(crate) use frame::Inputs;
 pub(crate) use run::Runtime;

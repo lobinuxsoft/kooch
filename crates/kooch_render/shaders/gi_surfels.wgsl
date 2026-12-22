@@ -224,10 +224,10 @@ fn level_continuous(p: vec3<f32>) -> f32 {
     return log2(max(want / SURFEL_MIN_RADIUS, 1.0));
 }
 
-// Past here a surfel would need more than twice the top level's radius to cover its pixels: no
-// count of them covers the view, so the far layer lights it (#2153) and none spawn (#2158).
+// Past here a surfel would need more than twice the top level's radius to cover its pixels, or the
+// far layer lights the ground instead (#2153): none spawn (#2158) and those there go.
 fn beyond_reach(p: vec3<f32>) -> bool {
-    return level_continuous(p) >= f32(SURFEL_LEVELS);
+    return level_continuous(p) >= f32(SURFEL_LEVELS) || far_takes(p);
 }
 
 fn level_of(p: vec3<f32>) -> u32 {

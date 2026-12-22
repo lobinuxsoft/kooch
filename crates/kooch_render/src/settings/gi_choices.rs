@@ -152,3 +152,57 @@ pub(super) const GI_SURFEL_SLAB_RANGE: kooch_ecs::reflect::FieldRange =
         max: 1.0,
         step: 0.01,
     };
+
+pub(super) fn default_gi_far_from() -> f32 {
+    crate::gi::GiSettings::default().far_from
+}
+
+pub(super) const GI_FAR_FROM_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.0,
+        max: 50_000.0,
+        step: 100.0,
+    };
+
+pub(super) fn default_gi_far_reach() -> f32 {
+    crate::gi::GiSettings::default().far_reach
+}
+
+pub(super) const GI_FAR_REACH_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 1_024.0,
+        max: 32_768.0,
+        step: 512.0,
+    };
+
+pub(super) fn default_gi_far_albedo() -> f32 {
+    crate::gi::GiSettings::default().far_albedo
+}
+
+pub(super) const GI_FAR_ALBEDO_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.0,
+        max: 1.0,
+        step: 0.01,
+    };
+
+impl super::RenderSettings {
+    /// The surfel GI, as the frame wants it.
+    pub fn gi(&self) -> crate::gi::GiSettings {
+        crate::gi::GiSettings {
+            enabled: self.gi_enabled,
+            surfels: self.gi_surfels,
+            surfel_pixels: self.gi_surfel_pixels,
+            surfel_spacing: self.gi_surfel_spacing,
+            rays: self.gi_rays,
+            ray_budget: self.gi_ray_budget,
+            ray_provider: self.gi_ray_provider,
+            hardware_reach: self.gi_hardware_reach,
+            field_reach: self.gi_field_reach,
+            surfel_slab: self.gi_surfel_slab,
+            far_from: self.gi_far_from,
+            far_reach: self.gi_far_reach,
+            far_albedo: self.gi_far_albedo,
+        }
+    }
+}
