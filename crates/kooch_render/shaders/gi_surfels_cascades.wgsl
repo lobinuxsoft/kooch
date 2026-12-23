@@ -15,6 +15,10 @@ const CASCADE_C1_EVERY: u32 = 4u;
 const CASCADE_C0_REACH: f32 = 2.0;
 // src-dgi's merge drops a c1 probe farther than five of its radii.
 const CASCADE_MERGE_RADII: f32 = 5.0;
+// W298's irradiance sharing: how much of a frame's light is the neighbours', and how far they sit, in
+// radii. A constant share, not its variance: these directions hold still, so theirs stays near zero.
+const SURFEL_SHARE: f32 = 0.7;
+const SURFEL_SHARE_RADII: f32 = 1.414;
 
 fn cascade_c1_base() -> u32 {
     return capacity() * CASCADE_C0_WIDTH * CASCADE_C0_WIDTH;
@@ -38,9 +42,16 @@ fn cascade_oct_decode(e: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(cos_phi * r_scl, sin_phi * r_scl, z);
 }
 
-fn cascade_dir(id: vec2<u32>, width: u32) -> vec3<f32> {
-    let uv = (vec2<f32>(id) + vec2<f32>(0.5)) / f32(width);
+// `at` is where in its cell the direction points, 0.5 the middle.
+fn cascade_dir(id: vec2<u32>, width: u32, at: vec2<f32>) -> vec3<f32> {
+    let uv = (vec2<f32>(id) + at) / f32(width);
     return cascade_oct_decode(uv * 2.0 - vec2<f32>(1.0));
+}
+
+// src-dgi's JITTER, held still per probe: probes that all look the same 64 ways miss the same light,
+// and a jitter that moves every frame flickers.
+fn cascade_jitter(slot: u32) -> vec2<f32> {
+    return vec2<f32>(hash01(slot), hash01(slot ^ 0x9e3779b9u));
 }
 
 fn cascade_pack(v: vec4<f32>) -> vec2<u32> {
@@ -101,7 +112,7 @@ fn gi_cascade_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         if !cascade_turn(cell, fresh) {
             continue;
         }
-        let dir = cascade_dir(cell, CASCADE_C0_WIDTH);
+        let dir = cascade_dir(cell, CASCADE_C0_WIDTH, vec2<f32>(0.5));
         let v = cascade_interval(origin, n, dir, vec2<f32>(0.0, c0_end), false);
         cascades[slot * 16u + i] = cascade_pack(v.light);
         if dot(dir, n) > 0.0 {
@@ -111,13 +122,14 @@ fn gi_cascade_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     if slot % CASCADE_C1_EVERY == 0u {
         let base = cascade_c1_slot(slot);
+        let jitter = cascade_jitter(slot);
         let span = vec2<f32>(c0_end, max(surfels.hardware.y, c0_end * 2.0));
         for (var i = 0u; i < CASCADE_C1_WIDTH * CASCADE_C1_WIDTH; i = i + 1u) {
             let cell = vec2<u32>(i % CASCADE_C1_WIDTH, i / CASCADE_C1_WIDTH);
             if !cascade_turn(cell, fresh) {
                 continue;
             }
-            let dir = cascade_dir(cell, CASCADE_C1_WIDTH);
+            let dir = cascade_dir(cell, CASCADE_C1_WIDTH, jitter);
             cascades[base + i] = cascade_pack(cascade_interval(origin, n, dir, span, true).light);
             rays = rays + select(0u, 1u, dot(dir, n) > 0.0);
         }
@@ -174,6 +186,54 @@ fn cascade_merge(near: vec4<f32>, far: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(near.rgb + near.w * far.rgb, near.w * far.w);
 }
 
+struct Shared {
+    r: vec4<f32>,
+    g: vec4<f32>,
+    b: vec4<f32>,
+}
+
+// W298's irradiance sharing (`SurfelIntegratePass`, MIT): the light of the surfels around, itself
+// among them, weighted by distance, facing and what this one's rays say is behind a wall.
+fn shared_light(slot: u32, p: vec4<f32>, n: vec3<f32>) -> Shared {
+    let own = slot * 3u;
+    var r = sh_unpack(sh[own]);
+    var g = sh_unpack(sh[own + 1u]);
+    var b = sh_unpack(sh[own + 2u]);
+    var total = 1.0;
+    let reach = p.w * SURFEL_SHARE_RADII;
+    let k = froxel_of(p.xyz);
+    let first = cell_first(k);
+    let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
+    for (var i = first; i < last; i = i + 1u) {
+        let other = items[i];
+        let d = place[other].xyz - p.xyz;
+        let d2 = dot(d, d);
+        if other == slot || !(d2 < reach * reach) {
+            continue;
+        }
+        let facing = dot(n, oct_unpack(surfel_meta[other].x));
+        // Off its plane it lies on another surface: a step, or a thin wall's far side.
+        let plane = saturate(1.0 - abs(dot(d, n)) / (p.w * SURFEL_SLAB_MAX));
+        if !(facing > 0.0) || !(plane > 0.0) {
+            continue;
+        }
+        let dist = sqrt(d2);
+        var w = smoothstep(0.0, 1.0, facing * saturate(1.0 - dist / reach)) * plane;
+        if dist > 1e-4 {
+            w = w * radial_visibility(slot, d / dist, n, dist, false);
+        }
+        if !(w > 0.0) {
+            continue;
+        }
+        let base = other * 3u;
+        r = r + w * sh_unpack(sh[base]);
+        g = g + w * sh_unpack(sh[base + 1u]);
+        b = b + w * sh_unpack(sh[base + 2u]);
+        total = total + w;
+    }
+    return Shared(r / total, g / total, b / total);
+}
+
 @compute @workgroup_size(SURFEL_GROUP)
 fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= u32(atomicLoad(&state[STATE_NEXT])) {
@@ -193,7 +253,7 @@ fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
     var b = vec3<f32>(0.0);
     for (var i = 0u; i < CASCADE_C0_WIDTH * CASCADE_C0_WIDTH; i = i + 1u) {
         let cell = vec2<u32>(i % CASCADE_C0_WIDTH, i / CASCADE_C0_WIDTH);
-        let dir = cascade_dir(cell, CASCADE_C0_WIDTH);
+        let dir = cascade_dir(cell, CASCADE_C0_WIDTH, vec2<f32>(0.5));
         if !(dot(dir, n) > 0.0) {
             continue;
         }
@@ -226,9 +286,16 @@ fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
         b = b + l.b * dir;
     }
     let samples = m.w & 0xffu;
-    // The c1 probes in reach change with the froxels as the view moves, and a newborn sees 16
-    // directions its neighbours do not: unaveraged, both read as light turning on and off in shadow.
-    blend_light(slot, samples, vec4<f32>(mean.r, r), vec4<f32>(mean.g, g), vec4<f32>(mean.b, b));
+    // The c1 probes in reach change with the froxels as the view moves, and each looks its own way:
+    // unshared and unaveraged, both read as light turning on and off in shadow.
+    let shared_sh = shared_light(slot, p, n);
+    blend_light(
+        slot,
+        samples,
+        mix(vec4<f32>(mean.r, r), shared_sh.r, SURFEL_SHARE),
+        mix(vec4<f32>(mean.g, g), shared_sh.g, SURFEL_SHARE),
+        mix(vec4<f32>(mean.b, b), shared_sh.b, SURFEL_SHARE),
+    );
     surfel_meta[slot].w = min(samples + 1u, SURFEL_SAMPLES_CAP);
     let traced = min((m.y & 0xffu) + 1u, 255u);
     let crowded = m.y & SURFEL_CROWDED;
@@ -273,7 +340,7 @@ fn cascades_color(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var c0 = 0.0;
     for (var i = 0u; i < CASCADE_C0_WIDTH * CASCADE_C0_WIDTH; i = i + 1u) {
         let cell = vec2<u32>(i % CASCADE_C0_WIDTH, i / CASCADE_C0_WIDTH);
-        if dot(cascade_dir(cell, CASCADE_C0_WIDTH), sn) > 0.0 {
+        if dot(cascade_dir(cell, CASCADE_C0_WIDTH, vec2<f32>(0.5)), sn) > 0.0 {
             c0 = c0 + dot(SURFEL_LUMA, cascade_load(slot * 16u + i).rgb) * 0.125;
         }
     }

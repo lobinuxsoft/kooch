@@ -1896,7 +1896,11 @@ directions that look only two radii out; every fourth slot is also a c1 probe of
 run from there to `gi_hardware_reach` and alone see the sky. Each frame traces one direction in every
 4×4 block (src-dgi's temporal mode), skips those under the surfel's horizon, merges each c0
 direction with its four nearest c1 probes' children, and averages the result into the same SH the
-shading reads, through the estimator the previous rays used, so shadows do not flicker. A newborn
+shading reads, through the estimator the previous rays used, so shadows do not flicker. Each c1 probe
+points its directions at its own fixed spot in their cells (src-dgi's jitter, held still), so
+neighbours do not all miss the same light, and every surfel takes 70% of its light from those around
+it (W298 SurfelGI's irradiance sharing), which evens out what each saw. A change of light therefore
+takes longer to settle than without sharing. A newborn
 traces all its directions once, or it would light with the slot's last occupant's. It costs about
 one ray a surfel a frame, since half the directions fall under the horizon, and does not use
 `gi_rays` or `gi_ray_budget`; a direction is up to 16 frames old. On the OneXFly `gi rays` reads 1.1
