@@ -1951,20 +1951,21 @@ render.
 
 **Near bounce — SSILVB (#2185).** Each sample's newly hidden sectors also gather the radiance last
 frame drew there (Therrien et al. 2023, as SSRT3): the share of the slice they cover, times the
-cosine to the normal. The shading's HDR is copied aside after the shade, since the next frame
+cosine to the normal and how much the sample's own surface, its normal taken from the depth, faces
+back: one turned away lights nothing (#2200). The shading's HDR is copied aside after the shade, since the next frame
 clears it before the occlusion runs. The bounce rides in the same texture as the occlusion (x the
 occlusion, yzw the bounce) through the denoise and the temporal pass, and the ambient becomes
-`near + visibility · surfels`: the screen carries the first metre or two, the surfels what lies past
-it. Where no bounce was measured, Jimenez's multibounce fit stands in for it; with one, both would
-count a crevice's light twice.
+`visibility · surfels + max(near, fit)`: the screen carries the first metre or two, the surfels what
+lies past it. `fit` is what Jimenez's multibounce adds to the visibility: it stands in where the
+screen measured less, off its edges above all. Adding both would count a crevice's light twice, and
+choosing one per pixel speckled dark rooms (#2200).
 
 `.rendersettings`, group *Ambient occlusion*: `ao_enabled` (off by default), `ao_radius` in metres,
 `ao_thickness` (how deep a sample still occludes), `ao_quality` (Low 1×2 … Ultra 9×3) and
 `ao_bounce` (the near bounce's strength, 1; 0 is off). The **AO**
 debug view shows the visibility in grey, white open, even with the setting off so it can be tuned
 first; the **GI** view multiplies it in and adds the bounce. Not yet: bent normals, half
-resolution, the open sectors projected onto the surfels' SH, a sample's own normal (a surface
-facing away still bounces).
+resolution, the open sectors projected onto the surfels' SH.
 
 What it does not do yet: half resolution and bent normals.
 

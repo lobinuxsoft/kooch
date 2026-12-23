@@ -89,14 +89,35 @@ fn last_radiance(world: vec3<f32>) -> vec3<f32> {
     return select(vec3<f32>(0.0), l, all(l >= vec3<f32>(0.0)) && all(l < vec3<f32>(65000.0)));
 }
 
+// How much the surface drawn at `uv` faces back along `dir`, SSRT3's `lightNormalDotLightDirection`:
+// without it a surface lights what is behind it (#2200).
+fn facing_back(uv: vec2<f32>, dir: vec3<f32>) -> f32 {
+    let pixel = clamp(vec2<i32>(uv * ao.size.xy), vec2<i32>(0), vec2<i32>(ao.size.xy) - 1);
+    let centre_uv = (vec2<f32>(pixel) + 0.5) * ao.size.zw;
+    let depth = textureSampleLevel(depth_mips, point_clamp, centre_uv, 0.0).r;
+    if !(depth > 0.0) {
+        return 0.0;
+    }
+    return saturate(-dot(depth_normal(pixel, ao_position(ao, centre_uv, depth), depth), dir));
+}
+
 // What a sample's newly hidden sectors bounce onto the pixel: its radiance over their share of the
-// slice, cosine-weighted, scaled so a slice hidden all round by a uniform L returns L.
-fn bounce_of(delta: vec3<f32>, n: vec3<f32>, fresh: u32, sectors: f32) -> vec3<f32> {
+// slice, weighted by both cosines. `uv` is where the sample was drawn.
+fn bounce_of(delta: vec3<f32>, uv: vec2<f32>, n: vec3<f32>, fresh: u32, sectors: f32) -> vec3<f32> {
     if fresh == 0u {
         return vec3<f32>(0.0);
     }
-    let cosine = saturate(dot(n, normalize(delta)));
-    return last_radiance(delta + ao.eye.xyz) * (f32(countOneBits(fresh)) / sectors * cosine * AO_HALF_PI);
+    let dir = normalize(delta);
+    let cosine = dot(n, dir);
+    if !(cosine > 0.001) {
+        return vec3<f32>(0.0);
+    }
+    let light = last_radiance(delta + ao.eye.xyz);
+    if !any(light > vec3<f32>(0.0)) {
+        return vec3<f32>(0.0);
+    }
+    let share = f32(countOneBits(fresh)) / sectors;
+    return light * (share * cosine * facing_back(uv, dir) * AO_HALF_PI);
 }
 
 fn update_sectors(min_horizon: f32, max_horizon: f32, samples_per_slice: f32, bitmask: u32) -> u32 {
@@ -189,14 +210,14 @@ fn ao_trace(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 let before = bitmask;
                 process_sample(a.xyz - pixel_position, view_vec, -1.0, n, sectors, &bitmask);
                 if bouncing {
-                    bounce += bounce_of(a.xyz - pixel_position, pixel_normal, bitmask & ~before, sectors);
+                    bounce += bounce_of(a.xyz - pixel_position, uv + offset, pixel_normal, bitmask & ~before, sectors);
                 }
             }
             if b.w > 0.0 {
                 let before = bitmask;
                 process_sample(b.xyz - pixel_position, view_vec, 1.0, n, sectors, &bitmask);
                 if bouncing {
-                    bounce += bounce_of(b.xyz - pixel_position, pixel_normal, bitmask & ~before, sectors);
+                    bounce += bounce_of(b.xyz - pixel_position, uv - offset, pixel_normal, bitmask & ~before, sectors);
                 }
             }
         }
