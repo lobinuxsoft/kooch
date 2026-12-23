@@ -14,15 +14,12 @@ fn inti_ao_near(frag_coord: vec2<f32>) -> vec3<f32> {
     return max(textureLoad(inti_ao, min(vec2<u32>(max(frag_coord, vec2<f32>(0.0))), last), 0).yzw, vec3<f32>(0.0));
 }
 
-// The ambient after the occlusion: the near bounce plus the surfels' light through the open
-// sectors. Without a measured bounce, the multi-bounce fit stands in for it; with one, both would
-// count the crevice's light twice.
+// The ambient after the occlusion: the surfels' light through the open sectors, plus what the hidden
+// ones bounce: the larger of the measured and the multi-bounce fit's. Their sum would count the
+// crevice twice, and picking one per pixel speckles (#2200).
 fn inti_ao_light(ambient: vec3<f32>, frag_coord: vec2<f32>, visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
-    let near = inti_ao_near(frag_coord);
-    if any(near > vec3<f32>(0.0)) {
-        return near + ambient * visibility;
-    }
-    return ambient * inti_ao_bounce(visibility, albedo);
+    let fit = ambient * (inti_ao_bounce(visibility, albedo) - vec3<f32>(visibility));
+    return ambient * visibility + max(inti_ao_near(frag_coord), fit);
 }
 
 // Single-bounce visibility to multi-bounce: light that bounced inside the crevice returns, more of
