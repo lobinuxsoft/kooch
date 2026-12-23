@@ -235,3 +235,54 @@ fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
     let crowded = m.y & SURFEL_CROWDED;
     surfel_meta[slot].y = traced | crowded | select(0u, SURFEL_REDUNDANT, traced > 1u && redundant(slot, p, n));
 }
+
+// The "GI cascades" view: each surfel as a disc by which cascade lights it, green c0's near hits,
+// blue c1's far light, dark unlit; magenta where no c1 probe is in reach and c0 opens onto the sky.
+// A white dot marks a c1 probe, grey the whole view while the cascades are off.
+fn cascades_color(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if !(surfels.hardware.x > 0.0) {
+        return vec3<f32>(0.35);
+    }
+    var nearest = 1e30;
+    var slot = 0xffffffffu;
+    let k = froxel_of(world);
+    let first = cell_first(k);
+    let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
+    for (var i = first; i < last; i = i + 1u) {
+        let d = world - place[items[i]].xyz;
+        if dot(d, d) < nearest && dot(n, oct_unpack(surfel_meta[items[i]].x)) > 0.5 {
+            nearest = dot(d, d);
+            slot = items[i];
+        }
+    }
+    if slot == 0xffffffffu {
+        return vec3<f32>(0.02);
+    }
+    let p = place[slot];
+    let disc = 0.5 * p.w * spacing(p.w);
+    if !(nearest < disc * disc) {
+        return vec3<f32>(0.02);
+    }
+    if slot % CASCADE_C1_EVERY == 0u && nearest < disc * disc * 0.09 {
+        return vec3<f32>(1.0);
+    }
+    let sn = oct_unpack(surfel_meta[slot].x);
+    let parents = cascade_parents(p, sn);
+    if !(dot(parents.weights, vec4<f32>(1.0)) > 0.0) {
+        return vec3<f32>(1.0, 0.0, 1.0);
+    }
+    var c0 = 0.0;
+    for (var i = 0u; i < CASCADE_C0_WIDTH * CASCADE_C0_WIDTH; i = i + 1u) {
+        let cell = vec2<u32>(i % CASCADE_C0_WIDTH, i / CASCADE_C0_WIDTH);
+        if dot(cascade_dir(cell, CASCADE_C0_WIDTH), sn) > 0.0 {
+            c0 = c0 + dot(SURFEL_LUMA, cascade_load(slot * 16u + i).rgb) * 0.125;
+        }
+    }
+    let base = slot * 3u;
+    let merged = vec3<f32>(sh_unpack(sh[base]).x, sh_unpack(sh[base + 1u]).x, sh_unpack(sh[base + 2u]).x);
+    let total = dot(SURFEL_LUMA, merged);
+    if !(total > 1e-6) {
+        return vec3<f32>(0.08);
+    }
+    return mix(vec3<f32>(0.1, 0.35, 1.0), vec3<f32>(0.1, 0.9, 0.2), saturate(c0 / total));
+}

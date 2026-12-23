@@ -132,6 +132,21 @@ pub(super) fn debug_controls(
              change comes from surfels being born.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiCascades {
+        ui.label(
+            egui::RichText::new(
+                "green = near light (c0) · blue = far light and sky (c1) · magenta = no c1 probe \
+                 in reach · white dot = c1 probe",
+            )
+            .small()
+            .weak(),
+        )
+        .on_hover_text(
+            "Each surfel as a disc by which cascade its light comes from. A magenta surfel takes \
+             the open sky for its far light, so indoors or in a cave it leaks. Needs gi_cascades \
+             in the active render settings; flat grey while it is off, or past the surfels' reach.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::AmbientOcclusion {
         ui.label(
             egui::RichText::new("short-range occlusion · white open, black hidden")

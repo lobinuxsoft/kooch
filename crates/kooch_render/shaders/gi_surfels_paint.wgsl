@@ -1,7 +1,7 @@
 
 // The GI debug views. "GI surfels" (#2149): each pixel blends the colours of the surfels that reach
 // it, as their light blends, with a white dot at a centre, magenta where none reaches and grey past
-// the surfels' reach, which the far layer lights.
+// the surfels' reach, which the far layer lights. "GI cascades" (#2178) is `cascades_color`.
 // "GI irradiance" (#2150): what the ambient reads, magenta where it falls back to the sky.
 // "GI rays" (#2155): where a few rays from each pixel end, green on screen, blue in the TLAS, orange
 // the sunlit terrain, dark red the terrain in shadow, magenta terrain within two field texels of
@@ -95,6 +95,10 @@ fn gi_paint(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     if beyond_reach(world) {
         paint_block(pixel, vec3<f32>(0.35));
+        return;
+    }
+    if surfels.mode.x == 5u {
+        paint_block(pixel, cascades_color(world, depth_normal(pixel, world)));
         return;
     }
     let g = gather(world, depth_normal(pixel, world), false);

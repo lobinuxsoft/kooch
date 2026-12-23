@@ -1892,9 +1892,14 @@ directions that look only two radii out; every fourth slot is also a c1 probe of
 run from there to `gi_hardware_reach` and alone see the sky. Each frame traces one direction in every
 4×4 block (src-dgi's temporal mode), skips those under the surfel's horizon, merges each c0
 direction with its four nearest c1 probes' children, and projects the result into the same SH the
-shading reads. It costs about two rays a surfel a frame and does not use `gi_rays` or
+shading reads. It costs about one ray a surfel a frame, since half the directions fall under the horizon, and does not use `gi_rays` or
 `gi_ray_budget`; a direction is up to 16 frames old. It exists to be measured against off on the
 OneXFly, and the verdict goes into #2178.
+
+The **GI cascades** debug view draws each surfel as a disc: green where its light comes from c0's near
+hits, blue where it comes from c1, dark where it has none. Magenta is a surfel with no c1 probe in
+reach: it takes the open sky as its far light, which leaks indoors. A white dot marks each c1 probe.
+The view is flat grey while `gi_cascades` is off.
 
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the

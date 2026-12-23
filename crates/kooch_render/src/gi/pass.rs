@@ -79,6 +79,8 @@ pub enum SurfelPaint {
     Age = 4,
     /// Where each pixel's rays end: screen, TLAS or sky.
     Rays = 3,
+    /// Which cascade lights each surfel (#2178), and where no c1 probe reaches it.
+    Cascades = 5,
 }
 
 /// What one camera's frame hands the pool.
