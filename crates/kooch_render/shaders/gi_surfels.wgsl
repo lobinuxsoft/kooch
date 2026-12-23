@@ -39,20 +39,6 @@ struct SurfelFrame {
     body: vec4<f32>,
 }
 
-// `MeshInstance` in scene.rs, field for field.
-struct SurfelInstance {
-    transform: mat4x4<f32>,
-    mesh_id: u32,
-    material_id: u32,
-    lod_bias: f32,
-    lod_force_level: i32,
-    group_base: u32,
-    flags: u32,
-    layers: u32,
-    // A hash of the draw key: the row's identity while the rows around it reorder.
-    tint: u32,
-}
-
 const SURFEL_GROUP: u32 = 64u;
 // `TRI_ID_BITS` in vbuf64.rs.
 const SURFEL_TRI_BITS: u32 = 7u;
@@ -138,7 +124,6 @@ const STATE_WORDS: u32 = 16u;
 @group(0) @binding(12) var<storage, read_write> anchor: array<vec4<u32>>;
 @group(0) @binding(13) var vbuf: texture_storage_2d<r64uint, read>;
 @group(0) @binding(14) var<storage, read> visible_meshlets: array<vec2<u32>>;
-@group(0) @binding(15) var<storage, read> instances: array<SurfelInstance>;
 // The multiscale mean estimator's state a slot, as f16 pairs (see `Estimate`).
 @group(0) @binding(16) var<storage, read_write> estimate: array<vec4<u32>>;
 // Last frame's gathered irradiance and this frame's, rgb the light and a its distance from the eye.

@@ -5,8 +5,8 @@ use glam::{Mat4, Vec3};
 use kooch_core::resource::Resources;
 
 use crate::gi::{
-    FAR_STAGE, GiBudget, GiSettings, HardwareRays, RAYS_SCREEN, RAYS_STAGE, SCENE_STAGE, SceneRays,
-    SurfelPaint, SurfelPass, SurfelView,
+    FAR_STAGE, GiBudget, GiSettings, HardwareRays, RAYS_SCREEN, RAYS_STAGE, RayScene, SCENE_STAGE,
+    SceneRays, SurfelPaint, SurfelPass, SurfelView,
 };
 use crate::meshlet::MeshletDebugMode;
 
@@ -25,7 +25,7 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
 }
 
 /// The casting sun's direction and its colour times its intensity, as the shading lights with it.
-fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
+pub(super) fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
     let sun = frame.sun()?;
     let lights = frame.lights();
     lights
@@ -34,6 +34,26 @@ fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
         .take(lights.directional_count as usize)
         .find(|l| Vec3::from(l.direction).abs_diff_eq(sun, 1e-5))
         .map(|l| (sun, Vec3::from(l.color) * l.intensity))
+}
+
+/// What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
+pub(super) fn pages_of<'a>(
+    raster: &'a Option<crate::shadow::pages::raster::PageRasterizer>,
+    marker: &'a Option<crate::shadow::pages::mark::PageMarker>,
+    resources: &Resources,
+    view_id: ViewId,
+) -> Option<crate::gi::SurfelPages<'a>> {
+    let (Some(raster), Some(marker)) = (raster, marker) else {
+        return None;
+    };
+    super::pages::page_settings(resources)
+        .enabled
+        .then(|| crate::gi::SurfelPages {
+            uniform: raster.uniform_buffer(),
+            span: raster.uniform_span(super::pages::page_view_index(view_id)),
+            slots: marker.pool().slots(),
+            atlas: raster.atlas(),
+        })
 }
 
 impl MeshletRenderStage {
@@ -58,7 +78,10 @@ impl MeshletRenderStage {
         if !settings.enabled && paint == SurfelPaint::Off {
             self.surfel_pools.clear();
             self.gi_budgets.clear();
-            self.surfel_rays = None;
+            // The probes trace the same scene, and build it themselves when they need it.
+            if !super::split::paints(debug) {
+                self.surfel_rays = None;
+            }
             self.lights.bind_gi(device, None);
             return;
         }
@@ -142,18 +165,7 @@ impl MeshletRenderStage {
         if let Some(budget) = budget {
             budget.end(encoder, FAR_STAGE);
         }
-        // What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
-        let pages = match (&self.page_raster, &self.page_marker) {
-            (Some(raster), Some(marker)) if super::pages::page_settings(resources).enabled => {
-                Some(crate::gi::SurfelPages {
-                    uniform: raster.uniform_buffer(),
-                    span: raster.uniform_span(super::pages::page_view_index(view_id)),
-                    slots: marker.pool().slots(),
-                    atlas: raster.atlas(),
-                })
-            }
-            _ => None,
-        };
+        let pages = pages_of(&self.page_raster, &self.page_marker, resources, view_id);
         let Some(view) = self.views.get(view_id) else {
             return;
         };
@@ -184,7 +196,6 @@ impl MeshletRenderStage {
                 albedo: vbuf64.albedo_view(),
                 vbuf: vbuf64.vbuf_view(),
                 visible: view.cull.visible_meshlets_buffer(),
-                instances: self.scene.instance_buffer(),
                 render_size: view.render_size,
                 size: view.size,
                 clip_from_world,
@@ -201,12 +212,15 @@ impl MeshletRenderStage {
                 body: resources.get::<kooch_lighting::Bodies>().and_then(|b| {
                     b.nearest(kooch_ecs::hierarchy::WorldOrigin::get(resources).cell, eye)
                 }),
-                rays,
-                materials: materials.as_ref().map(|m| m.pool().buffer()),
-                terrain: terrain.as_ref(),
-                field: field.as_deref(),
+                scene: RayScene {
+                    instances: self.scene.instance_buffer(),
+                    rays,
+                    materials: materials.as_ref().map(|m| m.pool().buffer()),
+                    terrain: terrain.as_ref(),
+                    field: field.as_deref(),
+                    pages,
+                },
                 far: far.as_deref(),
-                pages,
                 sky: sky.as_ref(),
             },
             steered,

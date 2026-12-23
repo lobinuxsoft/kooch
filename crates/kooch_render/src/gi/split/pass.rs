@@ -1,61 +1,50 @@
-//! The probe tables' passes: which cells the frame needs, a slot for each, and the debug paint.
+//! The split cascades' passes: which cells the frame needs, a slot for each, their rays, what the
+//! bins keep of them, and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
 use kooch_core::gpu::count::CountedCompute as _;
 use kooch_lighting::BodySpace;
 
-use super::bodies::SLOTS;
-use super::pool::{probes_of, scale_of};
+use super::bindings::{RayFrame, SplitFrame, bind, layout};
+use super::pool::{scale_of, size_of_pool};
 use super::{CASCADES, SplitPool};
 use crate::gi::GiSettings;
+use crate::gi::scene::{Blank, RayScene, ambient_sky, sky_up};
 
-const SOURCE: &str = concat!(
-    include_str!("../../../shaders/gi_split.wgsl"),
-    include_str!("../../../shaders/gi_split_table.wgsl"),
-    include_str!("../../../shaders/gi_split_paint.wgsl"),
+/// The module, with `$rays` for how a ray finds its hit.
+macro_rules! source {
+    ($enable:expr, $rays:literal) => {
+        concat!(
+            $enable,
+            include_str!("../../../shaders/gi_instance.wgsl"),
+            include_str!("../../../shaders/gi_split.wgsl"),
+            include_str!("../../../shaders/gi_split_table.wgsl"),
+            include_str!("../../../shaders/gi_split_rays.wgsl"),
+            include_str!("../../../shaders/gi_split_light.wgsl"),
+            include_str!("../../../shaders/gi_split_paint.wgsl"),
+            include_str!("../../../shaders/gi_surfels_terrain.wgsl"),
+            include_str!("../../../../kooch_lighting/shaders/page_table.wgsl"),
+            include_str!("../../../shaders/gi_surfels_pages.wgsl"),
+            include_str!($rays),
+        )
+    };
+}
+pub(in crate::gi) const SOURCE: &str = source!("", "../../../shaders/gi_surfels_screen.wgsl");
+/// With hardware rays: compiled only on a device that has them.
+pub(in crate::gi) const HARDWARE: &str = source!(
+    include_str!("../../../shaders/gi_surfels_enable.wgsl"),
+    "../../../shaders/gi_surfels_rays.wgsl"
 );
 const GROUP: u32 = 64;
-/// Pixels a side an 8×8 group of tiles covers, `SPLIT_TILE` × 8.
-const TILES: u32 = 32;
-/// Frames a probe outlives its last tile: a thin edge the tiles step over keeps its probe.
+/// Frames a probe outlives its last tile: a tile looks at one of its pixels a frame, and a sliver
+/// it steps over must not lose its light.
 const LIFETIME: u32 = 8;
 /// The distance over which a level hands over to the next, as a ratio.
 const BLEND: f32 = 1.1;
-
-/// One body's space, as `SplitBody` in `gi_split.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct SplitBody {
-    pub(super) centre: [f32; 4],
-    pub(super) turn: [f32; 4],
-    pub(super) eye: [f32; 4],
-}
-
-impl SplitBody {
-    /// The world's own space, which is also an empty index's: its zero reach holds no point.
-    pub(super) fn world(eye: Vec3) -> Self {
-        Self {
-            centre: [0.0; 4],
-            turn: [0.0, 0.0, 0.0, 1.0],
-            eye: eye.extend(0.0).to_array(),
-        }
-    }
-}
-
-/// Mirrors `SplitFrame` in `gi_split.wgsl`, field for field.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct SplitFrame {
-    world_from_clip: [[f32; 4]; 4],
-    eye: [f32; 4],
-    size: [u32; 4],
-    clock: [u32; 4],
-    tune: [f32; 4],
-    paint: [f32; 4],
-    mode: [u32; 4],
-    cascades: [[u32; 4]; CASCADES],
-    bodies: [SplitBody; SLOTS],
-}
+/// Where the finest cascade's interval ends, in spacings; each coarser one is four times longer.
+const INTERVAL: f32 = 4.0;
+/// Rays a bin's mean never decays under.
+const LEAST_WEIGHT: f32 = 2.0;
 
 /// Which probe view paints over the frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -64,9 +53,11 @@ pub enum SplitPaint {
     Probes = 1,
     /// How long each pixel's probe has lived.
     Age = 2,
+    /// The light each pixel's probe gives, before any merge.
+    Light = 3,
 }
 
-/// What one camera's frame hands the tables.
+/// What one camera's frame hands the probes.
 pub struct SplitView<'a> {
     /// The visibility buffer's depth, reversed-Z.
     pub depth: &'a wgpu::TextureView,
@@ -83,10 +74,20 @@ pub struct SplitView<'a> {
     /// The bodies whose spaces hold probes, nearest ground first.
     pub bodies: &'a [BodySpace],
     pub paint: SplitPaint,
+    /// What a missed ray sees.
+    pub ambient: kooch_lighting::AmbientLight,
+    /// The atmosphere's sky radiance, over the ambient's, when one drew last frame.
+    pub sky: Option<&'a wgpu::Buffer>,
+    /// The casting sun: where its light travels, and its colour times its intensity.
+    pub sun: Option<(Vec3, Vec3)>,
+    pub exposure: f32,
+    pub scene: RayScene<'a>,
 }
 
 /// The pipelines, shared by every camera's pool.
 pub struct SplitPass {
+    /// Built from the hardware rays' module; its views must hand it a TLAS.
+    hardware: bool,
     layout: wgpu::BindGroupLayout,
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
@@ -96,84 +97,26 @@ pub struct SplitPass {
     /// From the second cascade: the finest is filled by the tiles.
     fill: [wgpu::ComputePipeline; CASCADES - 1],
     free: wgpu::ComputePipeline,
-    touch: wgpu::ComputePipeline,
+    count: wgpu::ComputePipeline,
+    /// From the second cascade: each adds up, then splits, the rays of the finer one.
+    count_up: [wgpu::ComputePipeline; CASCADES - 1],
+    offset: [wgpu::ComputePipeline; CASCADES - 1],
+    /// From the second cascade: whichever is the last one running.
+    offset_top: [wgpu::ComputePipeline; CASCADES - 1],
+    trace: wgpu::ComputePipeline,
+    accumulate: wgpu::ComputePipeline,
+    quality: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
-}
-
-fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty,
-        count: None,
-    };
-    let buffer = |ty| wgpu::BindingType::Buffer {
-        ty,
-        has_dynamic_offset: false,
-        min_binding_size: None,
-    };
-    let mut entries = vec![entry(0, buffer(wgpu::BufferBindingType::Uniform))];
-    let words = wgpu::BufferBindingType::Storage { read_only: false };
-    entries.extend((1..=8).map(|i| entry(i, buffer(words))));
-    entries.push(entry(
-        9,
-        wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Depth,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-    ));
-    entries.push(entry(
-        10,
-        wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            view_dimension: wgpu::TextureViewDimension::D2,
-        },
-    ));
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("gi_split"),
-        entries: &entries,
-    })
-}
-
-fn bind(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    pool: &SplitPool,
-    view: &SplitView<'_>,
-) -> wgpu::BindGroup {
-    let texture = |binding, view| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(view),
-    };
-    let mut entries = vec![wgpu::BindGroupEntry {
-        binding: 0,
-        resource: pool.uniform.as_entire_binding(),
-    }];
-    entries.extend(
-        (1..)
-            .zip(&pool.buffers)
-            .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            }),
-    );
-    entries.extend([texture(9, view.depth), texture(10, view.color)]);
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("gi_split"),
-        layout,
-        entries: &entries,
-    })
+    blank: Blank,
 }
 
 impl SplitPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, hardware: bool) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi_split"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(if hardware { HARDWARE } else { SOURCE }.into()),
         });
-        let layout = layout(device);
+        let layout = layout(device, hardware);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gi_split"),
             bind_group_layouts: &[Some(&layout)],
@@ -193,6 +136,7 @@ impl SplitPass {
             })
         };
         Self {
+            hardware,
             reset: pipeline("split_reset", 0),
             clear: pipeline("split_clear", 0),
             insert: pipeline("split_insert", 0),
@@ -200,15 +144,27 @@ impl SplitPass {
             assign: std::array::from_fn(|n| pipeline("split_assign", n)),
             fill: std::array::from_fn(|n| pipeline("split_fill", n + 1)),
             free: pipeline("split_free", 0),
-            touch: pipeline("split_touch", 0),
+            count: pipeline("split_count", 0),
+            count_up: std::array::from_fn(|n| pipeline("split_count_up", n + 1)),
+            offset: std::array::from_fn(|n| pipeline("split_offset", n + 1)),
+            offset_top: std::array::from_fn(|n| pipeline("split_offset_top", n + 1)),
+            trace: pipeline("split_trace", 0),
+            accumulate: pipeline("split_accumulate", 0),
+            quality: pipeline("split_quality", 0),
             paint: pipeline("split_paint", 0),
             layout,
+            blank: Blank::new(device),
         }
     }
 
+    /// Whether it traces with hardware rays.
+    pub fn hardware(&self) -> bool {
+        self.hardware
+    }
+
     /// One frame of the tables, after the raster that fills the depth. Builds the pool into `slot`
-    /// on first use, and rebuilds it when its size setting changes.
-    pub fn record_update(
+    /// on first use, and rebuilds it when its size settings change.
+    pub fn record_table(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -217,14 +173,66 @@ impl SplitPass {
         view: &SplitView<'_>,
         settings: &GiSettings,
     ) {
-        let probes = probes_of(settings);
-        if slot.as_ref().is_some_and(|p| p.probes != probes) {
+        // The stage rebuilds the pass when the provider changes; a frame between is skipped.
+        if self.hardware != view.scene.rays.is_some() {
+            *slot = None;
+            return;
+        }
+        let size = size_of_pool(settings, device);
+        if slot.as_ref().is_some_and(|p| p.size != size) {
             *slot = None;
         }
-        let pool = slot.get_or_insert_with(|| SplitPool::new(device, probes));
+        let pool = slot.get_or_insert_with(|| SplitPool::new(device, size));
         let reset = pool.advance(view.world, settings);
+        let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
+        let tile = settings.probe_tile.clamp(1, 16);
+        pool.fit_tiles(device, (width.div_ceil(tile), height.div_ceil(tile)));
+        self.write_frame(queue, encoder, pool, view, settings, tile);
+        // Every frame: the depth and colour views are replaced on a resize.
+        let bound = bind(device, &self.layout, pool, view, &self.blank);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gi: probes"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, &bound, &[]);
+        let mut run = |pipeline: &wgpu::ComputePipeline, x: u32, y: u32| {
+            pass.set_pipeline(pipeline);
+            pass.dispatch_counted(x, y, 1);
+        };
+        if reset {
+            let words = (pool.entries * 2).max(pool.slots);
+            run(&self.reset, words.div_ceil(GROUP), 1);
+        }
+        let tiles = (pool.tiles.0.div_ceil(8), pool.tiles.1.div_ceil(8));
+        run(&self.clear, pool.entries.div_ceil(GROUP), 1);
+        run(&self.insert, tiles.0, tiles.1);
+        run(&self.keep, pool.spans[0].slots.div_ceil(GROUP), 1);
+        for (n, assign) in self.assign.iter().enumerate().take(pool.cascades()) {
+            // A coarser cascade holds the cells of the finer one's probes, so after its slots.
+            if n > 0 {
+                let finer = pool.spans[n - 1].slots;
+                run(&self.fill[n - 1], finer.div_ceil(GROUP), 1);
+            }
+            run(assign, pool.spans[n].entries.div_ceil(GROUP), 1);
+        }
+        run(&self.free, pool.slots.div_ceil(GROUP), 1);
+        drop(pass);
+        pool.bound = Some(bound);
+    }
+
+    fn write_frame(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pool: &mut SplitPool,
+        view: &SplitView<'_>,
+        settings: &GiSettings,
+        tile: u32,
+    ) {
         let (spacing, reach) = scale_of(settings);
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
+        // Under any exposure a frame draws with, and never a zero to divide by.
+        let exposure = view.exposure.clamp(1e-9, 1e9);
         let frame = SplitFrame {
             world_from_clip: view.clip_from_world.inverse().to_cols_array_2d(),
             eye: view.eye.extend(0.0).to_array(),
@@ -239,43 +247,76 @@ impl SplitPass {
                 view.size.1 as f32,
             ],
             mode: [view.paint as u32, 0, 0, 0],
+            tiles: [pool.tiles.0, pool.tiles.1, pool.size.cascades, tile],
+            light: [
+                exposure,
+                settings.probe_decay.clamp(0.5, 0.999),
+                INTERVAL,
+                LEAST_WEIGHT,
+            ],
             cascades: pool
                 .spans
                 .map(|s| [s.slots, s.entries, s.table_at, s.slots_at]),
+            bins: pool.spans.map(|s| [s.bins, s.bins_at, s.theta, 0]),
         };
         queue.write_buffer(&pool.uniform, 0, bytemuck::bytes_of(&frame));
-        // Every frame: the depth and colour views are replaced on a resize.
-        let bound = bind(device, &self.layout, pool, view);
+        // The bodies come nearest first.
+        let body = view.bodies.first().map_or([0.0; 4], |b| b.sphere);
+        let up = sky_up((body[3] > 0.0).then_some(body), view.eye);
+        let scene = &view.scene;
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        let rays = RayFrame {
+            sky: ambient_sky(&view.ambient, up),
+            sun: view
+                .sun
+                .map_or([0.0, -1.0, 0.0, 0.0], |(d, _)| [d.x, d.y, d.z, 1.0]),
+            sun_color: view.sun.map_or([0.0; 4], |(_, c)| c.extend(0.0).to_array()),
+            hardware: [
+                0.0,
+                settings.hardware_reach.clamp(1.0, 10_000.0),
+                flag(scene.terrain.is_some() && scene.field.is_some()),
+                flag(scene.pages.is_some()),
+            ],
+            body,
+        };
+        queue.write_buffer(&pool.rays, 0, bytemuck::bytes_of(&rays));
+        // The atmosphere's sky, projected on the GPU last frame, over the two colours.
+        if let Some(sky) = view.sky {
+            let size = size_of::<[[f32; 4]; 4]>() as u64;
+            encoder.copy_buffer_to_buffer(sky, 0, &pool.rays, 0, size);
+        }
+    }
+
+    /// The rays of this frame's probes and the light they leave, after [`Self::record_table`].
+    pub fn record_rays(&self, encoder: &mut wgpu::CommandEncoder, pool: &mut SplitPool) {
+        let Some(bound) = pool.bound.as_ref() else {
+            return;
+        };
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("gi: probes"),
+                label: Some("gi: probe rays"),
                 timestamp_writes: None,
             });
-            pass.set_bind_group(0, &bound, &[]);
+            pass.set_bind_group(0, bound, &[]);
             let mut run = |pipeline: &wgpu::ComputePipeline, x: u32, y: u32| {
                 pass.set_pipeline(pipeline);
                 pass.dispatch_counted(x, y, 1);
             };
-            if reset {
-                let words = (pool.entries * 2).max(pool.slots);
-                run(&self.reset, words.div_ceil(GROUP), 1);
+            let tiles = (pool.tiles.0.div_ceil(8), pool.tiles.1.div_ceil(8));
+            let groups = |n: usize| pool.spans[n].slots.div_ceil(GROUP);
+            let top = pool.cascades() - 1;
+            run(&self.count, tiles.0, tiles.1);
+            for n in 1..=top {
+                run(&self.count_up[n - 1], groups(n - 1), 1);
             }
-            let tiles = (width.div_ceil(TILES), height.div_ceil(TILES));
-            run(&self.clear, pool.entries.div_ceil(GROUP), 1);
-            run(&self.insert, tiles.0, tiles.1);
-            run(&self.keep, pool.spans[0].slots.div_ceil(GROUP), 1);
-            for (n, assign) in self.assign.iter().enumerate() {
-                // A coarser cascade holds the cells of the finer one's probes, so after its slots.
-                if n > 0 {
-                    let finer = pool.spans[n - 1].slots;
-                    run(&self.fill[n - 1], finer.div_ceil(GROUP), 1);
-                }
-                run(assign, pool.spans[n].entries.div_ceil(GROUP), 1);
+            run(&self.offset_top[top - 1], groups(top), 1);
+            for n in (1..=top).rev() {
+                run(&self.offset[n - 1], groups(n), 1);
             }
-            run(&self.free, pool.slots.div_ceil(GROUP), 1);
-            run(&self.touch, tiles.0, tiles.1);
+            run(&self.trace, tiles.0, tiles.1);
+            run(&self.accumulate, tiles.0, tiles.1);
+            run(&self.quality, pool.slots.div_ceil(GROUP), 1);
         }
-        pool.bound = Some(bound);
         pool.copy_counts(encoder);
     }
 

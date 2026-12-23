@@ -244,6 +244,57 @@ pub(super) const GI_PROBE_DENSITY_RANGE: kooch_ecs::reflect::FieldRange =
         step: 1.0,
     };
 
+pub(super) fn default_gi_probe_cascades() -> u32 {
+    crate::gi::GiSettings::default().probe_cascades
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_PROBE_CASCADES_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "2 cascades",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "3 cascades",
+        value: 3,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "4 cascades",
+        value: 4,
+    },
+];
+
+pub(super) fn default_gi_probe_tile() -> u32 {
+    crate::gi::GiSettings::default().probe_tile
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_PROBE_TILE_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "One ray per 2×2 pixels",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "One ray per 4×4 pixels",
+        value: 4,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "One ray per 8×8 pixels — cheapest",
+        value: 8,
+    },
+];
+
+pub(super) fn default_gi_probe_decay() -> f32 {
+    crate::gi::GiSettings::default().probe_decay
+}
+
+pub(super) const GI_PROBE_DECAY_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.8,
+        max: 0.995,
+        step: 0.005,
+    };
+
 impl super::RenderSettings {
     /// The surfel GI, as the frame wants it.
     pub fn gi(&self) -> crate::gi::GiSettings {
@@ -267,6 +318,9 @@ impl super::RenderSettings {
             probes: self.gi_probes,
             probe_spacing: self.gi_probe_spacing,
             probe_density: self.gi_probe_density,
+            probe_cascades: self.gi_probe_cascades,
+            probe_tile: self.gi_probe_tile,
+            probe_decay: self.gi_probe_decay,
         }
     }
 }

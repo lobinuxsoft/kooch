@@ -117,6 +117,8 @@ pub enum MeshletDebugMode {
     GiProbes = 40,
     /// Each surface by how long its split-cascade probe has lived: red newborn, green settled.
     GiProbeAge = 41,
+    /// The light each surface's split-cascade probe gives a white surface, unmerged: blocky.
+    GiProbeLight = 42,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -191,6 +193,7 @@ impl MeshletDebugMode {
             Self::GiCascades,
             Self::GiProbes,
             Self::GiProbeAge,
+            Self::GiProbeLight,
             Self::AmbientOcclusion,
             // Retired from the dropdown, discriminants kept for the shaders: the Fsr3* views (the
             // upscaler's bring-up is done), Hi-Z Rejected (the R64 cull runs no Hi-Z test), and the
@@ -285,6 +288,7 @@ impl MeshletDebugMode {
             Self::GiCascades => "GI cascades",
             Self::GiProbes => "GI probes",
             Self::GiProbeAge => "GI probe age",
+            Self::GiProbeLight => "GI probe light",
             Self::AmbientOcclusion => "AO",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
@@ -339,6 +343,7 @@ impl MeshletDebugMode {
                 | Self::GiCascades
                 | Self::GiProbes
                 | Self::GiProbeAge
+                | Self::GiProbeLight
         )
     }
 

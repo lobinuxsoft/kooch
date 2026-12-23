@@ -1,8 +1,8 @@
 //! One camera's probe tables and the level bias that keeps them from filling.
 
+use super::bindings::{RayFrame, SplitFrame};
 use super::bodies::BodySlots;
-use super::pass::SplitFrame;
-use super::{CASCADES, DENSITY_RANGE, PROBES_RANGE};
+use super::{CASCADES, DENSITY_RANGE, DIRECTIONS, PROBES_RANGE};
 use crate::gi::GiSettings;
 
 /// Words of one half of `counters`, `COUNT_WORDS` in `gi_split.wgsl`, and where each count starts.
@@ -11,6 +11,11 @@ const ASKED: usize = 4;
 const FREED: usize = 8;
 const LOST: usize = 12;
 const TICK: usize = 13;
+const RAYS: usize = 14;
+/// Words of each ray's list of the bins it touched, `SPLIT_RECORD`.
+const RECORD: u64 = 8;
+/// Bytes of a bin's summed rays, the wider of its two halves.
+const DEPOSIT: u64 = 16;
 /// The first tick after a reset: the one before it must differ from the cleared slots' 0.
 const FIRST_TICK: u32 = 2;
 
@@ -21,6 +26,17 @@ pub(super) struct Span {
     pub(super) entries: u32,
     pub(super) table_at: u32,
     pub(super) slots_at: u32,
+    /// Bins a probe, where they start, and bins from pole to pole.
+    pub(super) bins: u32,
+    pub(super) bins_at: u32,
+    pub(super) theta: u32,
+}
+
+/// The pool a settings file asks for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Size {
+    pub(super) probes: u32,
+    pub(super) cascades: u32,
 }
 
 /// What the pool was last built or reset for.
@@ -33,7 +49,7 @@ struct Shape {
 
 /// One camera's probes, as parallel arrays indexed by slot, and the tables that find them.
 pub struct SplitPool {
-    pub(super) probes: u32,
+    pub(super) size: Size,
     pub(super) spans: [Span; CASCADES],
     /// Entries of every table, and slots of every cascade.
     pub(super) entries: u32,
@@ -46,9 +62,15 @@ pub struct SplitPool {
     shape: Option<Shape>,
     origin: glam::DVec3,
     pub(super) uniform: wgpu::Buffer,
+    pub(super) rays: wgpu::Buffer,
     /// Counters, table, slot of each entry, free slots, alive, born, expiry and keys, in binding
     /// order from 1.
     pub(super) buffers: [wgpu::Buffer; 8],
+    /// Deposits, bins, the rays' words, their offsets and the probes' quality: 11, 12, 14, 17, 18.
+    pub(super) light: [wgpu::Buffer; 5],
+    /// The bins each tile's ray touched, regrown with the render size.
+    pub(super) records: wgpu::Buffer,
+    pub(super) tiles: (u32, u32),
     pub(super) bound: Option<wgpu::BindGroup>,
     counts: crate::meshlet::CounterRing<{ HALF * 2 }>,
     pending: Option<usize>,
@@ -56,10 +78,21 @@ pub struct SplitPool {
     read: u32,
 }
 
-fn spans_of(probes: u32) -> [Span; CASCADES] {
+fn spans_of(size: Size) -> [Span; CASCADES] {
     let mut spans = [Span::default(); CASCADES];
-    let (mut table_at, mut slots_at) = (0, 0);
+    let probes = size.probes;
+    let (mut table_at, mut slots_at, mut bins_at) = (0, 0, 0);
     for (n, span) in spans.iter_mut().enumerate() {
+        // A cascade that does not run starts where the last ends, so no slot is counted as its own.
+        if n >= size.cascades as usize {
+            *span = Span {
+                table_at,
+                slots_at,
+                bins_at,
+                ..Default::default()
+            };
+            continue;
+        }
         // A coarser cell holds about four finer probes on a surface, fewer at edges.
         let share = 1.25 / 3f32.powi(n as i32);
         let slots = if n == 0 {
@@ -68,21 +101,42 @@ fn spans_of(probes: u32) -> [Span; CASCADES] {
             ((probes as f32 * share).ceil() as u32).max(64)
         };
         let entries = (slots * 4).next_power_of_two();
+        let theta = DIRECTIONS << n;
+        let bins = 2 * theta * theta;
         *span = Span {
             slots,
             entries,
             table_at,
             slots_at,
+            bins,
+            bins_at,
+            theta,
         };
         table_at += entries;
         slots_at += slots;
+        bins_at += slots * bins;
     }
     spans
 }
 
-/// The probes a settings file asks for, inside what the pool holds.
-pub(super) fn probes_of(settings: &GiSettings) -> u32 {
-    settings.probes.clamp(PROBES_RANGE.0, PROBES_RANGE.1)
+fn bins_of(spans: &[Span; CASCADES]) -> u64 {
+    spans
+        .iter()
+        .map(|s| u64::from(s.slots) * u64::from(s.bins))
+        .sum()
+}
+
+/// The pool a settings file asks for, inside what the passes hold and one binding of this device.
+pub(super) fn size_of_pool(settings: &GiSettings, device: &wgpu::Device) -> Size {
+    let mut size = Size {
+        probes: settings.probes.clamp(PROBES_RANGE.0, PROBES_RANGE.1),
+        cascades: settings.probe_cascades.clamp(2, CASCADES as u32),
+    };
+    let most = device.limits().max_storage_buffer_binding_size;
+    while size.probes > PROBES_RANGE.0 && bins_of(&spans_of(size)) * DEPOSIT > most {
+        size.probes /= 2;
+    }
+    size
 }
 
 /// The finest spacing and the finest level's reach, both in metres.
@@ -95,8 +149,9 @@ pub(super) fn scale_of(settings: &GiSettings) -> (f32, f32) {
 }
 
 impl SplitPool {
-    pub(super) fn new(device: &wgpu::Device, probes: u32) -> Self {
-        let spans = spans_of(probes);
+    pub(super) fn new(device: &wgpu::Device, size: Size) -> Self {
+        let spans = spans_of(size);
+        let bins = bins_of(&spans);
         let entries = spans.iter().map(|s| s.entries).sum::<u32>();
         let slots = spans.iter().map(|s| s.slots).sum::<u32>();
         let storage = |label: &str, words: u64, extra: wgpu::BufferUsages| {
@@ -110,7 +165,7 @@ impl SplitPool {
         let (table, each) = (u64::from(entries) * 2, u64::from(slots));
         let none = wgpu::BufferUsages::empty();
         Self {
-            probes,
+            size,
             spans,
             entries,
             slots,
@@ -125,6 +180,21 @@ impl SplitPool {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            rays: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gi_split_rays"),
+                size: size_of::<RayFrame>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            light: [
+                storage("gi_split_deposits", bins * DEPOSIT / 4, none),
+                storage("gi_split_bins", bins * 3, none),
+                storage("gi_split_ray_words", each * 3, none),
+                storage("gi_split_ray_offset", each, none),
+                storage("gi_split_quality", each, none),
+            ],
+            records: storage("gi_split_records", RECORD, none),
+            tiles: (0, 0),
             buffers: [
                 storage(
                     "gi_split_counters",
@@ -144,6 +214,25 @@ impl SplitPool {
             pending: None,
             read: 0,
         }
+    }
+
+    /// How many cascades run, two at least.
+    pub(super) fn cascades(&self) -> usize {
+        self.size.cascades as usize
+    }
+
+    /// Regrows the rays' records for a render size: they are rewritten every frame.
+    pub(super) fn fit_tiles(&mut self, device: &wgpu::Device, tiles: (u32, u32)) {
+        if self.tiles == tiles {
+            return;
+        }
+        self.tiles = tiles;
+        self.records = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gi_split_records"),
+            size: u64::from(tiles.0) * u64::from(tiles.1) * RECORD * 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
     }
 
     /// Moves the clock on and returns whether every probe starts over: another scene or another
@@ -198,8 +287,8 @@ impl SplitPool {
             scopes.note(
                 "gi probes",
                 format!(
-                    "c0={} c1={} c2={} c3={} born={} lost={} bias={:.2}",
-                    now[0], now[1], now[2], now[3], now[ASKED], now[LOST], self.bias,
+                    "c0={} c1={} c2={} c3={} born={} lost={} rays={} bias={:.2}",
+                    now[0], now[1], now[2], now[3], now[ASKED], now[LOST], now[RAYS], self.bias,
                 ),
             );
         }
@@ -212,6 +301,7 @@ impl SplitPool {
             .spans
             .iter()
             .enumerate()
+            .filter(|(_, span)| span.slots > 0)
             .map(|(n, span)| {
                 let refused = now[ASKED + n].saturating_sub(last[FREED + n]);
                 (now[n] + refused) as f32 / span.slots as f32

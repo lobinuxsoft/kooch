@@ -29,8 +29,15 @@ struct SplitFrame {
     paint: vec4<f32>,
     // x the debug view.
     mode: vec4<u32>,
+    // xy how many tiles, z how many cascades run, w a tile's side in pixels.
+    tiles: vec4<u32>,
+    // x the exposure the summed light is scaled by, y a bin's decay a frame, z the first interval in
+    // spacings, w the weight the decay stops at.
+    light: vec4<f32>,
     // Each cascade: x its slots, y its table's entries, z and w where both start.
     cascades: array<vec4<u32>, 4>,
+    // Its light: x bins a probe, y where they start, z bins from pole to pole.
+    bins: array<vec4<u32>, 4>,
     bodies: array<SplitBody, 16>,
 }
 
@@ -40,8 +47,8 @@ const SPLIT_LEVELS: i32 = 16;
 const SPLIT_BODIES: u32 = 16u;
 // Most entries an insert or a lookup walks; the tables are a quarter full at most.
 const SPLIT_WALK: u32 = 64u;
-// Pixels a side of the tile that asks for one probe.
-const SPLIT_TILE: u32 = 4u;
+// Bins a ray may touch: a cascade's each, in two levels.
+const SPLIT_RECORD: u32 = 8u;
 // How far in front of its surface a cell is picked, in spacings: a wall on a cell's face would
 // otherwise flip between two.
 const SPLIT_LIFT: f32 = 0.25;
@@ -51,6 +58,7 @@ const COUNT_ASKED: u32 = 4u;
 const COUNT_FREED: u32 = 8u;
 const COUNT_LOST: u32 = 12u;
 const COUNT_TICK: u32 = 13u;
+const COUNT_RAYS: u32 = 14u;
 const COUNT_WORDS: u32 = 16u;
 
 @group(0) @binding(0) var<uniform> split: SplitFrame;
@@ -69,6 +77,18 @@ const COUNT_WORDS: u32 = 16u;
 @group(0) @binding(8) var<storage, read_write> keys: array<vec4<i32>>;
 @group(0) @binding(9) var depth_tex: texture_depth_2d;
 @group(0) @binding(10) var color_out: texture_storage_2d<rgba8unorm, write>;
+// Four words a bin, summed by this frame's rays: the light in fixed point, then how many rays and,
+// in the high half, how many went past.
+@group(0) @binding(11) var<storage, read_write> deposits: array<atomic<u32>>;
+// Three words a bin: red and green, blue and the share that went past, the weight and its tick.
+@group(0) @binding(12) var<storage, read_write> bins: array<u32>;
+// The bins each tile's ray touched.
+@group(0) @binding(13) var<storage, read_write> records: array<u32>;
+// Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
+// own have started.
+@group(0) @binding(14) var<storage, read_write> ray_words: array<atomic<u32>>;
+@group(0) @binding(17) var<storage, read_write> ray_offset: array<u32>;
+@group(0) @binding(18) var<storage, read_write> quality: array<f32>;
 
 fn world_at(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let uv = (vec2<f32>(pixel) + vec2<f32>(0.5)) / vec2<f32>(split.size.xy);
@@ -148,6 +168,11 @@ fn lod_at(local: vec3<f32>, body: u32) -> Lod {
     return Lod(level, select(coarse, 0.0, level + 1 >= SPLIT_LEVELS));
 }
 
+// Which of the two levels a ray belongs to: the one that gives most of the light.
+fn main_level(lod: Lod) -> u32 {
+    return select(0u, 1u, lod.coarse > 0.5);
+}
+
 fn cell_spacing(level: i32, n: u32) -> f32 {
     return split.tune.x * exp2(f32(level) + f32(n));
 }
@@ -186,11 +211,15 @@ fn spot_at(world: vec3<f32>, normal: vec3<f32>) -> Spot {
     return Spot(local, unturn(turn, normal), body, lod_at(local, body));
 }
 
-// The c0 key a spot has in a level.
-fn spot_key(spot: Spot, level: i32) -> u32 {
+// The c0 cell a spot has in a level, and its key.
+fn spot_cell(spot: Spot, level: i32) -> vec3<i32> {
     let spacing = cell_spacing(level, 0u);
     let lifted = spot.local + spot.normal * (spacing * SPLIT_LIFT);
-    return key_of(vec3<i32>(floor(lifted / spacing)), level, spot.body);
+    return vec3<i32>(floor(lifted / spacing));
+}
+
+fn spot_key(spot: Spot, level: i32) -> u32 {
+    return key_of(spot_cell(spot, level), level, spot.body);
 }
 
 // The keys of a spot's two levels, SPLIT_NONE for one that lights none of it.

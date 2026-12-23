@@ -330,8 +330,8 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_cascades")]
     #[reflect(group = "Global illumination")]
     pub gi_cascades: bool,
-    /// Finest probes of the split cascades (#2202). Under test: only the **GI probes** views read
-    /// these three, no light does yet.
+    /// Finest probes of the split cascades (#2202). Under test: only the **GI probe** views read
+    /// the split cascades' settings, the frame's light does not yet.
     #[serde(default = "default_gi_probes")]
     #[reflect(group = "Global illumination", choices = GI_PROBES_CHOICES)]
     pub gi_probes: u32,
@@ -344,6 +344,18 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_probe_density")]
     #[reflect(group = "Global illumination", range = GI_PROBE_DENSITY_RANGE)]
     pub gi_probe_density: f32,
+    /// Cascades of the split probes: more tell far light's directions apart and take more memory.
+    #[serde(default = "default_gi_probe_cascades")]
+    #[reflect(group = "Global illumination", choices = GI_PROBE_CASCADES_CHOICES)]
+    pub gi_probe_cascades: u32,
+    /// Pixels that share one split-cascade ray a frame: the layer's main cost.
+    #[serde(default = "default_gi_probe_tile")]
+    #[reflect(group = "Global illumination", choices = GI_PROBE_TILE_CHOICES)]
+    pub gi_probe_tile: u32,
+    /// How much of its old light a split probe keeps a frame: higher is smoother, slower to change.
+    #[serde(default = "default_gi_probe_decay")]
+    #[reflect(group = "Global illumination", range = GI_PROBE_DECAY_RANGE)]
+    pub gi_probe_decay: f32,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]

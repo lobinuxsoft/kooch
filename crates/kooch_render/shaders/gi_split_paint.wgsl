@@ -1,6 +1,8 @@
 // The probe tables' debug views (#2202). "GI probes": each pixel in the hue of its level and the
 // shade of its probe's slot, so a cell that changes shade changed probe. "GI probe age": red
-// newborn, green once 32 frames old. Magenta in both has no probe.
+// newborn, green once 32 frames old. "GI probe light": what each pixel's own probe gives a white
+// surface, the coarser cascades sampled in one bin of the four, so it is blocky and grained: the
+// merge that smooths it is not this view's. Magenta in all of them has no probe.
 // The top rows are the ledger, a bar a cascade from the finest: how full it is, green; orange when
 // it ran out of slots, red when a slot was lost or handed out twice.
 
@@ -17,6 +19,9 @@ const SETTLED_TICKS: f32 = 32.0;
 
 fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
     let n = pixel.y / LEDGER_ROWS;
+    if n >= split.tiles.z {
+        return vec3<f32>(0.08);
+    }
     let slots = split.cascades[n].x;
     let held = atomicLoad(&counters[counter_at(COUNT_PROBES + n)]);
     if (f32(pixel.x) + 0.5) / f32(split.size.x) > f32(held) / f32(slots) {
@@ -31,13 +36,61 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
     return select(vec3<f32>(0.1, 0.85, 0.2), vec3<f32>(0.9, 0.5, 0.0), short);
 }
 
+// The light a surface gets from one c0 probe and the coarser ones around it.
+fn probe_light(pixel: vec2<u32>, spot: Spot, level: i32, slot: u32) -> vec3<f32> {
+    let cell = spot_cell(spot, level);
+    var slots = array<u32, 4>(slot, SPLIT_NONE, SPLIT_NONE, SPLIT_NONE);
+    for (var n = 1u; n < split.tiles.z; n = n + 1u) {
+        slots[n] = find_slot(n, key_of(cell >> vec3<u32>(n), level, spot.body), split.clock.y);
+    }
+    var sum = vec4<f32>(0.0);
+    for (var b = 0u; b < split.bins[0].x; b = b + 1u) {
+        let facing = dot(bin_direction(b, 0u), spot.normal);
+        if !(facing > 0.0) {
+            continue;
+        }
+        var random = mix_key(pixel.y * 8192u + pixel.x + b * 104729u);
+        var bin = b;
+        var through = 1.0;
+        var light = vec3<f32>(0.0);
+        var known = false;
+        for (var n = 0u; n < split.tiles.z; n = n + 1u) {
+            if n > 0u {
+                // One of the four finer directions inside this one.
+                let wide = split.bins[n].z;
+                bin = ((bin / wide) * 2u + (random & 1u)) * 2u * wide
+                    + (bin % wide) * 2u + ((random >> 1u) & 1u);
+                random = random >> 2u;
+            }
+            if slots[n] == SPLIT_NONE {
+                break;
+            }
+            let held = bin_at(
+                split.bins[n].y + slots[n] * split.bins[n].x + bin,
+                split.cascades[n].w + slots[n],
+            );
+            if !(held.weight > 0.0) {
+                break;
+            }
+            known = true;
+            light = light + held.light * through;
+            through = through * held.past;
+        }
+        if known {
+            sum = sum + vec4<f32>(light, 1.0) * facing;
+        }
+    }
+    let c = sum.rgb / max(sum.w, 1e-5) * split.light.x;
+    return c / (vec3<f32>(1.0) + c);
+}
+
 fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let world = world_at(pixel, depth);
     let spot = spot_at(world, depth_normal(pixel, world));
     if spot.lod.level < 0 {
         return vec3<f32>(0.35);
     }
-    let level = spot.lod.level + select(0, 1, spot.lod.coarse > 0.5);
+    let level = spot.lod.level + i32(main_level(spot.lod));
     let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
     if slot == SPLIT_NONE {
         return vec3<f32>(1.0, 0.0, 1.0);
@@ -45,6 +98,9 @@ fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     if split.mode.x == 2u {
         let settled = saturate(f32(split.clock.x - born[slot]) / SETTLED_TICKS);
         return mix(vec3<f32>(1.0, 0.1, 0.05), vec3<f32>(0.1, 0.9, 0.2), settled);
+    }
+    if split.mode.x == 3u {
+        return probe_light(pixel, spot, level, slot);
     }
     let shade = f32(mix_key(slot + 1u) >> 24u) / 255.0;
     return LEVEL_HUES[u32(level) % 6u] * mix(0.35, 1.0, shade);

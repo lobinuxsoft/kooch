@@ -1972,7 +1972,7 @@ What it does not do yet: half resolution and bent normals.
 ### Split Radiance Cascades, under test (#2202)
 
 A second near layer, meant to replace the surfels only if it beats them on both looks and time.
-**Today it is the probe table alone: no light reads it**, and it runs only under its debug views.
+**The frame's light does not read it yet**: its probes gather light, but run only under their debug views.
 
 Probes live in sparse world cells, found through a hash table a cascade, after three.js PR 35349
 (MIT; see `NOTICE`). Each 4×4 pixel tile asks for the cell its surface stands in; a cell doubles with
@@ -1980,22 +1980,37 @@ every **level** of distance, and each of the four cascades doubles it again. The
 every frame: a key that was there last frame keeps its slot, a new one takes a slot from the stack
 of free ones, and a probe no tile asks for goes after 8 frames.
 
+**Rays.** One pixel of each `gi_probe_tile` tile, another every frame, shoots one ray through the
+same provider as the surfels'. Its direction comes from its probe's run of a shared low-discrepancy
+sequence, so neighbours do not repeat each other. The ray leaves its light in the cascade whose
+interval holds the hit (4 spacings for the finest, four times longer each) and tells the finer ones it
+went past. A probe has 32 directions in the finest cascade and four times more in each coarser one.
+Only the bins a ray touched are updated, so the cost follows the rays and not the bins. A hit gives
+back the sun alone: lamps, glowing materials and second bounces are still to come, so a closed room
+reads black.
+
 **Every body has its own cells.** Within two core radii of a planet's centre the cells are measured
 from that centre and turn with it, so the ground, its buildings and its caves keep their probes while
 the planet spins, moves, or the floating origin follows the player to another one. Everything else
-uses the world's cells, which start over on a rebase. Up to 14 bodies are held, those with the nearest
+uses the world's cells, which start over on a rebase: a scene in open space, without planets or
+terrain, runs entirely on them. Up to 14 bodies are held, those with the nearest
 ground first; the rest use the world's.
 
 In `.rendersettings`: `gi_probes` (finest probes; the three coarser cascades add about 60 % more),
 `gi_probe_spacing` (metres between probes at the eye) and `gi_probe_density` (probes from the eye to
-the end of each level, 48 at most, what a key can tell apart). When a cascade passes 85 % the levels
+the end of each level, 48 at most, what a key can tell apart), `gi_probe_cascades` (2 to 4),
+`gi_probe_tile` and `gi_probe_decay` (how much old light a bin keeps a frame). With the defaults the
+bins take 72 MB; they grow in proportion to `gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels
 move coarser on their own, and back slowly under 70 %.
 
 **GI probes** colours each pixel by its probe: the hue is the level, the shade the slot, so a cell
 that changes shade changed probe; slivers thinner than a tile may read magenta, no probe. The bars
 across the top are the cascades from the finest, as full as they are: orange out of slots, red when a
-slot was lost or handed out twice. **GI probe age** is red for a newborn and green after 32 frames. A
-`.puffin` capture notes each cascade's count, births and level bias on `gi probes`.
+slot was lost or handed out twice. **GI probe age** is red for a newborn and green after 32 frames.
+**GI probe light** shows what each pixel's own probe gives a white surface before any merge, so it is
+blocky and grained. A
+`.puffin` capture notes each cascade's count, births, rays and level bias on `gi probes`, and times the rays as
+`gi probe rays`.
 
 ### What was tried, and the references kept
 
