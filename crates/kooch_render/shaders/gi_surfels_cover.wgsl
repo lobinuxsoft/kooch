@@ -1,19 +1,17 @@
 
 // Per pixel, before the shading (#2149, #2150): gather the surfels whose disc reaches the pixel into
 // the irradiance the shading reads and mark them seen; then, as W298 SurfelGI's
-// `SurfelGenerationPass` (MIT), each 16×16 tile's least covered pixel spawns a surfel under the
-// placement cover and removes its top surfel over the removal cover, both on the tile's turn.
+// `SurfelGenerationPass` (MIT), each 16×16 tile spawns one surfel at a time and removes the top one
+// over its least covered pixel, both on the tile's turn.
 
 // A newborn's weight ramps in over this many traced frames, so its first noisy rays do not pop; the
 // floor keeps a spot only newborns reach lit with their neighbour-seeded light instead of a hole.
 const SURFEL_FADE_FRAMES: f32 = 64.0;
 const SURFEL_FADE_FLOOR: f32 = 0.05;
-// W298's `placementThreshold` and `removalThreshold`: a tile's least covered pixel spawns at or under
-// the first and removes over the second, the gap keeping the two from trading one surfel (flicker).
-const SURFEL_SPAWN_COVER: f32 = 2.0;
+// The spacing decides where surfels go; W298's covers only bound them: none spawns over the first, a
+// tile removes over the second, and the gap between keeps the two from trading one (flicker).
+const SURFEL_SPAWN_COVER: f32 = 3.0;
 const SURFEL_REMOVE_COVER: f32 = 4.0;
-// Under this cover a tile is a reveal: it fills on the shortest turn, before evenness matters.
-const SURFEL_BARE_COVER: f32 = 1.0;
 // A cover tile's side in pixels: `gi_cover`'s workgroup, `TILE` in pass.rs.
 const SURFEL_TILE: u32 = 16u;
 // Cosine floor of the grazing widening, about 87 degrees.
@@ -175,7 +173,7 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
             if facing > 0.5 && d2 < g.nearest {
                 g.nearest = d2;
                 g.near_light = surfel_irradiance(slot, sn);
-                g.near_gap = s.w * spacing(s.w);
+                g.near_gap = spacing(s.w);
             }
             let fade = max(saturate(f32(m.y & 0xffu) / SURFEL_FADE_FRAMES), SURFEL_FADE_FLOOR);
             let spatial = falloff * mix(facing * facing, 1.0, broad) * plane;
@@ -197,6 +195,8 @@ fn gather(world: vec3<f32>, n: vec3<f32>, mark: bool) -> Gather {
 // The tile's least covered pixel, as W298's `groupShareMinCoverage`: f16 coverage, a random byte
 // that breaks ties, then the lane.
 var<workgroup> least_key: atomic<u32>;
+// The tile's pixel farthest from any surfel, packed alike: Mitchell's best candidate, the one to spawn.
+var<workgroup> lone_key: atomic<u32>;
 // The tile's covered light, summed down to [0], for the pixels no surfel reaches yet (#2168).
 var<workgroup> tile_lit: array<vec4<f32>, 256>;
 
@@ -207,6 +207,7 @@ fn gi_cover(
 ) {
     if lane == 0u {
         atomicStore(&least_key, SURFEL_NO_KEY);
+        atomicStore(&lone_key, SURFEL_NO_KEY);
     }
     workgroupBarrier();
     let pixel = id.xy;
@@ -238,6 +239,8 @@ fn gi_cover(
             let noise = surfel_hash(pixel.x + pixel.y * surfels.size.x + surfels.life.x * 7919u);
             let cover = pack2x16float(vec2<f32>(g.cover, 0.0)) & 0xffffu;
             atomicMin(&least_key, (cover << 16u) | ((noise & 0xffu) << 8u) | lane);
+            let near = 1.0 - saturate(sqrt(g.nearest) / surfel_radius(world));
+            atomicMin(&lone_key, (u32(near * 65534.0) << 16u) | ((noise & 0xffu) << 8u) | lane);
             if g.weight > 0.0 {
                 var light = accumulate(g.light / g.weight, world);
                 light = mix(light, far_lit.rgb, far_lit.w);
@@ -260,8 +263,7 @@ fn gi_cover(
     let least = atomicLoad(&least_key);
     let chosen = least != SURFEL_NO_KEY && (least & 0xffu) == lane;
     // `tune.x` is the radius in pixels: past it one tile's surfel does not cover another's.
-    let turn = tile_turn(pixel, select(surfels.tune.x, 0.0, g.cover < SURFEL_BARE_COVER));
-    if chosen && g.cover > SURFEL_REMOVE_COVER && turn {
+    if chosen && g.cover > SURFEL_REMOVE_COVER && tile_turn(pixel, surfels.tune.x) {
         surfel_meta[g.top].y = surfel_meta[g.top].y | SURFEL_CROWDED;
     }
     // Uncovered floor takes its tile's light: the sky is far brighter than a shadow, so falling
@@ -281,7 +283,9 @@ fn gi_cover(
         textureStore(irradiance_out, vec2<i32>(pixel), out);
         textureStore(history_out, vec2<i32>(pixel), history);
     }
-    if !chosen || !reached || g.cover > SURFEL_SPAWN_COVER || !turn {
+    let loneliest = atomicLoad(&lone_key);
+    if loneliest == SURFEL_NO_KEY || (loneliest & 0xffu) != lane || g.cover > SURFEL_SPAWN_COVER
+        || !tile_turn(pixel, surfels.tune.x * surfels.tune.w) {
         return;
     }
     // A grazing pixel's position is too imprecise to anchor a surfel (src-dgi).
@@ -291,7 +295,7 @@ fn gi_cover(
     let radius = surfel_radius(world);
     // Poisson-disk spacing: closer than the gap `redundant` would recycle it and the spot would spawn
     // again. Only a surfel that lights this pixel counts, so corners and walls still fill.
-    let gap = radius * spacing(radius);
+    let gap = spacing(radius);
     if g.nearest < gap * gap {
         return;
     }
@@ -318,7 +322,7 @@ fn gi_cover(
     // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
     // Without neighbours, the tile's light; the sky only when the whole tile is uncovered.
     var seeded = 0u;
-    var e = sky_radiance(n);
+    var e = open_sky(world, n);
     if g.weight > 0.0 {
         e = g.light / g.weight;
         seeded = 2u;

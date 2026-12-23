@@ -1792,12 +1792,13 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. The spawn is
    W298 SurfelGI's `SurfelGenerationPass`, transpiled: the coverage sums smoothstep(facing × linear
    falloff) over every surfel facing the pixel within its radius (the slab, the facing floor and the
-   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile's
-   least covered pixel spawns a surfel at a coverage of 2 or less and marks its top surfel for
-   removal over 4. Two rules keep the distribution even, where W298 uses a random chance: tiles
-   take turns, so those acting in one frame are at least a surfel radius apart and see each other's
-   result (a reveal, coverage under 1, uses a shorter turn), and a spawn keeps `gi_surfel_spacing`
-   of its radius from the nearest surfel lighting that pixel, as Poisson-disk sampling. The
+   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile
+   marks its top surfel for removal when its least covered pixel sums over 4. Placement is
+   Poisson-disk sampling instead of W298's random chance: the tile's pixel farthest from any surfel
+   spawns one if it is at least `gi_surfel_spacing` of its radius from the nearest surfel lighting it
+   (and its coverage is 3 or less), and tiles take turns, so two never fill the same gap in one frame.
+   Every gap wide enough is filled and none narrower is, so neighbours sit at about one spacing
+   everywhere on screen. The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
@@ -1835,8 +1836,8 @@ Alive and dead slots are index lists under atomic counters: no slot links to ano
 a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 
 In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
-surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
-denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
+surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (the
+distance between surfels over their radius, 0.5 at least; lower is denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
 disagrees; clears dark and far noise faster, costs more), `gi_ray_provider` and `gi_hardware_reach`.
 The guiding lobes and radial depth add 544 bytes a surfel.
 
@@ -1874,6 +1875,10 @@ The surfels' gather composes it: the sky's radiance times the visibility plus th
 the bounce, crossfaded in over the last quarter before `gi_far_from`, and it is also what a pixel
 no surfel reaches falls back to when its whole tile is uncovered, and what seeds a lone newborn.
 Two levels blend over their last 8 texels. It holds 1.25 MiB.
+
+It maps only the open surface. A point more than a texel under it, in a cave or a tunnel, keeps its
+surfels at any distance, and a ray that finds nothing there, or hits a wall with no surfel, brings no
+light instead of the sky's.
 
 **Time targets (#2177).** Each layer times itself with its own GPU timestamps, so this works without
 the profiler, and steers its work toward a target in milliseconds, as dynamic resolution does:

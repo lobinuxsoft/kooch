@@ -34,8 +34,7 @@ pub struct GiSettings {
     pub surfels: u32,
     /// A surfel's radius in screen pixels near the camera; past `SURFEL_GROWTH` it grows faster.
     pub surfel_pixels: f32,
-    /// How close a new surfel may spawn to its nearest neighbour near the camera, as a fraction of
-    /// the radius; farther levels space wider.
+    /// The distance between surfels, as a fraction of their radius, 0.5 at least.
     pub surfel_spacing: f32,
     /// Rays a surfel shoots on its turn: every frame while newborn or disagreeing, every 1–8 frames
     /// once settled, by distance.

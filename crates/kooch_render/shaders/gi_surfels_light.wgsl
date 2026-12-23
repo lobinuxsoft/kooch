@@ -131,7 +131,7 @@ fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
     if any(f.lo > f.hi) {
         return false;
     }
-    let gap = p.w * spacing(p.w) * SURFEL_THIN_HYSTERESIS;
+    let gap = spacing(p.w) * SURFEL_THIN_HYSTERESIS;
     let k = froxel_of(p.xyz);
     let first = cell_first(k);
     let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);

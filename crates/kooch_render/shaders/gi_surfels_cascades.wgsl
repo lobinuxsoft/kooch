@@ -216,7 +216,7 @@ fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
             merged = merged / total;
         } else {
             // No c1 probe in reach: the interval opens straight onto the sky.
-            merged = cascade_merge(near, vec4<f32>(sky_radiance(dir), 1.0));
+            merged = cascade_merge(near, vec4<f32>(open_sky(p.xyz, dir), 1.0));
         }
         // Equal-area intervals, 4π/16 sr each, over the SH's 2π hemisphere.
         let l = merged.rgb * 0.125;
@@ -258,7 +258,7 @@ fn cascades_color(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.02);
     }
     let p = place[slot];
-    let disc = 0.5 * p.w * spacing(p.w);
+    let disc = 0.5 * spacing(p.w);
     if !(nearest < disc * disc) {
         return vec3<f32>(0.02);
     }

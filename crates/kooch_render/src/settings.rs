@@ -274,8 +274,8 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfel_pixels")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
     pub gi_surfel_pixels: f32,
-    /// How close a new surfel may spawn to its nearest neighbour, as a fraction of its radius.
-    /// Lower is denser: smoother light, more cost.
+    /// The distance between surfels, as a fraction of their radius. Lower is denser: smoother light,
+    /// more cost. Under 0.5 reads as 0.5, where the pool's cover limits would break the even spacing.
     #[serde(default = "default_gi_surfel_spacing")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_SPACING_RANGE)]
     pub gi_surfel_spacing: f32,

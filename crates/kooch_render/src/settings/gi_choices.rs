@@ -45,7 +45,7 @@ pub(super) fn default_gi_surfel_spacing() -> f32 {
 
 pub(super) const GI_SURFEL_SPACING_RANGE: kooch_ecs::reflect::FieldRange =
     kooch_ecs::reflect::FieldRange {
-        min: 0.1,
+        min: 0.5,
         max: 1.0,
         step: 0.05,
     };

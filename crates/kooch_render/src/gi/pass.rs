@@ -282,7 +282,7 @@ impl SurfelPass {
                     pixels,
                     view.exposure,
                     settings.surfel_slab.clamp(0.02, 1.0),
-                    settings.surfel_spacing.clamp(0.05, 1.0),
+                    settings.surfel_spacing.clamp(0.5, 1.0),
                 ],
                 paint: [
                     view.size.0 as f32 / view.render_size.0.max(1) as f32,
