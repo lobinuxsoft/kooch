@@ -131,7 +131,7 @@ fn redundant(slot: u32, p: vec4<f32>, n: vec3<f32>) -> bool {
     if any(f.lo > f.hi) {
         return false;
     }
-    let gap = p.w * spacing(p.w) * SURFEL_THIN_HYSTERESIS;
+    let gap = spacing(p.w) * SURFEL_THIN_HYSTERESIS;
     let k = froxel_of(p.xyz);
     let first = cell_first(k);
     let last = min(first + min(atomicLoad(&grid[k]), 2u * SURFEL_CELL_LIMIT), surfels.life.y);
@@ -207,6 +207,27 @@ fn traced_ray(slot: u32, frame_basis: mat3x3<f32>, origin: vec3<f32>, k: u32, ma
     return TracedRay(dir, hit.rgb, 1.0 / (2.0 * SURFEL_PI * max(pdf, 1e-4)));
 }
 
+// One frame's SH into the surfel's own through the estimator: noise and small jumps average out, a
+// real change of light catches up.
+fn blend_light(slot: u32, samples: u32, fresh_r: vec4<f32>, fresh_g: vec4<f32>, fresh_b: vec4<f32>) {
+    var est = estimate_load(slot);
+    let base = slot * 3u;
+    let old_r = sh_unpack(sh[base]);
+    let old_g = sh_unpack(sh[base + 1u]);
+    let old_b = sh_unpack(sh[base + 2u]);
+    let raw = max(vec3<f32>(fresh_r.x, fresh_g.x, fresh_b.x), vec3<f32>(0.0));
+    let step = estimate_step(raw, vec3<f32>(old_r.x, old_g.x, old_b.x), &est);
+    estimate_store(slot, est);
+    // The firefly clamp scales each channel's direction with its mean.
+    let kept = step.xyz / max(raw, vec3<f32>(1e-6));
+    // A newborn averages its first frames plainly, before the estimator has a deviation to trust;
+    // once grown, the estimator alone sets the history, or 1/cap would floor it at 50 frames.
+    let alpha = select(step.w, max(1.0 / f32(samples + 1u), step.w), samples < SURFEL_SAMPLES_CAP);
+    sh[base] = sh_pack(mix(old_r, vec4<f32>(step.x, fresh_r.yzw * kept.x), alpha));
+    sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(step.y, fresh_g.yzw * kept.y), alpha));
+    sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, fresh_b.yzw * kept.z), alpha));
+}
+
 // Per surfel in the next list, seen or not: one off screen keeps its light current (webgiya).
 @compute @workgroup_size(SURFEL_GROUP)
 fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -224,8 +245,7 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let frame_basis = surfel_basis(n);
     let origin = p.xyz + n * (p.w * 0.25);
     let samples = m.w & 0xffu;
-    var est = estimate_load(slot);
-    let rays = ray_count(slot, p, m, est.inconsistency);
+    let rays = ray_count(slot, p, m, estimate_load(slot).inconsistency);
     if rays == 0u {
         return;
     }
@@ -247,21 +267,7 @@ fn gi_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh_r = vec4<f32>(mean.r * inv, r * inv);
     let fresh_g = vec4<f32>(mean.g * inv, g * inv);
     let fresh_b = vec4<f32>(mean.b * inv, b * inv);
-    let base = slot * 3u;
-    let old_r = sh_unpack(sh[base]);
-    let old_g = sh_unpack(sh[base + 1u]);
-    let old_b = sh_unpack(sh[base + 2u]);
-    let raw = max(vec3<f32>(fresh_r.x, fresh_g.x, fresh_b.x), vec3<f32>(0.0));
-    let step = estimate_step(raw, vec3<f32>(old_r.x, old_g.x, old_b.x), &est);
-    estimate_store(slot, est);
-    // The firefly clamp scales each channel's direction with its mean.
-    let kept = step.xyz / max(raw, vec3<f32>(1e-6));
-    // A newborn averages its first frames plainly, before the estimator has a deviation to trust;
-    // once grown, the estimator alone sets the history, or 1/cap would floor it at 50 frames.
-    let alpha = select(step.w, max(1.0 / f32(samples + 1u), step.w), samples < SURFEL_SAMPLES_CAP);
-    sh[base] = sh_pack(mix(old_r, vec4<f32>(step.x, fresh_r.yzw * kept.x), alpha));
-    sh[base + 1u] = sh_pack(mix(old_g, vec4<f32>(step.y, fresh_g.yzw * kept.y), alpha));
-    sh[base + 2u] = sh_pack(mix(old_b, vec4<f32>(step.z, fresh_b.yzw * kept.z), alpha));
+    blend_light(slot, samples, fresh_r, fresh_g, fresh_b);
     surfel_meta[slot].w = min(samples + 1u, SURFEL_SAMPLES_CAP);
     let traced = min((m.y & 0xffu) + 1u, 255u);
     let crowded = m.y & SURFEL_CROWDED;

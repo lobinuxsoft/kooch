@@ -1792,9 +1792,13 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    thin walls; the pixel's own albedo and normal map carry the detail. A newborn fades in over 64 frames from a 5% floor, so a spot only newborns reach shows their seeded light rather than a hole. The spawn is
    W298 SurfelGI's `SurfelGenerationPass`, transpiled: the coverage sums smoothstep(facing × linear
    falloff) over every surfel facing the pixel within its radius (the slab, the facing floor and the
-   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile's
-   least covered pixel spawns a surfel at a coverage of 2 or less and marks its top surfel for
-   removal over 4, either with a chance of 0.3 × its depth (near pixels less often). The
+   radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile
+   marks its top surfel for removal when its least covered pixel sums over 4. Placement is
+   Poisson-disk sampling instead of W298's random chance: the tile's pixel farthest from any surfel
+   spawns one if it is at least `gi_surfel_spacing` of its radius from the nearest surfel lighting it
+   (and its coverage is 3 or less), and tiles take turns, so two never fill the same gap in one frame.
+   Every gap wide enough is filled and none narrower is, so neighbours sit at about one spacing
+   everywhere on screen. The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
@@ -1832,8 +1836,8 @@ Alive and dead slots are index lists under atomic counters: no slot links to ano
 a floating-origin rebase or a new `gi_surfel_pixels` resets the pool.
 
 In `.rendersettings`, group *Global illumination*: `gi_enabled`, `gi_surfels` (pool size, 180 bytes a
-surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (lower is
-denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
+surfel with its light, estimator, anchor, lists and cell entries), `gi_surfel_pixels`, `gi_surfel_spacing` (the
+distance between surfels over their radius, 0.5 at least; lower is denser: smoother light, more cost), `gi_rays`, `gi_ray_budget` (extra rays a frame where the light still
 disagrees; clears dark and far noise faster, costs more), `gi_ray_provider` and `gi_hardware_reach`.
 The guiding lobes and radial depth add 544 bytes a surfel.
 
@@ -1885,6 +1889,27 @@ Hardware runs and no target scales them yet, so a handheld that meets `gi_rays_m
 over its frame there. A handheld
 and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
 (#2193).
+
+**Surfel Radiance Cascades (#2178).** `gi_cascades`, on by default, shoots the surfels' rays as
+src-dgi's cascades (MIT, mxcop/src-dgi). Every surfel is a c0 probe of 16 world octahedral
+directions that look only two radii out; every fourth slot is also a c1 probe of 64 directions that
+run from there to `gi_hardware_reach` and alone see the sky. Each frame traces one direction in every
+4×4 block (src-dgi's temporal mode), skips those under the surfel's horizon, merges each c0
+direction with its four nearest c1 probes' children, and averages the result into the same SH the
+shading reads, through the estimator the previous rays used, so shadows do not flicker. Each c1 probe
+points its directions at its own fixed spot in their cells (src-dgi's jitter, held still), so
+neighbours do not all miss the same light, and every surfel takes 70% of its light from those around
+it (W298 SurfelGI's irradiance sharing), which evens out what each saw. A change of light therefore
+takes longer to settle than without sharing. A newborn
+traces all its directions once, or it would light with the slot's last occupant's. It costs about
+one ray a surfel a frame, since half the directions fall under the horizon, and does not use
+`gi_rays` or `gi_ray_budget`; a direction is up to 16 frames old. On the OneXFly `gi rays` reads 1.1
+ms, against 7 ms before. Off keeps the previous rays until they go.
+
+The **GI cascades** debug view draws each surfel as a disc: green where its light comes from c0's near
+hits, blue where it comes from c1, dark where it has none. Magenta is a surfel with no c1 probe in
+reach: it takes the open sky as its far light, which leaks indoors. A white dot marks each c1 probe.
+The view is flat grey while `gi_cascades` is off.
 
 **Learnt albedo (#2158).** The compute shading also writes each pixel's base colour, and every surfel
 the camera sees blends the colour drawn under it into its own. An off-screen hit, on a mesh or on the

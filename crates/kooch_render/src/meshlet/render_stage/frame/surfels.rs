@@ -19,6 +19,7 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
         MeshletDebugMode::GiIrradiance => SurfelPaint::Irradiance,
         MeshletDebugMode::GiRays => SurfelPaint::Rays,
         MeshletDebugMode::GiSurfelAge => SurfelPaint::Age,
+        MeshletDebugMode::GiCascades => SurfelPaint::Cascades,
         _ => SurfelPaint::Off,
     }
 }

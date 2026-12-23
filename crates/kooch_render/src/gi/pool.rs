@@ -50,6 +50,10 @@ pub struct SurfelPool {
     /// webgiya's guiding lobes, 72 f32 a slot, and radial depth, 16 moments a slot (#2166).
     pub(super) guiding: wgpu::Buffer,
     pub(super) radial: wgpu::Buffer,
+    /// src-dgi's intervals (#2178), rgba16f: 16 a slot for c0, then 64 a fourth slot for c1.
+    pub(super) cascades: wgpu::Buffer,
+    /// Whether the rays run as src-dgi's cascades this frame.
+    pub(super) cascaded: bool,
     /// This frame's bindings, kept from the update for the paint after the shading.
     pub(super) bound: Option<wgpu::BindGroup>,
     /// `state` read back for the capture, and the ring slot this frame copied into.
@@ -149,6 +153,8 @@ impl SurfelPool {
             albedo: storage(device, "gi_surfel_albedo", slots * 4),
             guiding: storage(device, "gi_surfel_guiding", slots * 72 * 4),
             radial: storage(device, "gi_surfel_radial", slots * 16 * 16),
+            cascades: storage(device, "gi_surfel_cascades", slots * 32 * 8),
+            cascaded: false,
             bound: None,
             requests: crate::meshlet::CounterRing::new(device, "gi_surfel_state"),
             pending: None,

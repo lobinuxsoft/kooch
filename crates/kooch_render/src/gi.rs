@@ -34,8 +34,7 @@ pub struct GiSettings {
     pub surfels: u32,
     /// A surfel's radius in screen pixels near the camera; past `SURFEL_GROWTH` it grows faster.
     pub surfel_pixels: f32,
-    /// How close a new surfel may spawn to its nearest neighbour near the camera, as a fraction of
-    /// the radius; farther levels space wider.
+    /// The distance between surfels, as a fraction of their radius, 0.5 at least.
     pub surfel_spacing: f32,
     /// Rays a surfel shoots on its turn: every frame while newborn or disagreeing, every 1–8 frames
     /// once settled, by distance.
@@ -62,6 +61,8 @@ pub struct GiSettings {
     pub rays_ms: f32,
     /// GPU milliseconds the far layer's light aims for, scaling the levels lit a frame; 0 is one.
     pub far_ms: f32,
+    /// The rays as src-dgi's Surfel Radiance Cascades, the surfels as c0.
+    pub cascades: bool,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -89,6 +90,7 @@ impl Default for GiSettings {
             far_albedo: 0.3,
             rays_ms: 0.0,
             far_ms: 0.0,
+            cascades: true,
         }
     }
 }

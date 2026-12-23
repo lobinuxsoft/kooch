@@ -79,7 +79,7 @@ const SURFEL_CROWDED: u32 = 0x200u;
 // Mirrors `INSTANCE_PLANET` in kooch_render, and the tint's planet half.
 const SURFEL_PLANET: u32 = 32u;
 const SURFEL_PLANET_MASK: u32 = 0xffff0000u;
-const SURFEL_THIN_HYSTERESIS: f32 = 0.75;
+const SURFEL_THIN_HYSTERESIS: f32 = 0.85;
 const SURFEL_THIN_RATE: f32 = 0.1;
 // Frames unseen over which a surfel becomes worth recycling.
 const SURFEL_RECENCY_MIN: f32 = 32.0;
@@ -294,12 +294,10 @@ fn beyond_reach(p: vec3<f32>) -> bool {
     return level_continuous(p) >= f32(SURFEL_LEVELS) || far_takes(p);
 }
 
-// The gap a spawn needs to its nearest neighbour, as a fraction of the radius: dense near, sparse
-// far, growing smoothly so no distance shows a step.
+// The gap a spawn needs to its nearest neighbour, in metres. One fraction of the radius everywhere:
+// the radius already follows the distance, so the spacing is even on screen.
 fn spacing(radius: f32) -> f32 {
-    let near = surfels.tune.w;
-    let t = saturate(radius_level(radius) / f32(SURFEL_LEVELS - 1u));
-    return mix(near, min(near + 0.3, 1.0), t);
+    return radius * surfels.tune.w;
 }
 
 fn inverse3(m: mat3x3<f32>) -> mat3x3<f32> {

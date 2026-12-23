@@ -274,8 +274,8 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_surfel_pixels")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
     pub gi_surfel_pixels: f32,
-    /// How close a new surfel may spawn to its nearest neighbour, as a fraction of its radius.
-    /// Lower is denser: smoother light, more cost.
+    /// The distance between surfels, as a fraction of their radius. Lower is denser: smoother light,
+    /// more cost. Under 0.5 reads as 0.5, where the pool's cover limits would break the even spacing.
     #[serde(default = "default_gi_surfel_spacing")]
     #[reflect(group = "Global illumination", range = GI_SURFEL_SPACING_RANGE)]
     pub gi_surfel_spacing: f32,
@@ -325,6 +325,11 @@ pub struct RenderSettings {
     #[serde(default)]
     #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
     pub gi_far_ms: f32,
+    /// The surfels' rays as Surfel Radiance Cascades (#2178): about one short ray a surfel a frame,
+    /// steadier and cheaper. Off, each surfel shoots `gi_rays` plus its share of `gi_ray_budget`.
+    #[serde(default = "default_gi_cascades")]
+    #[reflect(group = "Global illumination")]
+    pub gi_cascades: bool,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]

@@ -156,6 +156,7 @@ pub(super) fn bind(
         },
         buffer(31, &pool.albedo),
         buffer(32, &pool.radial),
+        buffer(38, &pool.cascades),
     ]);
     entries.push(buffer(20, view.materials.unwrap_or(&blank.buffer)));
     let terrain = view.terrain;
@@ -338,6 +339,8 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
     entries.push(storage(31));
     // webgiya's radial depth (#2166).
     entries.push(storage(32));
+    // src-dgi's cascade intervals (#2178).
+    entries.push(storage(38));
     // The materials, the terrain's planets and its field's cascades, on either provider (#2158).
     entries.extend((20..=23).map(read_only));
     entries.push(wgpu::BindGroupLayoutEntry {

@@ -45,10 +45,14 @@ pub(super) fn default_gi_surfel_spacing() -> f32 {
 
 pub(super) const GI_SURFEL_SPACING_RANGE: kooch_ecs::reflect::FieldRange =
     kooch_ecs::reflect::FieldRange {
-        min: 0.1,
+        min: 0.5,
         max: 1.0,
         step: 0.05,
     };
+
+pub(super) fn default_gi_cascades() -> bool {
+    true
+}
 
 pub(super) fn default_gi_ray_provider() -> u32 {
     crate::gi::GiSettings::default().ray_provider
@@ -213,6 +217,7 @@ impl super::RenderSettings {
             far_albedo: self.gi_far_albedo,
             rays_ms: self.gi_rays_ms,
             far_ms: self.gi_far_ms,
+            cascades: self.gi_cascades,
         }
     }
 }

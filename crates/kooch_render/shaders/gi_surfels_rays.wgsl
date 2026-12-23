@@ -63,8 +63,13 @@ fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
 
 // The light a ray brings back, and in w how far it went, negative on a miss.
 fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
-    let scene = tlas_hit(origin, dir, surfels.hardware.y);
-    let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
+    return ray_light_to(origin, dir, surfels.hardware.y);
+}
+
+// `ray_light` within `limit` metres: a cascade's interval (#2178).
+fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
+    let scene = tlas_hit(origin, dir, limit);
+    let reach = select(limit, scene.t, scene.t >= 0.0);
     let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
     if ground.t >= 0.0 {
         let p = origin + dir * ground.t;

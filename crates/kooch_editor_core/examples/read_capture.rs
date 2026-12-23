@@ -126,6 +126,10 @@ fn main() -> anyhow::Result<()> {
         over_time(&samples(&view, &frames)?);
     }
 
+    if std::env::args().any(|a| a == "--pacing") {
+        pacing(&samples(&view, &frames)?);
+    }
+
     if std::env::args().any(|a| a == "--split") {
         split(&view, &frames)?;
     }
@@ -189,6 +193,56 @@ fn samples(
         });
     }
     Ok(samples)
+}
+
+/// How evenly frames arrive: their histogram, then the late ones against the rest (#2147). A late
+/// frame whose GPU time matches the others was held at the swapchain, not by its work.
+fn pacing(samples: &[Sample]) {
+    let acquire = |s: &Sample| -> f64 {
+        s.self_ms
+            .iter()
+            .filter(|(path, _)| path.contains("vkAcquireNextImageKHR"))
+            .map(|(_, ms)| ms)
+            .sum()
+    };
+    let mut sorted: Vec<f64> = samples.iter().map(|s| s.ms).collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    println!("\n── pacing (median {median:.2} ms) ──");
+    for low in (0..60).step_by(2) {
+        let range = f64::from(low)..f64::from(low + 2);
+        let count = samples.iter().filter(|s| range.contains(&s.ms)).count();
+        if count > 0 {
+            println!("{low:>4} ms {count:>5}");
+        }
+    }
+    let late = |s: &Sample| s.ms > median * 1.4;
+    println!(
+        "{:>7} {:>6} {:>9} {:>8} {:>9} {:>9}",
+        "", "frames", "frame ms", "GPU ms", "acquire", "the rest"
+    );
+    for (name, want) in [("on time", false), ("late", true)] {
+        let set: Vec<&Sample> = samples.iter().filter(|s| late(s) == want).collect();
+        let mean = |f: &dyn Fn(&Sample) -> f64| {
+            set.iter().map(|s| f(s)).sum::<f64>() / set.len().max(1) as f64
+        };
+        let (ms, wait) = (mean(&|s| s.ms), mean(&acquire));
+        println!(
+            "{name:>7} {:>6} {ms:>9.2} {:>8.2} {wait:>9.2} {:>9.2}",
+            set.len(),
+            mean(&|s| s.gpu_ms),
+            ms - wait
+        );
+    }
+    let at: Vec<usize> = (0..samples.len()).filter(|&i| late(&samples[i])).collect();
+    let mut gaps: HashMap<usize, usize> = HashMap::new();
+    for pair in at.windows(2) {
+        *gaps.entry(pair[1] - pair[0]).or_default() += 1;
+    }
+    let mut gaps: Vec<_> = gaps.into_iter().collect();
+    gaps.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    gaps.truncate(6);
+    println!("  frames from one late frame to the next, (gap, times): {gaps:?}");
 }
 
 /// Walks the capture in order and reports whether it is getting slower.
