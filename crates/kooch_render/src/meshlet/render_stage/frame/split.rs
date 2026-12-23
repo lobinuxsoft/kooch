@@ -115,7 +115,7 @@ impl MeshletRenderStage {
                 rays,
                 materials: materials.as_ref().map(|m| m.pool().buffer()),
                 terrain: terrain.as_ref(),
-                field: field,
+                field,
                 pages: pages_of(&self.page_raster, &self.page_marker, resources, view_id),
             },
         };
