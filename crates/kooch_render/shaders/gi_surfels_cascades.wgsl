@@ -1,5 +1,5 @@
 
-// Spike (#2178): the surfels' rays as Surfel Radiance Cascades, after src-dgi (MIT,
+// #2178: the surfels' rays as Surfel Radiance Cascades, after src-dgi (MIT,
 // github.com/mxcop/src-dgi, `surfels/{gather,merge}.slang`). Every surfel is a c0 probe of 4×4
 // world octahedral intervals over [0, 2r]; every fourth slot is also a c1 probe of 8×8 over
 // [2r, reach]. With two cascades c1 is the top: it alone sees the sky, and it runs to the hardware
@@ -91,9 +91,9 @@ fn gi_cascade_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let origin = p.xyz + n * (p.w * 0.25);
     let local = transpose(surfel_basis(n));
-    let samples = m.w & 0xffu;
-    // A newborn holds the last occupant's intervals: it traces them all once.
-    let fresh = samples == 0u;
+    // A newborn holds the last occupant's intervals, light from another place: it traces them all
+    // once. By its traced frames, not its samples, which a spawn seeds above zero.
+    let fresh = (m.y & 0xffu) == 0u;
     let c0_end = p.w * CASCADE_C0_REACH;
     var rays = 0u;
     for (var i = 0u; i < CASCADE_C0_WIDTH * CASCADE_C0_WIDTH; i = i + 1u) {

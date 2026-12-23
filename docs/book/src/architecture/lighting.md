@@ -1886,15 +1886,16 @@ over its frame there. A handheld
 and a desktop preset are two `.rendersettings` with different targets, chosen as the active one
 (#2193).
 
-**Surfel Radiance Cascades, a spike (#2178).** `gi_cascades` swaps the surfels' rays for
+**Surfel Radiance Cascades (#2178).** `gi_cascades`, on by default, shoots the surfels' rays as
 src-dgi's cascades (MIT, mxcop/src-dgi). Every surfel is a c0 probe of 16 world octahedral
 directions that look only two radii out; every fourth slot is also a c1 probe of 64 directions that
 run from there to `gi_hardware_reach` and alone see the sky. Each frame traces one direction in every
 4×4 block (src-dgi's temporal mode), skips those under the surfel's horizon, merges each c0
 direction with its four nearest c1 probes' children, and projects the result into the same SH the
-shading reads. It costs about one ray a surfel a frame, since half the directions fall under the horizon, and does not use `gi_rays` or
-`gi_ray_budget`; a direction is up to 16 frames old. It exists to be measured against off on the
-OneXFly, and the verdict goes into #2178.
+shading reads. A newborn traces all its directions once, or it would light with the slot's last
+occupant's. It costs about one ray a surfel a frame, since half the directions fall under the
+horizon, and does not use `gi_rays` or `gi_ray_budget`; a direction is up to 16 frames old. On the
+OneXFly `gi rays` reads 1.1 ms, against 7 ms before. Off keeps the previous rays until they go.
 
 The **GI cascades** debug view draws each surfel as a disc: green where its light comes from c0's near
 hits, blue where it comes from c1, dark where it has none. Magenta is a surfel with no c1 probe in
