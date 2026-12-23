@@ -205,7 +205,7 @@ pub(crate) const DEBUG_KEYS: [(egui::Key, MeshletDebugMode); 10] = [
     (egui::Key::F4, MeshletDebugMode::GiIrradiance),
     (egui::Key::F5, MeshletDebugMode::GiIndirect),
     (egui::Key::F6, MeshletDebugMode::GiRays),
-    (egui::Key::F7, MeshletDebugMode::GiSurfelAge),
+    (egui::Key::F7, MeshletDebugMode::GiProbeCells),
     (egui::Key::F8, MeshletDebugMode::AmbientOcclusion),
     (egui::Key::F9, MeshletDebugMode::VirtualPages),
     (egui::Key::F10, MeshletDebugMode::Normals),

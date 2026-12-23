@@ -702,7 +702,7 @@ cursor captured), the function keys switch it (#2165):
 | Key | View | Key | View |
 |---|---|---|---|
 | F1 | Off | F6 | GI rays |
-| F2 | Wireframe over | F7 | GI surfel age |
+| F2 | Wireframe over | F7 | GI cells |
 | F3 | GI surfels | F8 | AO |
 | F4 | GI irradiance | F9 | Virtual shadow pages |
 | F5 | GI | F10 | Normals |

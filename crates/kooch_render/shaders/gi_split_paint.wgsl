@@ -1,8 +1,8 @@
 // The probe tables' debug views (#2202). "GI probes": each pixel in the hue of its level and the
 // shade of its probe's slot, so a cell that changes shade changed probe. "GI probe age": red
-// newborn, green once 32 frames old. "GI probe light": what each pixel's own probe gives a white
-// surface, the coarser cascades sampled in one bin of the four, so it is blocky and grained: the
-// merge that smooths it is not this view's. Magenta in all of them has no probe.
+// newborn, green once 32 frames old. "GI probe light": what the probes
+// give a white surface. "GI cells": the cells themselves, each cascade's around the finer one's.
+// Magenta in all of them has no probe.
 // The top rows are the ledger, a bar a cascade from the finest: how full it is, green; orange when
 // it ran out of slots, red when a slot was lost or handed out twice.
 
@@ -36,52 +36,33 @@ fn ledger_color(pixel: vec2<u32>) -> vec3<f32> {
     return select(vec3<f32>(0.1, 0.85, 0.2), vec3<f32>(0.9, 0.5, 0.0), short);
 }
 
-// The light a surface gets from one c0 probe and the coarser ones around it.
-fn probe_light(pixel: vec2<u32>, spot: Spot, level: i32, slot: u32) -> vec3<f32> {
-    let cell = spot_cell(spot, level);
-    var slots = array<u32, 4>(slot, SPLIT_NONE, SPLIT_NONE, SPLIT_NONE);
-    for (var n = 1u; n < split.tiles.z; n = n + 1u) {
-        slots[n] = find_slot(n, key_of(cell >> vec3<u32>(n), level, spot.body), split.clock.y);
+// How much of a pixel lies on a cell's edge, for one cascade. Measured along the surface: a floor
+// flush with a cell's face would be all edge.
+fn edge_cover(spot: Spot, level: i32, n: u32, pixel_size: f32) -> f32 {
+    let spacing = cell_spacing(level, n);
+    // Cells of a few pixels are only noise.
+    if spacing < pixel_size * 6.0 {
+        return 0.0;
     }
-    var sum = vec4<f32>(0.0);
-    for (var b = 0u; b < split.bins[0].x; b = b + 1u) {
-        let facing = dot(bin_direction(b, 0u), spot.normal);
-        if !(facing > 0.0) {
-            continue;
-        }
-        var random = mix_key(pixel.y * 8192u + pixel.x + b * 104729u);
-        var bin = b;
-        var through = 1.0;
-        var light = vec3<f32>(0.0);
-        var known = false;
-        for (var n = 0u; n < split.tiles.z; n = n + 1u) {
-            if n > 0u {
-                // One of the four finer directions inside this one.
-                let wide = split.bins[n].z;
-                bin = ((bin / wide) * 2u + (random & 1u)) * 2u * wide
-                    + (bin % wide) * 2u + ((random >> 1u) & 1u);
-                random = random >> 2u;
-            }
-            if slots[n] == SPLIT_NONE {
-                break;
-            }
-            let held = bin_at(
-                split.bins[n].y + slots[n] * split.bins[n].x + bin,
-                split.cascades[n].w + slots[n],
-            );
-            if !(held.weight > 0.0) {
-                break;
-            }
-            known = true;
-            light = light + held.light * through;
-            through = through * held.past;
-        }
-        if known {
-            sum = sum + vec4<f32>(light, 1.0) * facing;
-        }
+    let lifted = spot.local + spot.normal * (cell_spacing(level, 0u) * SPLIT_LIFT);
+    let within = fract(lifted / spacing);
+    let away = min(within, vec3<f32>(1.0) - within) * spacing;
+    let slope = sqrt(max(vec3<f32>(1.0) - spot.normal * spot.normal, vec3<f32>(0.0)));
+    let along = select(vec3<f32>(1e30), away / max(slope, vec3<f32>(1e-3)), slope > vec3<f32>(0.3));
+    let width = pixel_size * (0.6 + 0.7 * f32(n));
+    return 1.0 - smoothstep(width * 0.6, width * 1.4, min(along.x, min(along.y, along.z)));
+}
+
+// The cells of every cascade as they cut the surface, a coarser one's edge thicker and whiter.
+fn cell_color(pixel: vec2<u32>, depth: f32, world: vec3<f32>, spot: Spot, level: i32) -> vec3<f32> {
+    let pixel_size = distance(world_at(pixel + vec2<u32>(1u, 0u), depth), world);
+    let to_eye = normalize(split.bodies[spot.body].eye.xyz - spot.local);
+    var rgb = LEVEL_HUES[u32(level) % 6u] * (0.15 + 0.4 * saturate(dot(spot.normal, to_eye)));
+    for (var n = 0u; n < split.tiles.z; n = n + 1u) {
+        let edge = mix(LEVEL_HUES[u32(level) % 6u], vec3<f32>(1.0), f32(n) / f32(split.tiles.z - 1u));
+        rgb = mix(rgb, edge, edge_cover(spot, level, n, pixel_size));
     }
-    let c = sum.rgb / max(sum.w, 1e-5) * split.light.x;
-    return c / (vec3<f32>(1.0) + c);
+    return rgb;
 }
 
 fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
@@ -100,7 +81,12 @@ fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
         return mix(vec3<f32>(1.0, 0.1, 0.05), vec3<f32>(0.1, 0.9, 0.2), settled);
     }
     if split.mode.x == 3u {
-        return probe_light(pixel, spot, level, slot);
+        let light = gather_light(spot);
+        let c = light.rgb * split.light.x;
+        return select(vec3<f32>(1.0, 0.0, 1.0), c / (vec3<f32>(1.0) + c), light.w > 0.0);
+    }
+    if split.mode.x == 4u {
+        return cell_color(pixel, depth, world, spot, level);
     }
     let shade = f32(mix_key(slot + 1u) >> 24u) / 255.0;
     return LEVEL_HUES[u32(level) % 6u] * mix(0.35, 1.0, shade);

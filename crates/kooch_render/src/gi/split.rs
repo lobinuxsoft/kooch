@@ -1,6 +1,6 @@
 //! Split Radiance Cascades (#2202): sparse probes in one hash table a cascade, after three.js PR
 //! 35349 (MIT). The probes gather light from
-//! their own rays; until the merge only the debug views read it.
+//! their own rays, and are merged and read into the irradiance the shading's ambient takes.
 
 mod bindings;
 mod bodies;
@@ -17,6 +17,8 @@ const CASCADES: usize = 4;
 /// Directions from pole to pole of the finest cascade, twice as many around; each coarser cascade
 /// doubles both.
 const DIRECTIONS: u32 = 4;
+/// Texels of a finest probe's octahedral map, `MAP_TEXELS`.
+const MAP_TEXELS: u32 = 36;
 /// Finest probes the pool is clamped to: past it a reset would not fit one dispatch.
 const PROBES_RANGE: (u32, u32) = (1_024, 1 << 17);
 /// Cells from the eye to the end of a level. A key holds 7 bits an axis, so 48 a side leaves the

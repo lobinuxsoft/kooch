@@ -284,6 +284,38 @@ pub(super) const GI_PROBE_TILE_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     },
 ];
 
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_METHOD_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Surfels",
+        value: crate::gi::GI_SURFELS as i64,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "Split radiance cascades — under test",
+        value: crate::gi::GI_PROBES as i64,
+    },
+];
+
+pub(super) fn default_gi_probe_grid() -> u32 {
+    crate::gi::GiSettings::default().probe_grid
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_PROBE_GRID_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Every pixel",
+        value: 1,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "One pixel in 2×2",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "One pixel in 4×4 — cheapest",
+        value: 4,
+    },
+];
+
 pub(super) fn default_gi_probe_decay() -> f32 {
     crate::gi::GiSettings::default().probe_decay
 }
@@ -296,10 +328,11 @@ pub(super) const GI_PROBE_DECAY_RANGE: kooch_ecs::reflect::FieldRange =
     };
 
 impl super::RenderSettings {
-    /// The surfel GI, as the frame wants it.
+    /// The GI, as the frame wants it.
     pub fn gi(&self) -> crate::gi::GiSettings {
         crate::gi::GiSettings {
             enabled: self.gi_enabled,
+            method: self.gi_method,
             surfels: self.gi_surfels,
             surfel_pixels: self.gi_surfel_pixels,
             surfel_spacing: self.gi_surfel_spacing,
@@ -320,6 +353,7 @@ impl super::RenderSettings {
             probe_density: self.gi_probe_density,
             probe_cascades: self.gi_probe_cascades,
             probe_tile: self.gi_probe_tile,
+            probe_grid: self.gi_probe_grid,
             probe_decay: self.gi_probe_decay,
         }
     }

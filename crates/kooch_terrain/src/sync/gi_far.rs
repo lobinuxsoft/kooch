@@ -27,7 +27,7 @@ pub(super) fn fill(
 ) {
     let settings = resources.get::<GiSettings>().copied();
     let planet = nearest(placed, found, sources, eye);
-    let (Some(settings), Some(planet)) = (settings.filter(|s| s.enabled), planet) else {
+    let (Some(settings), Some(planet)) = (settings.filter(|s| s.surfels_light()), planet) else {
         *fill = None;
         resources.remove::<GiFar>();
         return;

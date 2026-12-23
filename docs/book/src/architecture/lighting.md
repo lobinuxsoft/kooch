@@ -1972,7 +1972,8 @@ What it does not do yet: half resolution and bent normals.
 ### Split Radiance Cascades, under test (#2202)
 
 A second near layer, meant to replace the surfels only if it beats them on both looks and time.
-**The frame's light does not read it yet**: its probes gather light, but run only under their debug views.
+`gi_method` picks which of the two lights the frame, the surfels by default; the other one runs only
+under its debug views. The far layer belongs to the surfels: the probes reach every distance.
 
 Probes live in sparse world cells, found through a hash table a cascade, after three.js PR 35349
 (MIT; see `NOTICE`). Each 4×4 pixel tile asks for the cell its surface stands in; a cell doubles with
@@ -1989,6 +1990,17 @@ Only the bins a ray touched are updated, so the cost follows the rays and not th
 back the sun alone: lamps, glowing materials and second bounces are still to come, so a closed room
 reads black.
 
+**Merge and gather.** From the coarsest cascade down, each bin adds the light past its interval, read
+from the 8 coarser probes around and weighted by how many rays each has had. A finest probe's 32
+directions become a 6×6 octahedral map of the light on a surface facing each way. One pixel in
+`gi_probe_grid` each way reads the 8 maps around it, and the rest are filled from the four such
+points on their own surface; a pixel unlike all four, on an edge or something thin, reads the maps
+itself.
+
+**Not a tree.** The cells nest 2×2×2 as an octree's do, but there are no nodes to walk or rebuild: a
+hash finds a cell in one or two reads. The BVH is another thing, the hardware's, and only the rays
+use it, against meshes; terrain is traced through its own distance field.
+
 **Every body has its own cells.** Within two core radii of a planet's centre the cells are measured
 from that centre and turn with it, so the ground, its buildings and its caves keep their probes while
 the planet spins, moves, or the floating origin follows the player to another one. Everything else
@@ -1999,18 +2011,19 @@ ground first; the rest use the world's.
 In `.rendersettings`: `gi_probes` (finest probes; the three coarser cascades add about 60 % more),
 `gi_probe_spacing` (metres between probes at the eye) and `gi_probe_density` (probes from the eye to
 the end of each level, 48 at most, what a key can tell apart), `gi_probe_cascades` (2 to 4),
-`gi_probe_tile` and `gi_probe_decay` (how much old light a bin keeps a frame). With the defaults the
-bins take 72 MB; they grow in proportion to `gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels
+`gi_probe_tile`, `gi_probe_grid` and `gi_probe_decay` (how much old light a bin keeps a frame). With
+the defaults the bins take 72 MB and the merged light 13 MB; they grow in proportion to `gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels
 move coarser on their own, and back slowly under 70 %.
 
 **GI probes** colours each pixel by its probe: the hue is the level, the shade the slot, so a cell
 that changes shade changed probe; slivers thinner than a tile may read magenta, no probe. The bars
 across the top are the cascades from the finest, as full as they are: orange out of slots, red when a
 slot was lost or handed out twice. **GI probe age** is red for a newborn and green after 32 frames.
-**GI probe light** shows what each pixel's own probe gives a white surface before any merge, so it is
-blocky and grained. A
+**GI probe light** shows what the probes give a white surface, whichever method lights the frame.
+**GI cells** (F7) draws the cells where they cut the surfaces: the hue is the level, the thin edges
+the finest cells, the thicker and whiter ones the coarser cascades'. A
 `.puffin` capture notes each cascade's count, births, rays and level bias on `gi probes`, and times the rays as
-`gi probe rays`.
+`gi probe rays` and the rest as `gi probe merge`.
 
 ### What was tried, and the references kept
 

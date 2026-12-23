@@ -24,6 +24,11 @@ fn paint_of(debug: MeshletDebugMode) -> SurfelPaint {
     }
 }
 
+/// Whether the surfels run this frame: they light it, or a view of theirs is up.
+pub(super) fn runs(settings: &GiSettings, debug: MeshletDebugMode) -> bool {
+    settings.surfels_light() || paint_of(debug) != SurfelPaint::Off
+}
+
 /// The casting sun's direction and its colour times its intensity, as the shading lights with it.
 pub(super) fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
     let sun = frame.sun()?;
@@ -75,14 +80,16 @@ impl MeshletRenderStage {
     ) {
         let settings = resources.get::<GiSettings>().copied().unwrap_or_default();
         let paint = paint_of(debug);
-        if !settings.enabled && paint == SurfelPaint::Off {
+        if !runs(&settings, debug) {
             self.surfel_pools.clear();
             self.gi_budgets.clear();
             // The probes trace the same scene, and build it themselves when they need it.
-            if !super::split::paints(debug) {
+            if !super::split::runs(&settings, debug) {
                 self.surfel_rays = None;
             }
-            self.lights.bind_gi(device, None);
+            if !settings.probes_light() {
+                self.lights.bind_gi(device, None);
+            }
             return;
         }
         profiling::scope!("gi surfels");
@@ -230,9 +237,12 @@ impl MeshletRenderStage {
         }
         let irradiance = pool
             .as_ref()
-            .filter(|_| settings.enabled)
+            .filter(|_| settings.surfels_light())
             .map(|p| p.irradiance());
-        self.lights.bind_gi(device, irradiance);
+        // The probes bind their own, after this.
+        if !settings.probes_light() {
+            self.lights.bind_gi(device, irradiance);
+        }
         if let Some(pool) = pool {
             self.surfel_pools.insert(view_id, pool);
         }

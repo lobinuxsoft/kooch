@@ -261,11 +261,16 @@ pub struct RenderSettings {
     #[serde(default = "default_window_mode")]
     #[reflect(group = "Presentation", choices = WINDOW_MODE_CHOICES)]
     pub window_mode: u32,
-    /// Indirect light from GI surfels (#450): the ambient's diffuse half comes from what the surfels
-    /// gathered instead of the flat sky. Off, the pool runs only under its debug views.
+    /// Indirect light (#450): the ambient's diffuse half comes from what `gi_method` gathered instead
+    /// of the flat sky. Off, each method runs only under its debug views.
     #[serde(default)]
     #[reflect(group = "Global illumination")]
     pub gi_enabled: bool,
+    /// Who gathers it: the surfels, or the split cascades' probes (#2202), under test. Only the
+    /// `gi_probe*` settings and the rays' reach apply to the probes.
+    #[serde(default)]
+    #[reflect(group = "Global illumination", choices = GI_METHOD_CHOICES)]
+    pub gi_method: u32,
     /// Slots in the GI surfel pool (#2149).
     #[serde(default = "default_gi_surfels")]
     #[reflect(group = "Global illumination", choices = GI_SURFELS_CHOICES)]
@@ -330,8 +335,7 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_cascades")]
     #[reflect(group = "Global illumination")]
     pub gi_cascades: bool,
-    /// Finest probes of the split cascades (#2202). Under test: only the **GI probe** views read
-    /// the split cascades' settings, the frame's light does not yet.
+    /// Finest probes of the split cascades (#2202).
     #[serde(default = "default_gi_probes")]
     #[reflect(group = "Global illumination", choices = GI_PROBES_CHOICES)]
     pub gi_probes: u32,
@@ -352,6 +356,10 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_probe_tile")]
     #[reflect(group = "Global illumination", choices = GI_PROBE_TILE_CHOICES)]
     pub gi_probe_tile: u32,
+    /// Which pixels read the split probes; the rest are filled from those on their own surface.
+    #[serde(default = "default_gi_probe_grid")]
+    #[reflect(group = "Global illumination", choices = GI_PROBE_GRID_CHOICES)]
+    pub gi_probe_grid: u32,
     /// How much of its old light a split probe keeps a frame: higher is smoother, slower to change.
     #[serde(default = "default_gi_probe_decay")]
     #[reflect(group = "Global illumination", range = GI_PROBE_DECAY_RANGE)]

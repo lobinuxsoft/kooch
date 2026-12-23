@@ -115,8 +115,8 @@ pub(super) fn debug_controls(
                 .weak(),
         )
         .on_hover_text(
-            "The ambient's diffuse half exactly as the shading uses it: the GI surfels' light \
-             where they are settled, the flat sky where they are not yet, exposed like the frame. \
+            "The ambient's diffuse half exactly as the shading uses it: the light of whichever \
+             gi_method is on where it has any, the flat sky where it has none, exposed like the frame. \
              No albedo and no direct light, so only the GI is judged.",
         );
     }
@@ -157,20 +157,35 @@ pub(super) fn debug_controls(
             .weak(),
         )
         .on_hover_text(
-            "The split cascades' probes, under test: no light reads them yet. A cell keeps its \
-             shade while it keeps its probe, also on a planet that turns or moves. A bar turns \
+            "The split cascades' probes, which light the frame when gi_method picks them. A cell \
+             keeps its shade while it keeps its probe, also on a planet that turns or moves. A bar turns \
              orange when its cascade runs out of probes and red when one is lost.",
+        );
+    }
+    if *meshlet_debug_mode == MeshletDebugMode::GiProbeCells {
+        ui.label(
+            egui::RichText::new(
+                "hue = level · thin edges = finest cells · thicker, whiter = coarser ones · \
+                 magenta = no probe",
+            )
+            .small()
+            .weak(),
+        )
+        .on_hover_text(
+            "The split cascades' cells where they cut the surfaces, nested 2×2×2 like an octree. \
+             They double in size with every level away from the camera, and exist only where \
+             something is visible. On a planet they turn with it.",
         );
     }
     if *meshlet_debug_mode == MeshletDebugMode::GiProbeLight {
         ui.label(
-            egui::RichText::new("each probe's own light, unmerged: blocky and grained on purpose")
+            egui::RichText::new("what the split cascades give a white surface · magenta = no light yet")
                 .small()
                 .weak(),
         )
         .on_hover_text(
-            "What the split cascades' rays brought back, on a white surface: the sun off what they \
-             hit, and the sky. Lamps, glowing materials and second bounces are not in it yet, so a \
+            "The sun off what the probes' rays hit, and the sky, merged and through the exposure, \
+             whichever gi_method lights the frame. Lamps, glowing materials and second bounces are not in it yet, so a \
              closed room reads black. Look for light where there should be none.",
         );
     }
