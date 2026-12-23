@@ -4,9 +4,11 @@
 use glam::{DVec3, Mat4, Vec3};
 use kooch_core::gpu::count::CountedCompute as _;
 
+use super::scene::{Blank, RayScene, ambient_sky, buffer, sky_up};
 use super::{GiSettings, SURFELS_RANGE, SurfelPool};
 
 const SOURCE: &str = concat!(
+    include_str!("../../shaders/gi_instance.wgsl"),
     include_str!("../../shaders/gi_surfels.wgsl"),
     include_str!("../../shaders/gi_surfels_depth.wgsl"),
     include_str!("../../shaders/gi_surfels_guide.wgsl"),
@@ -14,6 +16,7 @@ const SOURCE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_surfels_hit.wgsl"),
     include_str!("../../shaders/gi_far_common.wgsl"),
     include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
@@ -25,6 +28,7 @@ const SOURCE: &str = concat!(
 /// a ray query without the feature.
 const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_enable.wgsl"),
+    include_str!("../../shaders/gi_instance.wgsl"),
     include_str!("../../shaders/gi_surfels.wgsl"),
     include_str!("../../shaders/gi_surfels_depth.wgsl"),
     include_str!("../../shaders/gi_surfels_guide.wgsl"),
@@ -32,6 +36,7 @@ const HARDWARE: &str = concat!(
     include_str!("../../shaders/gi_surfels_light.wgsl"),
     include_str!("../../shaders/gi_surfels_paint.wgsl"),
     include_str!("../../shaders/gi_surfels_terrain.wgsl"),
+    include_str!("../../shaders/gi_surfels_hit.wgsl"),
     include_str!("../../shaders/gi_far_common.wgsl"),
     include_str!("../../shaders/gi_surfels_far.wgsl"),
     include_str!("../../../kooch_lighting/shaders/page_table.wgsl"),
@@ -91,11 +96,10 @@ pub struct SurfelView<'a> {
     pub color: &'a wgpu::TextureView,
     /// Each pixel's shaded base colour, which the surfels learn their albedo from (#2158).
     pub albedo: &'a wgpu::TextureView,
-    /// The R64 visibility buffer, its visible meshlets and the scene's instance rows: what a
-    /// newborn anchors to, so it rides its mesh as it moves.
+    /// The R64 visibility buffer and its visible meshlets: with the instance rows, what a newborn
+    /// anchors to, so it rides its mesh as it moves.
     pub vbuf: &'a wgpu::TextureView,
     pub visible: &'a wgpu::Buffer,
-    pub instances: &'a wgpu::Buffer,
     pub render_size: (u32, u32),
     /// The colour target's size, which is the output's and not the depth's.
     pub size: (u32, u32),
@@ -113,36 +117,12 @@ pub struct SurfelView<'a> {
     pub sun: Option<(Vec3, Vec3)>,
     /// The body whose ground is nearest the eye: xyz its centre, w its radius.
     pub body: Option<[f32; 4]>,
-    /// What the hardware rays query; `None` on the screen's.
-    pub rays: Option<HardwareRays<'a>>,
-    /// The materials an off-screen hit is coloured by.
-    pub materials: Option<&'a wgpu::Buffer>,
-    /// The terrain's planets, which colour a hit on its field (#2158).
-    pub terrain: Option<&'a crate::meshlet::TerrainField>,
-    /// The terrain's SDF cascades, which every provider marches off screen (#2158).
-    pub field: Option<&'a super::GiField>,
+    /// What the rays trace, its instance rows included.
+    pub scene: RayScene<'a>,
     /// The far layer, which lights the terrain past the surfels (#2153).
     pub far: Option<&'a super::GiFar>,
-    /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
-    pub pages: Option<SurfelPages<'a>>,
     /// The atmosphere's sky radiance in `SurfelFrame::sky`'s layout, when one drew last frame.
     pub sky: Option<&'a wgpu::Buffer>,
-}
-
-/// The virtual shadow map's sun pages, as the shading binds them.
-#[derive(Clone, Copy)]
-pub struct SurfelPages<'a> {
-    pub uniform: &'a wgpu::Buffer,
-    /// This camera's slice of `uniform`, `(0, 0)` for the whole buffer.
-    pub span: (u64, u64),
-    pub slots: &'a wgpu::Buffer,
-    pub atlas: &'a wgpu::TextureView,
-}
-
-/// The scene the hardware rays query.
-#[derive(Clone, Copy)]
-pub struct HardwareRays<'a> {
-    pub tlas: &'a wgpu::Tlas,
 }
 
 /// The pipelines, shared by every camera's pool.
@@ -163,7 +143,7 @@ pub struct SurfelPass {
     filter_layout: wgpu::BindGroupLayout,
     filter: wgpu::ComputePipeline,
     /// What binds in place of an absent terrain or material table.
-    blank: bindings::Blank,
+    blank: Blank,
 }
 
 impl SurfelPass {
@@ -204,7 +184,7 @@ impl SurfelPass {
             layout,
             filter: filter_pipeline(device, &filter_layout),
             filter_layout,
-            blank: bindings::Blank::new(device),
+            blank: Blank::new(device),
         }
     }
 
@@ -227,7 +207,7 @@ impl SurfelPass {
         settings: GiSettings,
     ) {
         // The stage rebuilds the pass when the provider changes; a frame between is skipped.
-        if self.hardware != view.rays.is_some() {
+        if self.hardware != view.scene.rays.is_some() {
             return;
         }
         let capacity = settings.surfels.clamp(SURFELS_RANGE.0, SURFELS_RANGE.1);
@@ -260,13 +240,7 @@ impl SurfelPass {
         pool.last = Some((view.clip_from_world, view.eye));
 
         let pixel = pixel_angle(view.clip_from_world, view.render_size.1);
-        let ambient = view.ambient;
         let up = sky_up(view.body, view.eye);
-        let sky = ambient.sky_color * ambient.intensity;
-        let ground = ambient.ground_color * ambient.intensity;
-        // The two colours' gradient along `up`, as the linear radiance the atmosphere writes.
-        let (mean, slope) = ((sky + ground) * 0.5, (sky - ground) * 0.5);
-        let column = |axis: f32| (slope * axis).extend(0.0).to_array();
         queue.write_buffer(
             &pool.uniform,
             0,
@@ -290,12 +264,7 @@ impl SurfelPass {
                     view.size.0 as f32,
                     view.size.1 as f32,
                 ],
-                sky: [
-                    mean.extend(0.0).to_array(),
-                    column(up.x),
-                    column(up.y),
-                    column(up.z),
-                ],
+                sky: ambient_sky(&view.ambient, up),
                 mode: [
                     view.paint as u32,
                     settings.rays.clamp(1, 16),
@@ -309,12 +278,12 @@ impl SurfelPass {
                 hardware: [
                     if settings.cascades { 1.0 } else { 0.0 },
                     settings.hardware_reach.clamp(1.0, 10_000.0),
-                    if view.terrain.is_some() && view.field.is_some() {
+                    if view.scene.terrain.is_some() && view.scene.field.is_some() {
                         1.0
                     } else {
                         0.0
                     },
-                    if view.pages.is_some() { 1.0 } else { 0.0 },
+                    if view.scene.pages.is_some() { 1.0 } else { 0.0 },
                 ],
                 up: [up.x, up.y, up.z, 0.0],
                 body: view.body.unwrap_or([0.0; 4]),
@@ -467,12 +436,4 @@ mod bindings;
 #[cfg(test)]
 mod tests;
 
-use bindings::{bind, buffer, filter_layout, filter_pipeline, layout};
-
-/// The sky's up at `eye`: away from the nearest body's centre, world up without one. The night
-/// side keeps the authored ambient, as `inti_sky_frame`, until an atmosphere replaces it (#248).
-fn sky_up(body: Option<[f32; 4]>, eye: Vec3) -> Vec3 {
-    body.map_or(Vec3::Y, |b| {
-        (eye - Vec3::new(b[0], b[1], b[2])).normalize_or(Vec3::Y)
-    })
-}
+use bindings::{bind, filter_layout, filter_pipeline, layout};

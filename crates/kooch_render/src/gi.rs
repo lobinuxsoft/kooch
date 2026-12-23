@@ -11,6 +11,7 @@ mod pass;
 mod pool;
 mod rays;
 mod requests;
+mod scene;
 mod split;
 
 pub use budget::{
@@ -21,9 +22,10 @@ pub use far_pass::FarPass;
 pub use field::{
     FIELD_CASCADES, FIELD_FORMAT, FIELD_GROWTH, FIELD_SIDE, FieldCascade, FieldUniform, GiField,
 };
-pub use pass::{HardwareRays, SurfelPages, SurfelPaint, SurfelPass, SurfelView};
+pub use pass::{SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
+pub use scene::{HardwareRays, RayScene, SurfelPages};
 pub use split::{SplitPaint, SplitPass, SplitPool, SplitView};
 
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
@@ -71,6 +73,12 @@ pub struct GiSettings {
     pub probe_spacing: f32,
     /// Cells from the eye to the end of a level: higher is finer everywhere.
     pub probe_density: f32,
+    /// Cascades that run, 2 to 4: more see further into the directions and hold more bins.
+    pub probe_cascades: u32,
+    /// Side in pixels of the tile that shoots one ray a frame.
+    pub probe_tile: u32,
+    /// How much of a bin's old light each frame keeps: higher is smoother and slower to change.
+    pub probe_decay: f32,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -102,6 +110,9 @@ impl Default for GiSettings {
             probes: 16_384,
             probe_spacing: 0.25,
             probe_density: 32.0,
+            probe_cascades: 3,
+            probe_tile: 4,
+            probe_decay: 0.97,
         }
     }
 }

@@ -162,6 +162,18 @@ pub(super) fn debug_controls(
              orange when its cascade runs out of probes and red when one is lost.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiProbeLight {
+        ui.label(
+            egui::RichText::new("each probe's own light, unmerged: blocky and grained on purpose")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "What the split cascades' rays brought back, on a white surface: the sun off what they \
+             hit, and the sky. Lamps, glowing materials and second bounces are not in it yet, so a \
+             closed room reads black. Look for light where there should be none.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::GiProbeAge {
         ui.label(
             egui::RichText::new("red = newborn probe · green = 32 frames old · magenta = none")

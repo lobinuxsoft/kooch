@@ -3,7 +3,7 @@
 use glam::{Quat, Vec3};
 use kooch_lighting::BodySpace;
 
-use super::pass::SplitBody;
+use super::bindings::SplitBody;
 
 /// Indices a key can hold.
 pub(super) const SLOTS: usize = 16;

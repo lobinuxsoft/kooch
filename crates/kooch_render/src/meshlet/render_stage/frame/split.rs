@@ -4,22 +4,31 @@ use glam::{Mat4, Vec3};
 
 use kooch_core::resource::Resources;
 
-use crate::gi::{GiSettings, SplitPaint, SplitPass, SplitView};
+use crate::gi::{
+    GiSettings, HardwareRays, RAYS_SCREEN, RayScene, SceneRays, SplitPaint, SplitPass, SplitView,
+};
 use crate::meshlet::MeshletDebugMode;
 
 use super::super::ViewId;
 use super::super::stage::MeshletRenderStage;
+use super::surfels::{pages_of, sun_of};
 
 fn paint_of(debug: MeshletDebugMode) -> Option<SplitPaint> {
     match debug {
         MeshletDebugMode::GiProbes => Some(SplitPaint::Probes),
         MeshletDebugMode::GiProbeAge => Some(SplitPaint::Age),
+        MeshletDebugMode::GiProbeLight => Some(SplitPaint::Light),
         _ => None,
     }
 }
 
+/// Whether a probe view is up, which is when the probes run.
+pub(super) fn paints(debug: MeshletDebugMode) -> bool {
+    paint_of(debug).is_some()
+}
+
 impl MeshletRenderStage {
-    /// This camera's probe tables. Only under their debug views while no light reads them.
+    /// This camera's probes and their rays. Only under their debug views while no light reads them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_split_update(
         &mut self,
@@ -31,6 +40,7 @@ impl MeshletRenderStage {
         clip_from_world: Mat4,
         eye: Vec3,
         debug: MeshletDebugMode,
+        exposure: f32,
     ) {
         let Some(paint) = paint_of(debug) else {
             self.split_pools.remove(view_id);
@@ -46,35 +56,85 @@ impl MeshletRenderStage {
             .get::<kooch_lighting::Bodies>()
             .map(|b| b.spaces(origin.cell, eye))
             .unwrap_or_default();
+        let hardware = settings.ray_provider != RAYS_SCREEN && crate::gi::hardware_rays(device);
+        // The surfels built the scene already this frame when they run.
+        if hardware && !settings.enabled {
+            self.surfel_rays
+                .get_or_insert_with(|| SceneRays::new(device))
+                .record(
+                    device,
+                    encoder,
+                    self.pipeline.pool(),
+                    self.slots.rows(),
+                    self.slots.reserved_len() as usize,
+                );
+        }
+        let rays = self
+            .surfel_rays
+            .as_ref()
+            .filter(|_| hardware)
+            .map(|scene| HardwareRays { tlas: scene.tlas() });
+        if self
+            .split_pass
+            .as_ref()
+            .is_some_and(|p| p.hardware() != hardware)
+        {
+            self.split_pass = None;
+        }
         let Some(view) = self.views.get(view_id) else {
             return;
         };
+        let materials = resources.get::<crate::material::MaterialPipeline>();
+        let terrain = resources
+            .get::<crate::meshlet::GpuMeshes>()
+            .and_then(|m| m.field().cloned());
+        let field = resources.get::<crate::gi::GiField>();
+        let sky = view
+            .vbuf64_stage
+            .as_ref()
+            .and_then(|vbuf| vbuf.atmosphere_sky());
+        let view = SplitView {
+            depth: &view.depth_sample_view,
+            color: &view.color_view,
+            render_size: view.render_size,
+            size: view.size,
+            clip_from_world,
+            eye,
+            world: (epoch, origin.offset()),
+            bodies: &bodies,
+            paint,
+            ambient: resources
+                .get::<kooch_lighting::AmbientLight>()
+                .copied()
+                .unwrap_or_default(),
+            sky: sky.as_ref(),
+            sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
+            exposure,
+            scene: RayScene {
+                instances: self.scene.instance_buffer(),
+                rays,
+                materials: materials.as_ref().map(|m| m.pool().buffer()),
+                terrain: terrain.as_ref(),
+                field: field,
+                pages: pages_of(&self.page_raster, &self.page_marker, resources, view_id),
+            },
+        };
         let pass = self
             .split_pass
-            .get_or_insert_with(|| SplitPass::new(device));
+            .get_or_insert_with(|| SplitPass::new(device, hardware));
+        let mut pool = self.split_pools.remove(view_id);
         let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
         let query = scopes.map(|s| s.begin("gi probes", encoder));
-        let mut pool = self.split_pools.remove(view_id);
-        pass.record_update(
-            device,
-            queue,
-            encoder,
-            &mut pool,
-            &SplitView {
-                depth: &view.depth_sample_view,
-                color: &view.color_view,
-                render_size: view.render_size,
-                size: view.size,
-                clip_from_world,
-                eye,
-                world: (epoch, origin.offset()),
-                bodies: &bodies,
-                paint,
-            },
-            &settings,
-        );
+        pass.record_table(device, queue, encoder, &mut pool, &view, &settings);
         if let (Some(scopes), Some(query)) = (scopes, query) {
             scopes.end(encoder, query);
+        }
+        if let Some(pool) = pool.as_mut() {
+            let query = scopes.map(|s| s.begin("gi probe rays", encoder));
+            pass.record_rays(encoder, pool);
+            if let (Some(scopes), Some(query)) = (scopes, query) {
+                scopes.end(encoder, query);
+            }
         }
         if let Some(pool) = pool {
             self.split_pools.insert(view_id, pool);
