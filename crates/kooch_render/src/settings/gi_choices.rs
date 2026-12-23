@@ -198,6 +198,52 @@ pub(super) const GI_TARGET_MS_RANGE: kooch_ecs::reflect::FieldRange =
         step: 0.05,
     };
 
+pub(super) fn default_gi_probes() -> u32 {
+    crate::gi::GiSettings::default().probes
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_PROBES_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "8 192 probes",
+        value: 8_192,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "16 384 probes",
+        value: 16_384,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "32 768 probes",
+        value: 32_768,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "65 536 probes",
+        value: 65_536,
+    },
+];
+
+pub(super) fn default_gi_probe_spacing() -> f32 {
+    crate::gi::GiSettings::default().probe_spacing
+}
+
+pub(super) const GI_PROBE_SPACING_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.05,
+        max: 2.0,
+        step: 0.05,
+    };
+
+pub(super) fn default_gi_probe_density() -> f32 {
+    crate::gi::GiSettings::default().probe_density
+}
+
+pub(super) const GI_PROBE_DENSITY_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 8.0,
+        max: 48.0,
+        step: 1.0,
+    };
+
 impl super::RenderSettings {
     /// The surfel GI, as the frame wants it.
     pub fn gi(&self) -> crate::gi::GiSettings {
@@ -218,6 +264,9 @@ impl super::RenderSettings {
             rays_ms: self.gi_rays_ms,
             far_ms: self.gi_far_ms,
             cascades: self.gi_cascades,
+            probes: self.gi_probes,
+            probe_spacing: self.gi_probe_spacing,
+            probe_density: self.gi_probe_density,
         }
     }
 }

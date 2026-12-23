@@ -121,6 +121,9 @@ pub struct MeshletRenderStage {
     pub(super) far_pass: Option<crate::gi::FarPass>,
     /// Each camera's surfels. Empty while nothing reads them.
     pub(super) surfel_pools: slotmap::SecondaryMap<ViewId, crate::gi::SurfelPool>,
+    /// The split cascades' probes (#2202), built and held only under their debug views.
+    pub(super) split_pass: Option<crate::gi::SplitPass>,
+    pub(super) split_pools: slotmap::SecondaryMap<ViewId, crate::gi::SplitPool>,
     /// Each camera's GI timer and the work it grants (#2177).
     pub(super) gi_budgets: slotmap::SecondaryMap<ViewId, crate::gi::GiBudget>,
     /// The short-range occlusion pass (#2162), built the first frame it is enabled.

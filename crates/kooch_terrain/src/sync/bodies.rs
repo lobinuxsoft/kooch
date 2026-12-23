@@ -24,7 +24,9 @@ pub(super) fn publish(resources: &mut Resources, found: &[Found], state: &Planet
             .fold(f32::INFINITY, f32::min);
         let core = (planet.planet.radius - planet.planet.depth) * scale;
         if core > 0.0 {
-            bodies.push(planet.cell.cell(), planet.at, f64::from(core));
+            let id = u64::from(planet.entity.generation()) << 32 | u64::from(planet.entity.index());
+            let (_, turn, _) = world.to_scale_rotation_translation();
+            bodies.push(id, planet.cell.cell(), planet.at, turn, f64::from(core));
         }
     }
     resources.insert(bodies);

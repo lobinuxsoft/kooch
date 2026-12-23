@@ -330,6 +330,20 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_cascades")]
     #[reflect(group = "Global illumination")]
     pub gi_cascades: bool,
+    /// Finest probes of the split cascades (#2202). Under test: only the **GI probes** views read
+    /// these three, no light does yet.
+    #[serde(default = "default_gi_probes")]
+    #[reflect(group = "Global illumination", choices = GI_PROBES_CHOICES)]
+    pub gi_probes: u32,
+    /// Metres between the split cascades' probes at the eye; it doubles with every level away.
+    #[serde(default = "default_gi_probe_spacing")]
+    #[reflect(group = "Global illumination", range = GI_PROBE_SPACING_RANGE)]
+    pub gi_probe_spacing: f32,
+    /// Probes from the eye to the end of each level: higher is finer everywhere and fills the pool
+    /// with the square of it.
+    #[serde(default = "default_gi_probe_density")]
+    #[reflect(group = "Global illumination", range = GI_PROBE_DENSITY_RANGE)]
+    pub gi_probe_density: f32,
     /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]
