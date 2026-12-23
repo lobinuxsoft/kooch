@@ -1794,7 +1794,10 @@ Every frame, all in compute; steps 1–3 between the raster and the shading, ste
    falloff) over every surfel facing the pixel within its radius (the slab, the facing floor and the
    radial walls only weigh the light, or a corner they turn away never spawns); each 16×16 tile's
    least covered pixel spawns a surfel at a coverage of 2 or less and marks its top surfel for
-   removal over 4, either with a chance of 0.3 × its depth (near pixels less often). The
+   removal over 4. Two rules keep the distribution even, where W298 uses a random chance: tiles
+   take turns, so those acting in one frame are at least a surfel radius apart and see each other's
+   result (a reveal, coverage under 1, uses a shorter turn), and a spawn keeps `gi_surfel_spacing`
+   of its radius from the nearest surfel lighting that pixel, as Poisson-disk sampling. The
    gather is blended over last frame's, reprojected: 20% fresh while the two agree, all fresh where
    they disagree or the history was another surface (a reveal), so a still view denoises without
    ghosting a moving one. Wicked's à-trous denoiser then takes out the grain left: a 5×5 B3 kernel
