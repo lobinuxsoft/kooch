@@ -4,7 +4,7 @@
 // world octahedral intervals over [0, 2r]; every fourth slot is also a c1 probe of 8×8 over
 // [2r, reach]. With two cascades c1 is the top: it alone sees the sky, and it runs to the hardware
 // reach so far walls still occlude. src-dgi's TEMPORAL: one interval in each 4×4 block a frame.
-// The merged c0 is projected into the SH the cover pass already reads.
+// The merged c0 is averaged into the SH the cover pass already reads.
 
 @group(0) @binding(38) var<storage, read_write> cascades: array<vec2<u32>>;
 
@@ -225,11 +225,10 @@ fn gi_cascade_merge(@builtin(global_invocation_id) id: vec3<u32>) {
         g = g + l.g * dir;
         b = b + l.b * dir;
     }
-    let base = slot * 3u;
-    sh[base] = sh_pack(vec4<f32>(mean.r, r));
-    sh[base + 1u] = sh_pack(vec4<f32>(mean.g, g));
-    sh[base + 2u] = sh_pack(vec4<f32>(mean.b, b));
     let samples = m.w & 0xffu;
+    // The c1 probes in reach change with the froxels as the view moves, and a newborn sees 16
+    // directions its neighbours do not: unaveraged, both read as light turning on and off in shadow.
+    blend_light(slot, samples, vec4<f32>(mean.r, r), vec4<f32>(mean.g, g), vec4<f32>(mean.b, b));
     surfel_meta[slot].w = min(samples + 1u, SURFEL_SAMPLES_CAP);
     let traced = min((m.y & 0xffu) + 1u, 255u);
     let crowded = m.y & SURFEL_CROWDED;
