@@ -9,7 +9,7 @@ mod extract;
 mod frame;
 mod gpu_light;
 
-pub use bodies::{Bodies, MAX_BODIES};
+pub use bodies::{Bodies, BodySpace, MAX_BODIES};
 pub use buffer::{GpuLights, PageBinding};
 pub use cluster::{
     ClusterCamera, ClusterDraw, ClusterGrid, ClusterSettings, ClusterViewUniform, GpuClusters,

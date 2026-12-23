@@ -147,6 +147,32 @@ pub(super) fn debug_controls(
              in the active render settings; flat grey while it is off, or past the surfels' reach.",
         );
     }
+    if *meshlet_debug_mode == MeshletDebugMode::GiProbes {
+        ui.label(
+            egui::RichText::new(
+                "hue = level · shade = probe · magenta = no probe · top bars = how full each \
+                 cascade is",
+            )
+            .small()
+            .weak(),
+        )
+        .on_hover_text(
+            "The split cascades' probes, under test: no light reads them yet. A cell keeps its \
+             shade while it keeps its probe, also on a planet that turns or moves. A bar turns \
+             orange when its cascade runs out of probes and red when one is lost.",
+        );
+    }
+    if *meshlet_debug_mode == MeshletDebugMode::GiProbeAge {
+        ui.label(
+            egui::RichText::new("red = newborn probe · green = 32 frames old · magenta = none")
+                .small()
+                .weak(),
+        )
+        .on_hover_text(
+            "Red under a still camera, or across a whole planet that turns, means probes are \
+             being lost and their light would start over.",
+        );
+    }
     if *meshlet_debug_mode == MeshletDebugMode::AmbientOcclusion {
         ui.label(
             egui::RichText::new("short-range occlusion · white open, black hidden")

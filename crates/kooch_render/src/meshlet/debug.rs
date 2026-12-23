@@ -112,6 +112,11 @@ pub enum MeshletDebugMode {
     /// Which cascade lights each GI surfel (#2178): green near hits, blue far light, magenta where
     /// no c1 probe reaches it, a white dot on each c1 probe.
     GiCascades = 39,
+    /// Each surface by its split-cascade probe (#2202): the hue its level, the shade its slot,
+    /// magenta where it has none.
+    GiProbes = 40,
+    /// Each surface by how long its split-cascade probe has lived: red newborn, green settled.
+    GiProbeAge = 41,
 }
 
 /// Runtime knob for the cull / LOD selector. Lives as a
@@ -184,6 +189,8 @@ impl MeshletDebugMode {
             Self::GiRays,
             Self::GiSurfelAge,
             Self::GiCascades,
+            Self::GiProbes,
+            Self::GiProbeAge,
             Self::AmbientOcclusion,
             // Retired from the dropdown, discriminants kept for the shaders: the Fsr3* views (the
             // upscaler's bring-up is done), Hi-Z Rejected (the R64 cull runs no Hi-Z test), and the
@@ -276,6 +283,8 @@ impl MeshletDebugMode {
             Self::GiRays => "GI rays",
             Self::GiSurfelAge => "GI surfel age",
             Self::GiCascades => "GI cascades",
+            Self::GiProbes => "GI probes",
+            Self::GiProbeAge => "GI probe age",
             Self::AmbientOcclusion => "AO",
             Self::PointShadowFactor => "Point shadow factor",
             Self::PointCubeFaces => "Point cube faces",
@@ -328,6 +337,8 @@ impl MeshletDebugMode {
                 | Self::GiRays
                 | Self::GiSurfelAge
                 | Self::GiCascades
+                | Self::GiProbes
+                | Self::GiProbeAge
         )
     }
 

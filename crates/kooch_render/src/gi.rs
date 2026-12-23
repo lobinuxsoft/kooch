@@ -11,6 +11,7 @@ mod pass;
 mod pool;
 mod rays;
 mod requests;
+mod split;
 
 pub use budget::{
     FAR as FAR_STAGE, GiBudget, GiBudgetStats, RAYS as RAYS_STAGE, SCENE as SCENE_STAGE,
@@ -23,6 +24,7 @@ pub use field::{
 pub use pass::{HardwareRays, SurfelPages, SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
+pub use split::{SplitPaint, SplitPass, SplitPool, SplitView};
 
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -63,6 +65,12 @@ pub struct GiSettings {
     pub far_ms: f32,
     /// The rays as src-dgi's Surfel Radiance Cascades, the surfels as c0.
     pub cascades: bool,
+    /// Finest probes the split cascades keep (#2202).
+    pub probes: u32,
+    /// Their spacing at the eye, in metres; it doubles with every level.
+    pub probe_spacing: f32,
+    /// Cells from the eye to the end of a level: higher is finer everywhere.
+    pub probe_density: f32,
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -91,6 +99,9 @@ impl Default for GiSettings {
             rays_ms: 0.0,
             far_ms: 0.0,
             cascades: true,
+            probes: 16_384,
+            probe_spacing: 0.25,
+            probe_density: 32.0,
         }
     }
 }

@@ -1969,6 +1969,34 @@ resolution, the open sectors projected onto the surfels' SH.
 
 What it does not do yet: half resolution and bent normals.
 
+### Split Radiance Cascades, under test (#2202)
+
+A second near layer, meant to replace the surfels only if it beats them on both looks and time.
+**Today it is the probe table alone: no light reads it**, and it runs only under its debug views.
+
+Probes live in sparse world cells, found through a hash table a cascade, after three.js PR 35349
+(MIT; see `NOTICE`). Each 4×4 pixel tile asks for the cell its surface stands in; a cell doubles with
+every **level** of distance, and each of the four cascades doubles it again. The tables are rebuilt
+every frame: a key that was there last frame keeps its slot, a new one takes a slot from the stack
+of free ones, and a probe no tile asks for goes after 8 frames.
+
+**Every body has its own cells.** Within two core radii of a planet's centre the cells are measured
+from that centre and turn with it, so the ground, its buildings and its caves keep their probes while
+the planet spins, moves, or the floating origin follows the player to another one. Everything else
+uses the world's cells, which start over on a rebase. Up to 14 bodies are held, those with the nearest
+ground first; the rest use the world's.
+
+In `.rendersettings`: `gi_probes` (finest probes; the three coarser cascades add about 60 % more),
+`gi_probe_spacing` (metres between probes at the eye) and `gi_probe_density` (probes from the eye to
+the end of each level, 48 at most, what a key can tell apart). When a cascade passes 85 % the levels
+move coarser on their own, and back slowly under 70 %.
+
+**GI probes** colours each pixel by its probe: the hue is the level, the shade the slot, so a cell
+that changes shade changed probe; slivers thinner than a tile may read magenta, no probe. The bars
+across the top are the cascades from the finest, as full as they are: orange out of slots, red when a
+slot was lost or handed out twice. **GI probe age** is red for a newborn and green after 32 frames. A
+`.puffin` capture notes each cascade's count, births and level bias on `gi probes`.
+
 ### What was tried, and the references kept
 
 - **The whole of webgiya** (#2166's second attempt): its camera-centred grid, coverage spawn and age

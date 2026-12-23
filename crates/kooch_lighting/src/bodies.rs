@@ -1,7 +1,7 @@
 //! The planets' solid cores, for the sun's analytic occlusion: band 2 of ADR 0004 (#2027). What no
 //! shadow page can hold: the night side, the exact terminator, an eclipse.
 
-use glam::{DVec3, I64Vec3, Vec3};
+use glam::{DVec3, I64Vec3, Quat, Vec3};
 use kooch_ecs::hierarchy::CELL;
 
 /// Bodies the shading tests, at most: each costs every lit pixel one sphere test.
@@ -14,6 +14,19 @@ pub struct Bodies {
     cells: Vec<I64Vec3>,
     centres: Vec<DVec3>,
     radii: Vec<f64>,
+    ids: Vec<u64>,
+    turns: Vec<Quat>,
+}
+
+/// A body as a space of its own: what stands on it keeps its place in it while it turns and moves.
+#[derive(Clone, Copy, Debug)]
+pub struct BodySpace {
+    /// Which body, the same every frame.
+    pub id: u64,
+    /// xyz the centre from the origin's cell, w the core's radius.
+    pub sphere: [f32; 4],
+    /// Its rotation, a quaternion.
+    pub turn: [f32; 4],
 }
 
 impl Bodies {
@@ -21,13 +34,18 @@ impl Bodies {
         self.cells.clear();
         self.centres.clear();
         self.radii.clear();
+        self.ids.clear();
+        self.turns.clear();
     }
 
     /// A sphere the ground never dips below, so it never shades twice what the pages already do.
-    pub fn push(&mut self, cell: I64Vec3, centre: DVec3, radius: f64) {
+    /// `id` names the body from frame to frame, `turn` is its rotation.
+    pub fn push(&mut self, id: u64, cell: I64Vec3, centre: DVec3, turn: Quat, radius: f64) {
         self.cells.push(cell);
         self.centres.push(centre);
         self.radii.push(radius);
+        self.ids.push(id);
+        self.turns.push(turn);
     }
 
     /// The body whose ground is nearest `eye`, as [`Self::packed`] gives it: the ambient's up.
@@ -35,6 +53,20 @@ impl Bodies {
         self.spheres(origin, eye)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, sphere)| sphere)
+    }
+
+    /// Every body as a space, the one whose ground is nearest `eye` first.
+    pub fn spaces(&self, origin: I64Vec3, eye: Vec3) -> Vec<BodySpace> {
+        let mut near: Vec<(f64, BodySpace)> = self
+            .spheres(origin, eye)
+            .zip(self.ids.iter().zip(&self.turns))
+            .map(|((gap, sphere), (&id, turn))| {
+                let turn = turn.to_array();
+                (gap, BodySpace { id, sphere, turn })
+            })
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        near.into_iter().map(|(_, space)| space).collect()
     }
 
     /// Each body as the gap from `eye` to its ground, and its sphere from the origin's cell.

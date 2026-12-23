@@ -216,6 +216,16 @@ impl MeshletRenderStage {
             debug_mode,
             exposure,
         );
+        self.record_split_update(
+            device,
+            queue,
+            &mut encoder,
+            resources,
+            view_id,
+            view_proj,
+            cam_pos,
+            debug_mode,
+        );
         // The occlusion (#2162) over the same jittered depth, before the shading that reads it.
         self.record_ao(
             device,
@@ -303,6 +313,7 @@ impl MeshletRenderStage {
         // colour and has to land after the fused pass and after the DLSS cut.
         self.record_page_paint(&mut encoder, view_id);
         self.record_surfel_paint(&mut encoder, view_id, debug_mode);
+        self.record_split_paint(&mut encoder, view_id);
 
         if timer_slot.is_some() {
             self.gpu_timers.write_stage_end(&mut encoder, 1);
@@ -387,6 +398,7 @@ impl MeshletRenderStage {
         if let Some(scopes) = scopes.as_deref() {
             self.note_surfel_requests(view_id, scopes);
         }
+        self.note_split_counts(view_id, scopes);
 
         let pool = self.pipeline.pool();
         let pool_meshlets_total = pool.meshlets.len() as u32;
