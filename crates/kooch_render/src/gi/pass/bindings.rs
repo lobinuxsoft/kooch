@@ -196,12 +196,6 @@ pub(super) fn bind(
                 view.far.map_or(&blank.far, |f| f.light()),
             ),
         },
-        wgpu::BindGroupEntry {
-            binding: 39,
-            resource: wgpu::BindingResource::TextureView(
-                view.far.map_or(&blank.far, |f| f.heights()),
-            ),
-        },
     ]);
     for (i, binding) in (25..29).enumerate() {
         let cascade = view.field.and_then(|f| f.view(i)).unwrap_or(&blank.atlas);
@@ -416,16 +410,6 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: 39,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
                 view_dimension: wgpu::TextureViewDimension::D2Array,
                 multisampled: false,
             },

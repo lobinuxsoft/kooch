@@ -1876,10 +1876,6 @@ the bounce, crossfaded in over the last quarter before `gi_far_from`, and it is 
 no surfel reaches falls back to when its whole tile is uncovered, and what seeds a lone newborn.
 Two levels blend over their last 8 texels. It holds 1.25 MiB.
 
-It maps only the open surface. A point more than a texel under it, in a cave or a tunnel, keeps its
-surfels at any distance, and a ray that finds nothing there, or hits a wall with no surfel, brings no
-light instead of the sky's.
-
 **Time targets (#2177).** Each layer times itself with its own GPU timestamps, so this works without
 the profiler, and steers its work toward a target in milliseconds, as dynamic resolution does:
 `gi_rays_ms` shrinks or grows the share of `gi_ray_budget` the surfels may spend (down to 1/64; the

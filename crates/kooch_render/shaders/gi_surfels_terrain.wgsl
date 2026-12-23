@@ -290,18 +290,15 @@ fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, s
     if !all(n == n) {
         n = -dir;
     }
-    // Irradiance over π, as `surfel_irradiance` keeps it: the surfels there, else the far layer's.
+    // Irradiance over π, as `surfel_irradiance` keeps it: the surfels there, else the sky's.
     let g = gather(p, n, false);
     var base = albedo;
     if g.known > 0.0 {
         base = g.albedo / g.known;
     }
-    var e = vec3<f32>(0.0);
+    var e = sky_radiance(n);
     if g.weight > 0.0 {
         e = g.light / g.weight;
-    } else {
-        let f = far_irradiance(p, n);
-        e = mix(open_sky(p, n), f.rgb, f.w);
     }
     let lit = dot(n, -surfels.sun.xyz);
     if surfels.sun.w > 0.0 && lit > 0.0 && sunlit {

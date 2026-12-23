@@ -77,7 +77,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
         return vec4<f32>(hit_light(p, ground.n, dir, terrain_albedo(ground.planet), sunlit), ground.t);
     }
     if scene.t < 0.0 {
-        return vec4<f32>(open_sky(origin + dir * limit, dir), -1.0);
+        return vec4<f32>(sky_radiance(dir), -1.0);
     }
     let p = origin + dir * scene.t;
     var face = scene.n;

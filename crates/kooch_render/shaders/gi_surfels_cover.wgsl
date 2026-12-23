@@ -322,7 +322,7 @@ fn gi_cover(
     // Seeded with what its neighbours gave this pixel: uniform light L is mean L, direction L n / 2.
     // Without neighbours, the tile's light; the sky only when the whole tile is uncovered.
     var seeded = 0u;
-    var e = open_sky(world, n);
+    var e = sky_radiance(n);
     if g.weight > 0.0 {
         e = g.light / g.weight;
         seeded = 2u;

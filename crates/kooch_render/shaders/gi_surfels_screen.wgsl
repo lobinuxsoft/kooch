@@ -8,7 +8,7 @@ fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
 fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec4<f32> {
     let hit = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
     if hit.t < 0.0 {
-        return vec4<f32>(open_sky(origin + dir * reach, dir), -1.0);
+        return vec4<f32>(sky_radiance(dir), -1.0);
     }
     let p = origin + dir * hit.t;
     return vec4<f32>(hit_light(p, hit.n, dir, terrain_albedo(hit.planet), terrain_lit(hit, p)), hit.t);
