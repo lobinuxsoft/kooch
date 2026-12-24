@@ -26,7 +26,7 @@ pub use pass::{SurfelPaint, SurfelPass, SurfelView};
 pub use pool::SurfelPool;
 pub use rays::{SceneRays, available as hardware_rays};
 pub use scene::{HardwareRays, RayScene, SurfelPages};
-pub use split::{SplitPaint, SplitPass, SplitPool, SplitView};
+pub use split::{SplitGeometry, SplitPaint, SplitPass, SplitPool, SplitView};
 
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
 #[derive(Copy, Clone, Debug, PartialEq)]

@@ -226,6 +226,7 @@ impl MeshletRenderStage {
             cam_pos,
             debug_mode,
             exposure,
+            meshlet_bg,
         );
         // The occlusion (#2162) over the same jittered depth, before the shading that reads it.
         self.record_ao(

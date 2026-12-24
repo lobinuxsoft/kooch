@@ -1981,6 +1981,10 @@ every **level** of distance, and each of the four cascades doubles it again. The
 every frame: a key that was there last frame keeps its slot, a new one takes a slot from the stack
 of free ones, and a probe no tile asks for goes after 8 frames.
 
+**Normals.** Tiles, points and pixels all read the interpolated vertex normal, rebuilt from the
+visibility buffer by a pass of its own, as the reference reads it from its G-buffer. The flat normal
+of the depth showed every facet of a mesh in shade, where this light is all there is.
+
 **Rays.** One pixel of each `gi_probe_tile` tile, another every frame, shoots one ray through the
 same provider as the surfels'. Its direction comes from its probe's run of a shared low-discrepancy
 sequence, so neighbours do not repeat each other. The ray leaves its light in the cascade whose
@@ -2025,8 +2029,8 @@ slot was lost or handed out twice. **GI probe age** is red for a newborn and gre
 **GI probe light** shows what the probes give a white surface, whichever method lights the frame.
 **GI cells** (F7) draws the cells where they cut the surfaces: the hue is the level, the thin edges
 the finest cells, the thicker and whiter ones the coarser cascades'. A
-`.puffin` capture notes each cascade's count, births, rays and level bias on `gi probes`, and times the rays as
-`gi probe rays` and the rest as `gi probe merge`.
+`.puffin` capture notes each cascade's count, births, rays and level bias on `gi probes`, and times the
+normals as `gi probe normals`, the rays as `gi probe rays` and the light's reading as `gi probe merge`.
 
 ### What was tried, and the references kept
 

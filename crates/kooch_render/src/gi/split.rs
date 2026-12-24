@@ -5,9 +5,11 @@
 mod bindings;
 mod bodies;
 mod lamps;
+mod normals;
 mod pass;
 mod pool;
 
+pub use normals::SplitGeometry;
 #[cfg(test)]
 pub(super) use pass::{HARDWARE, SOURCE};
 pub use pass::{SplitPaint, SplitPass, SplitView};

@@ -2,6 +2,7 @@
 
 use super::bindings::{RayFrame, SplitFrame};
 use super::bodies::BodySlots;
+use super::normals;
 use super::{CASCADES, DENSITY_RANGE, DIRECTIONS, MAP_TEXELS, PROBES_RANGE};
 use crate::gi::GiSettings;
 
@@ -87,6 +88,9 @@ pub struct SplitPool {
     pub(super) screen: Screen,
     /// What the shading's ambient reads: the light, and 1 where there is any.
     pub(super) irradiance: wgpu::TextureView,
+    /// Every pixel's vertex normal, and the frame its pass reads.
+    pub(super) normals: wgpu::TextureView,
+    pub(super) normal_frame: wgpu::Buffer,
     pub(super) bound: Option<wgpu::BindGroup>,
     counts: crate::meshlet::CounterRing<{ HALF * 2 }>,
     pending: Option<usize>,
@@ -244,6 +248,13 @@ impl SplitPool {
             records: storage("gi_split_records", RECORD, none),
             screen: Screen::default(),
             irradiance: irradiance(device, (1, 1)),
+            normals: normals::target(device, (1, 1)),
+            normal_frame: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gi_split_normal_frame"),
+                size: size_of::<normals::NormalFrame>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             buffers: [
                 storage(
                     "gi_split_counters",
@@ -287,6 +298,7 @@ impl SplitPool {
         }
         if self.screen.size != screen.size {
             self.irradiance = irradiance(device, screen.size);
+            self.normals = normals::target(device, screen.size);
         }
         self.screen = screen;
         let area = |(x, y): (u32, u32)| u64::from(x) * u64::from(y);

@@ -5,7 +5,8 @@ use glam::{Mat4, Vec3};
 use kooch_core::resource::Resources;
 
 use crate::gi::{
-    GiSettings, HardwareRays, RAYS_SCREEN, RayScene, SceneRays, SplitPaint, SplitPass, SplitView,
+    GiSettings, HardwareRays, RAYS_SCREEN, RayScene, SceneRays, SplitGeometry, SplitPaint,
+    SplitPass, SplitView,
 };
 use crate::meshlet::MeshletDebugMode;
 
@@ -42,6 +43,7 @@ impl MeshletRenderStage {
         eye: Vec3,
         debug: MeshletDebugMode,
         exposure: f32,
+        meshlets: &wgpu::BindGroup,
     ) {
         let settings = resources.get::<GiSettings>().copied().unwrap_or_default();
         if !runs(&settings, debug) {
@@ -90,12 +92,17 @@ impl MeshletRenderStage {
             .get::<crate::meshlet::GpuMeshes>()
             .and_then(|m| m.field().cloned());
         let field = resources.get::<crate::gi::GiField>();
-        let sky = view
-            .vbuf64_stage
-            .as_ref()
-            .and_then(|vbuf| vbuf.atmosphere_sky());
+        let Some(vbuf64) = view.vbuf64_stage.as_ref() else {
+            return;
+        };
+        let sky = vbuf64.atmosphere_sky();
         let view = SplitView {
             depth: &view.depth_sample_view,
+            geometry: SplitGeometry {
+                vbuf: vbuf64.vbuf_view(),
+                visible: view.cull.visible_meshlets_buffer(),
+                pool: meshlets,
+            },
             color: &view.color_view,
             render_size: view.render_size,
             size: view.size,
@@ -129,12 +136,17 @@ impl MeshletRenderStage {
             .get_or_insert_with(|| SplitPass::new(device, hardware));
         let mut pool = self.split_pools.remove(view_id);
         let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
-        let query = scopes.map(|s| s.begin("gi probes", encoder));
-        pass.record_table(device, queue, encoder, &mut pool, &view, &settings);
+        let query = scopes.map(|s| s.begin("gi probe normals", encoder));
+        pass.record_normals(device, queue, encoder, &mut pool, &view, &settings);
         if let (Some(scopes), Some(query)) = (scopes, query) {
             scopes.end(encoder, query);
         }
         if let Some(pool) = pool.as_mut() {
+            let query = scopes.map(|s| s.begin("gi probes", encoder));
+            pass.record_table(device, queue, encoder, pool, &view, &settings);
+            if let (Some(scopes), Some(query)) = (scopes, query) {
+                scopes.end(encoder, query);
+            }
             let query = scopes.map(|s| s.begin("gi probe rays", encoder));
             pass.record_rays(encoder, pool);
             if let (Some(scopes), Some(query)) = (scopes, query) {

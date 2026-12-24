@@ -109,20 +109,6 @@ fn split_merge(
     }
 }
 
-fn octa_encode(d: vec3<f32>) -> vec2<f32> {
-    let n = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-20);
-    let signs = select(vec2<f32>(-1.0), vec2<f32>(1.0), n.xy >= vec2<f32>(0.0));
-    let folded = select((vec2<f32>(1.0) - abs(n.yx)) * signs, n.xy, n.z >= 0.0);
-    return folded * 0.5 + vec2<f32>(0.5);
-}
-
-fn octa_decode(uv: vec2<f32>) -> vec3<f32> {
-    let v = uv * 2.0 - vec2<f32>(1.0);
-    let z = 1.0 - abs(v.x) - abs(v.y);
-    let signs = select(vec2<f32>(-1.0), vec2<f32>(1.0), v >= vec2<f32>(0.0));
-    return normalize(vec3<f32>(select((vec2<f32>(1.0) - abs(v.yx)) * signs, v, z >= 0.0), z));
-}
-
 // A map's texel, one past an edge mirrored across it as the octahedron folds.
 fn octa_texel(texel: vec2<i32>) -> u32 {
     let last = MAP_SIDE - 1;
@@ -254,7 +240,7 @@ fn split_points(@builtin(global_invocation_id) id: vec3<u32>) {
     var normal = vec3<f32>(0.0, 0.0, 1.0);
     if depth > 0.0 {
         let world = world_at(pixel, depth);
-        normal = depth_normal(pixel, world);
+        normal = surface_normal(pixel);
         light = gather_light(spot_at(world, normal));
     }
     let at = point_words(id.xy);
@@ -278,7 +264,7 @@ fn split_resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let world = world_at(pixel, depth);
-    let normal = depth_normal(pixel, world);
+    let normal = surface_normal(pixel);
     var sum = vec4<f32>(0.0);
     var plain = vec4<f32>(0.0);
     if split.mode.y > 1u {

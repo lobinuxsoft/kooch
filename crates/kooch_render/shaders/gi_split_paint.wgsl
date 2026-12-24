@@ -67,7 +67,7 @@ fn cell_color(pixel: vec2<u32>, depth: f32, world: vec3<f32>, spot: Spot, level:
 
 fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let world = world_at(pixel, depth);
-    let spot = spot_at(world, depth_normal(pixel, world));
+    let spot = spot_at(world, surface_normal(pixel));
     if spot.lod.level < 0 {
         return vec3<f32>(0.35);
     }
