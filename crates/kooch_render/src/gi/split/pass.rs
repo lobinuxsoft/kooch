@@ -1,12 +1,12 @@
 //! The split cascades' passes: which cells the frame needs, a slot for each, their rays, what the
-//! bins keep of them, and the debug paint.
+//! bins keep of them, the merge the shading reads, and the debug paint.
 
 use glam::{DVec3, Mat4, Vec3};
 use kooch_core::gpu::count::CountedCompute as _;
 use kooch_lighting::BodySpace;
 
 use super::bindings::{RayFrame, SplitFrame, bind, layout};
-use super::pool::{scale_of, size_of_pool};
+use super::pool::{Screen, scale_of, size_of_pool};
 use super::{CASCADES, SplitPool};
 use crate::gi::GiSettings;
 use crate::gi::scene::{Blank, RayScene, ambient_sky, sky_up};
@@ -21,6 +21,7 @@ macro_rules! source {
             include_str!("../../../shaders/gi_split_table.wgsl"),
             include_str!("../../../shaders/gi_split_rays.wgsl"),
             include_str!("../../../shaders/gi_split_light.wgsl"),
+            include_str!("../../../shaders/gi_split_merge.wgsl"),
             include_str!("../../../shaders/gi_split_paint.wgsl"),
             include_str!("../../../shaders/gi_surfels_terrain.wgsl"),
             include_str!("../../../../kooch_lighting/shaders/page_table.wgsl"),
@@ -36,6 +37,8 @@ pub(in crate::gi) const HARDWARE: &str = source!(
     "../../../shaders/gi_surfels_rays.wgsl"
 );
 const GROUP: u32 = 64;
+/// Slots along a dispatch of one workgroup a slot, `MERGE_ROW`.
+const ROW: u32 = 256;
 /// Frames a probe outlives its last tile: a tile looks at one of its pixels a frame, and a sliver
 /// it steps over must not lose its light.
 const LIFETIME: u32 = 8;
@@ -53,8 +56,10 @@ pub enum SplitPaint {
     Probes = 1,
     /// How long each pixel's probe has lived.
     Age = 2,
-    /// The light each pixel's probe gives, before any merge.
+    /// The light the probes give a white surface.
     Light = 3,
+    /// The probes' cells, every cascade's.
+    Cells = 4,
 }
 
 /// What one camera's frame hands the probes.
@@ -73,7 +78,7 @@ pub struct SplitView<'a> {
     pub world: (u32, DVec3),
     /// The bodies whose spaces hold probes, nearest ground first.
     pub bodies: &'a [BodySpace],
-    pub paint: SplitPaint,
+    pub paint: Option<SplitPaint>,
     /// What a missed ray sees.
     pub ambient: kooch_lighting::AmbientLight,
     /// The atmosphere's sky radiance, over the ambient's, when one drew last frame.
@@ -106,6 +111,10 @@ pub struct SplitPass {
     trace: wgpu::ComputePipeline,
     accumulate: wgpu::ComputePipeline,
     quality: wgpu::ComputePipeline,
+    merge: [wgpu::ComputePipeline; CASCADES],
+    map: wgpu::ComputePipeline,
+    points: wgpu::ComputePipeline,
+    resolve: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
     blank: Blank,
 }
@@ -151,6 +160,10 @@ impl SplitPass {
             trace: pipeline("split_trace", 0),
             accumulate: pipeline("split_accumulate", 0),
             quality: pipeline("split_quality", 0),
+            merge: std::array::from_fn(|n| pipeline("split_merge", n)),
+            map: pipeline("split_map", 0),
+            points: pipeline("split_points", 0),
+            resolve: pipeline("split_resolve", 0),
             paint: pipeline("split_paint", 0),
             layout,
             blank: Blank::new(device),
@@ -186,8 +199,15 @@ impl SplitPass {
         let reset = pool.advance(view.world, settings);
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
         let tile = settings.probe_tile.clamp(1, 16);
-        pool.fit_tiles(device, (width.div_ceil(tile), height.div_ceil(tile)));
-        self.write_frame(queue, encoder, pool, view, settings, tile);
+        let grid = settings.probe_grid.clamp(1, 8);
+        let over = |side: u32| (width.div_ceil(side), height.div_ceil(side));
+        let screen = Screen {
+            size: (width, height),
+            tiles: over(tile),
+            points: over(grid),
+        };
+        pool.fit_screen(device, screen);
+        self.write_frame(queue, encoder, pool, view, settings, [tile, grid]);
         // Every frame: the depth and colour views are replaced on a resize.
         let bound = bind(device, &self.layout, pool, view, &self.blank);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -203,7 +223,10 @@ impl SplitPass {
             let words = (pool.entries * 2).max(pool.slots);
             run(&self.reset, words.div_ceil(GROUP), 1);
         }
-        let tiles = (pool.tiles.0.div_ceil(8), pool.tiles.1.div_ceil(8));
+        let tiles = (
+            pool.screen.tiles.0.div_ceil(8),
+            pool.screen.tiles.1.div_ceil(8),
+        );
         run(&self.clear, pool.entries.div_ceil(GROUP), 1);
         run(&self.insert, tiles.0, tiles.1);
         run(&self.keep, pool.spans[0].slots.div_ceil(GROUP), 1);
@@ -227,7 +250,7 @@ impl SplitPass {
         pool: &mut SplitPool,
         view: &SplitView<'_>,
         settings: &GiSettings,
-        tile: u32,
+        [tile, grid]: [u32; 2],
     ) {
         let (spacing, reach) = scale_of(settings);
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
@@ -246,8 +269,18 @@ impl SplitPass {
                 view.size.0 as f32,
                 view.size.1 as f32,
             ],
-            mode: [view.paint as u32, 0, 0, 0],
-            tiles: [pool.tiles.0, pool.tiles.1, pool.size.cascades, tile],
+            mode: [
+                view.paint.map_or(0, |p| p as u32),
+                grid,
+                pool.maps_at(),
+                pool.screen.points.0,
+            ],
+            tiles: [
+                pool.screen.tiles.0,
+                pool.screen.tiles.1,
+                pool.size.cascades,
+                tile,
+            ],
             light: [
                 exposure,
                 settings.probe_decay.clamp(0.5, 0.999),
@@ -257,7 +290,9 @@ impl SplitPass {
             cascades: pool
                 .spans
                 .map(|s| [s.slots, s.entries, s.table_at, s.slots_at]),
-            bins: pool.spans.map(|s| [s.bins, s.bins_at, s.theta, 0]),
+            bins: pool
+                .spans
+                .map(|s| [s.bins, s.bins_at, s.theta, s.merged_at]),
         };
         queue.write_buffer(&pool.uniform, 0, bytemuck::bytes_of(&frame));
         // The bodies come nearest first.
@@ -302,7 +337,10 @@ impl SplitPass {
                 pass.set_pipeline(pipeline);
                 pass.dispatch_counted(x, y, 1);
             };
-            let tiles = (pool.tiles.0.div_ceil(8), pool.tiles.1.div_ceil(8));
+            let tiles = (
+                pool.screen.tiles.0.div_ceil(8),
+                pool.screen.tiles.1.div_ceil(8),
+            );
             let groups = |n: usize| pool.spans[n].slots.div_ceil(GROUP);
             let top = pool.cascades() - 1;
             run(&self.count, tiles.0, tiles.1);
@@ -318,6 +356,43 @@ impl SplitPass {
             run(&self.quality, pool.slots.div_ceil(GROUP), 1);
         }
         pool.copy_counts(encoder);
+    }
+
+    /// The cascades merged from the coarsest, and the light every pixel reads, after
+    /// [`Self::record_rays`].
+    pub fn record_merge(&self, encoder: &mut wgpu::CommandEncoder, pool: &SplitPool) {
+        let Some(bound) = pool.bound.as_ref() else {
+            return;
+        };
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gi: probe merge"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, bound, &[]);
+        let mut run = |pipeline: &wgpu::ComputePipeline, x: u32, y: u32| {
+            pass.set_pipeline(pipeline);
+            pass.dispatch_counted(x, y, 1);
+        };
+        for n in (0..pool.cascades()).rev() {
+            let slots = pool.spans[n].slots;
+            run(&self.merge[n], slots.min(ROW), slots.div_ceil(ROW));
+        }
+        let slots = pool.spans[0].slots;
+        run(&self.map, slots.min(ROW), slots.div_ceil(ROW));
+        let screen = pool.screen;
+        // A point a pixel is the resolve's own gather.
+        if screen.points != screen.size {
+            run(
+                &self.points,
+                screen.points.0.div_ceil(8),
+                screen.points.1.div_ceil(8),
+            );
+        }
+        run(
+            &self.resolve,
+            screen.size.0.div_ceil(8),
+            screen.size.1.div_ceil(8),
+        );
     }
 
     /// The debug view over the frame's final colour, after the shading and any upscaler cut.

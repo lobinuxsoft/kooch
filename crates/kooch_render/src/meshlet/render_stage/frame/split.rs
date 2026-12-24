@@ -18,17 +18,18 @@ fn paint_of(debug: MeshletDebugMode) -> Option<SplitPaint> {
         MeshletDebugMode::GiProbes => Some(SplitPaint::Probes),
         MeshletDebugMode::GiProbeAge => Some(SplitPaint::Age),
         MeshletDebugMode::GiProbeLight => Some(SplitPaint::Light),
+        MeshletDebugMode::GiProbeCells => Some(SplitPaint::Cells),
         _ => None,
     }
 }
 
-/// Whether a probe view is up, which is when the probes run.
-pub(super) fn paints(debug: MeshletDebugMode) -> bool {
-    paint_of(debug).is_some()
+/// Whether the probes run this frame: they light it, or a view of theirs is up.
+pub(super) fn runs(settings: &GiSettings, debug: MeshletDebugMode) -> bool {
+    settings.probes_light() || paint_of(debug).is_some()
 }
 
 impl MeshletRenderStage {
-    /// This camera's probes and their rays. Only under their debug views while no light reads them.
+    /// This camera's probes, their rays and the irradiance the shading reads from them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_split_update(
         &mut self,
@@ -42,12 +43,12 @@ impl MeshletRenderStage {
         debug: MeshletDebugMode,
         exposure: f32,
     ) {
-        let Some(paint) = paint_of(debug) else {
+        let settings = resources.get::<GiSettings>().copied().unwrap_or_default();
+        if !runs(&settings, debug) {
             self.split_pools.remove(view_id);
             return;
-        };
+        }
         profiling::scope!("gi probes");
-        let settings = resources.get::<GiSettings>().copied().unwrap_or_default();
         let origin = kooch_ecs::hierarchy::WorldOrigin::get(resources);
         let epoch = resources
             .get::<kooch_ecs::SceneManager>()
@@ -58,7 +59,7 @@ impl MeshletRenderStage {
             .unwrap_or_default();
         let hardware = settings.ray_provider != RAYS_SCREEN && crate::gi::hardware_rays(device);
         // The surfels built the scene already this frame when they run.
-        if hardware && !settings.enabled {
+        if hardware && !super::surfels::runs(&settings, debug) {
             self.surfel_rays
                 .get_or_insert_with(|| SceneRays::new(device))
                 .record(
@@ -102,7 +103,7 @@ impl MeshletRenderStage {
             eye,
             world: (epoch, origin.offset()),
             bodies: &bodies,
-            paint,
+            paint: paint_of(debug),
             ambient: resources
                 .get::<kooch_lighting::AmbientLight>()
                 .copied()
@@ -135,6 +136,15 @@ impl MeshletRenderStage {
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end(encoder, query);
             }
+            let query = scopes.map(|s| s.begin("gi probe merge", encoder));
+            pass.record_merge(encoder, pool);
+            if let (Some(scopes), Some(query)) = (scopes, query) {
+                scopes.end(encoder, query);
+            }
+        }
+        if settings.probes_light() {
+            self.lights
+                .bind_gi(device, pool.as_ref().map(|p| p.irradiance()));
         }
         if let Some(pool) = pool {
             self.split_pools.insert(view_id, pool);
@@ -142,7 +152,15 @@ impl MeshletRenderStage {
     }
 
     /// The probe views, over the final colour: after the shading and after any upscaler cut.
-    pub(super) fn record_split_paint(&self, encoder: &mut wgpu::CommandEncoder, view_id: ViewId) {
+    pub(super) fn record_split_paint(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view_id: ViewId,
+        debug: MeshletDebugMode,
+    ) {
+        if paint_of(debug).is_none() {
+            return;
+        }
         if let (Some(pass), Some(pool), Some(view)) = (
             self.split_pass.as_ref(),
             self.split_pools.get(view_id),

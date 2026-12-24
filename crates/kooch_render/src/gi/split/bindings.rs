@@ -57,7 +57,7 @@ pub(super) struct RayFrame {
 }
 
 /// Bindings of [`SplitPool`]'s `light`, in its order; the records take 13.
-const LIGHT: [u32; 5] = [11, 12, 14, 17, 18];
+const LIGHT: [u32; 6] = [11, 12, 14, 17, 18, 30];
 
 pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLayout {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -86,14 +86,13 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             multisampled: false,
         },
     ));
-    entries.push(entry(
-        10,
-        wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            view_dimension: wgpu::TextureViewDimension::D2,
-        },
-    ));
+    let target = |format| wgpu::BindingType::StorageTexture {
+        access: wgpu::StorageTextureAccess::WriteOnly,
+        format,
+        view_dimension: wgpu::TextureViewDimension::D2,
+    };
+    entries.push(entry(10, target(wgpu::TextureFormat::Rgba8Unorm)));
+    entries.push(entry(31, target(wgpu::TextureFormat::Rgba16Float)));
     entries.extend(scene_layout(hardware));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_split"),
@@ -116,6 +115,7 @@ pub(super) fn bind(
         buffer(0, &pool.uniform),
         texture(9, view.depth),
         texture(10, view.color),
+        texture(31, &pool.irradiance),
         buffer(13, &pool.records),
         buffer(16, &pool.rays),
     ];

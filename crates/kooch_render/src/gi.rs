@@ -31,9 +31,10 @@ pub use split::{SplitPaint, SplitPass, SplitPool, SplitView};
 /// The pool's size and how big a surfel spawns, from the project's `.rendersettings`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct GiSettings {
-    /// Whether the shading's ambient reads the surfels. Off, the pool runs only under its debug
-    /// views.
+    /// Whether the shading's ambient reads the GI. Off, each method runs only under its debug views.
     pub enabled: bool,
+    /// Who lights the ambient: [`GI_SURFELS`] or [`GI_PROBES`].
+    pub method: u32,
     /// Slots in the pool: alive plus free always adds up to this.
     pub surfels: u32,
     /// A surfel's radius in screen pixels near the camera; past `SURFEL_GROWTH` it grows faster.
@@ -77,8 +78,27 @@ pub struct GiSettings {
     pub probe_cascades: u32,
     /// Side in pixels of the tile that shoots one ray a frame.
     pub probe_tile: u32,
+    /// Pixels between the points that read the probes; the ones between are filled from them.
+    pub probe_grid: u32,
     /// How much of a bin's old light each frame keeps: higher is smoother and slower to change.
     pub probe_decay: f32,
+}
+
+/// Surfels, and the far layer past them.
+pub const GI_SURFELS: u32 = 0;
+/// Split Radiance Cascades (#2202), at every distance.
+pub const GI_PROBES: u32 = 1;
+
+impl GiSettings {
+    /// Whether the surfels light the frame.
+    pub fn surfels_light(&self) -> bool {
+        self.enabled && self.method != GI_PROBES
+    }
+
+    /// Whether the split cascades' probes light the frame.
+    pub fn probes_light(&self) -> bool {
+        self.enabled && self.method == GI_PROBES
+    }
 }
 
 /// Hardware rays where the device has them, the terrain field's only otherwise.
@@ -92,6 +112,7 @@ impl Default for GiSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            method: GI_SURFELS,
             surfels: 65_536,
             surfel_pixels: 32.0,
             surfel_spacing: 0.5,
@@ -112,6 +133,7 @@ impl Default for GiSettings {
             probe_density: 32.0,
             probe_cascades: 3,
             probe_tile: 4,
+            probe_grid: 2,
             probe_decay: 0.97,
         }
     }

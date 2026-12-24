@@ -314,7 +314,7 @@ impl MeshletRenderStage {
         // colour and has to land after the fused pass and after the DLSS cut.
         self.record_page_paint(&mut encoder, view_id);
         self.record_surfel_paint(&mut encoder, view_id, debug_mode);
-        self.record_split_paint(&mut encoder, view_id);
+        self.record_split_paint(&mut encoder, view_id, debug_mode);
 
         if timer_slot.is_some() {
             self.gpu_timers.write_stage_end(&mut encoder, 1);

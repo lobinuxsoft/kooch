@@ -27,7 +27,8 @@ struct SplitFrame {
     tune: vec4<f32>,
     // xy output pixels a render pixel, zw the output's size.
     paint: vec4<f32>,
-    // x the debug view.
+    // x the debug view, y pixels between the points that read the probes, z where the maps start in
+    // `merged`, w points a row.
     mode: vec4<u32>,
     // xy how many tiles, z how many cascades run, w a tile's side in pixels.
     tiles: vec4<u32>,
@@ -36,7 +37,8 @@ struct SplitFrame {
     light: vec4<f32>,
     // Each cascade: x its slots, y its table's entries, z and w where both start.
     cascades: array<vec4<u32>, 4>,
-    // Its light: x bins a probe, y where they start, z bins from pole to pole.
+    // Its light: x bins a probe, y where they start, z bins from pole to pole, w
+    // where its merged light starts.
     bins: array<vec4<u32>, 4>,
     bodies: array<SplitBody, 16>,
 }
@@ -82,13 +84,16 @@ const COUNT_WORDS: u32 = 16u;
 @group(0) @binding(11) var<storage, read_write> deposits: array<atomic<u32>>;
 // Three words a bin: red and green, blue and the share that went past, the weight and its tick.
 @group(0) @binding(12) var<storage, read_write> bins: array<u32>;
-// The bins each tile's ray touched.
+// The bins each tile's ray touched, then the screen's points.
 @group(0) @binding(13) var<storage, read_write> records: array<u32>;
 // Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
 // own have started.
 @group(0) @binding(14) var<storage, read_write> ray_words: array<atomic<u32>>;
 @group(0) @binding(17) var<storage, read_write> ray_offset: array<u32>;
 @group(0) @binding(18) var<storage, read_write> quality: array<f32>;
+// Half floats: each cascade's merged light, then the finest probes' octahedral maps.
+@group(0) @binding(30) var<storage, read_write> merged: array<vec2<u32>>;
+@group(0) @binding(31) var light_out: texture_storage_2d<rgba16float, write>;
 
 fn world_at(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let uv = (vec2<f32>(pixel) + vec2<f32>(0.5)) / vec2<f32>(split.size.xy);
