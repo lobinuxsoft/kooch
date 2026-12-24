@@ -209,7 +209,7 @@ impl Turned {
         let sampler = wgpu::BindingResource::Sampler(&sampler);
         Self {
             args: group(&turns.args, &[args.as_entire_binding()]),
-            store: group(&turns.store, &[maps.clone()]),
+            store: group(&turns.store, std::slice::from_ref(&maps)),
             sample: group(&turns.sample, &[maps.clone(), sampler.clone()]),
             paint: group(&turns.sample, &[light.clone(), sampler.clone()]),
             resolve: group(&turns.resolve, &[maps, sampler, light]),

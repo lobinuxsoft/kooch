@@ -1795,12 +1795,18 @@ interval holds the hit (4 spacings for the finest, four times longer each) and t
 went past. A probe has 32 directions in the finest cascade and four times more in each coarser one.
 Only the bins a ray touched are updated, so the cost follows the rays and not the bins.
 
+**New probes (#2211).** A probe with few rays behind it is a blotch until more arrive, and a moving
+camera uncovers new ones all the time. For its first 16 frames, or until 128 rays, each of a probe's
+tiles shoots up to three rays more. They come out of a budget the whole screen shares,
+`gi_probe_extra` times the tiles' own rays (0.25 by default); when more probes ask than it covers,
+each gets its share at random. A settled view spends none of it.
+
 **Hardware rays (#2152).** With `gi_ray_provider` on Auto or Hardware and a Vulkan GPU that has ray
 queries with vertex return, rays ask the scene's acceleration structure, up to `gi_hardware_reach`
 metres; the nearer of it and the terrain's field wins. A mesh hit takes its material's base colour,
 since a ray reaches no texture. The structure holds one BLAS per drawn mesh, built once from its
-unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows rebuilt every
-frame.
+unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows, rebuilt only
+when one of them changes and shared by every camera.
 
 **Terrain rays (#2155, #2158).** The terrain is not in the TLAS: a BLAS of its finest meshlets
 measured 566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either
@@ -1809,8 +1815,10 @@ cascades of 128³ R16F texels (4 MiB each), each four times as wide as the one i
 `gi_field_reach` metres across (32 by default, 8–256). The terrain fills them from its block atlas,
 only the slab the camera moved into plus one refresh slice a frame, and each march step is one
 filtered read from the finest cascade holding the point. Walking the octree per step cost 15–28 ms of
-GPU while the camera moved. Up to 48 steps a ray, within `gi_hardware_reach`; past the outermost
-cascade a ray sees the sky. With `gi_ray_provider` on *Terrain field only*, or without hardware rays,
+GPU while the camera moved. Up to 24 steps a ray, within `gi_hardware_reach`, each 1.6 times as long as
+the field says and taken back when it overshoots (Keinert et al., *Enhanced Sphere Tracing*, 2014); past
+the outermost cascade a ray sees the sky. One that runs out of steps counts as a hit: it is grazing
+rock, and calling it a miss lit the caves with sky that never reached them, 69 % too much. With `gi_ray_provider` on *Terrain field only*, or without hardware rays,
 the field is all a ray sees: meshes neither bounce nor shadow the GI.
 
 **The sun at a hit.** Whether it reaches one asks, in order: the planet's bulk (a night-side face
@@ -1825,11 +1833,13 @@ two levels coarser, and the next frame shoots a ray from it (`gi_probe_bounce`: 
 every hit, every 2 or every 4). Those probes read each other, so light keeps bouncing.
 
 **Merge and gather.** From the coarsest cascade down, each bin adds the light past its interval, read
-from the 8 coarser probes around and weighted by how many rays each has had. A finest probe's 32
-directions become a 6×6 octahedral map of the light on a surface facing each way. One pixel in
+from the 8 coarser probes around and weighted by how many rays each has had. Only live probes are
+visited, and only the bins a ray has lit. A finest probe's 32 directions go straight into a 6×6
+octahedral map of the light on a surface facing each way, all of them side by side in one filtered
+texture. One pixel in
 `gi_probe_grid` each way reads the 8 maps around it, and the rest are filled from the four such
 points on their own surface; a pixel unlike all four, on an edge or something thin, reads the maps
-itself.
+itself, and takes the points' plain mean if it has no probe there yet.
 
 **Not a tree.** The cells nest 2×2×2 as an octree's do, but there are no nodes to walk or rebuild: a
 hash finds a cell in one or two reads. The BVH is another thing, the hardware's, and only the rays
@@ -1845,22 +1855,28 @@ ground first; the rest use the world's.
 In `.rendersettings`: `gi_probes` (finest probes; the three coarser cascades add about 60 % more),
 `gi_probe_spacing` (metres between probes at the eye) and `gi_probe_density` (probes from the eye to
 the end of each level, 48 at most, what a key can tell apart), `gi_probe_cascades` (2 to 4),
-`gi_probe_tile`, `gi_probe_grid`, `gi_probe_bounce` and `gi_probe_decay` (how much old light a bin keeps a frame), plus the rays' `gi_ray_provider`,
-`gi_hardware_reach` and `gi_field_reach`. With
-the defaults the bins take 72 MB and the merged light 13 MB; they grow in proportion to `gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels
-move coarser on their own, and back slowly under 70 %.
+`gi_probe_tile`, `gi_probe_grid`, `gi_probe_extra` (rays for new probes), `gi_probe_bounce` and
+`gi_probe_decay` (how much old light a bin keeps a frame), plus the rays' `gi_ray_provider`,
+`gi_hardware_reach` and `gi_field_reach`. With the defaults the bins take 31 MB a camera, the merged
+light 13 MB, and the frame's sums 41 MB that every camera shares; they grow in proportion to
+`gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels move coarser on their
+own, and back slowly under 70 %.
 
 **GI probes** (F3) colours each pixel by its probe: the hue is the level, the shade the slot, so a cell
 that changes shade changed probe; slivers thinner than a tile may read magenta, no probe. The bars
 across the top are the cascades from the finest, as full as they are: orange out of slots, red when a
 slot was lost or handed out twice. **GI probe age** (F6) is red for a newborn and green after 32 frames.
-**GI probe light** (F4) shows what the probes give a white surface, also with the GI off. **GI** (F5)
+**GI probe light** (F4) shows the light the shading reads from the probes, on a white surface and also
+with the GI off; magenta is a pixel without any. **GI** (F5)
 shows in grey the indirect diffuse the final frame receives: the probes' light, the sky's ambient where
 there is none, exposed like the frame, without albedo or direct light.
 **GI cells** (F7) draws the cells where they cut the surfaces: the hue is the level, the thin edges
 the finest cells, the thicker and whiter ones the coarser cascades'. A
-`.puffin` capture notes each cascade's count, births, rays and level bias on `gi probes`, and times the
-rays' BLAS and TLAS as `gi scene`, the normals as `gi probe normals`, the rays as `gi probe rays` and the light's reading as `gi probe merge`.
+`.puffin` capture notes each cascade's count, births, rays, extra rays and level bias on `gi probes`, and
+times the rays' BLAS and TLAS as `gi scene`, the normals as `gi probe normals`, the rays as
+`gi probe rays` and the light's reading as `gi probe merge`. Those two open into their steps: `share`
+(rays counted and dealt), `bounce`, `tiles` and `keep` (rays into bins); `cascades`, `maps`, `points` and
+`pixels`.
 
 ### Short-range occlusion — GTAO (#2162)
 
