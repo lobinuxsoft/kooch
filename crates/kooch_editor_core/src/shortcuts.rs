@@ -201,10 +201,10 @@ fn pressed(chord: EditChord, input: &egui::InputState) -> bool {
 pub(crate) const DEBUG_KEYS: [(egui::Key, MeshletDebugMode); 10] = [
     (egui::Key::F1, MeshletDebugMode::Off),
     (egui::Key::F2, MeshletDebugMode::WireframeOver),
-    (egui::Key::F3, MeshletDebugMode::Surfels),
-    (egui::Key::F4, MeshletDebugMode::GiIrradiance),
+    (egui::Key::F3, MeshletDebugMode::GiProbes),
+    (egui::Key::F4, MeshletDebugMode::GiProbeLight),
     (egui::Key::F5, MeshletDebugMode::GiIndirect),
-    (egui::Key::F6, MeshletDebugMode::GiRays),
+    (egui::Key::F6, MeshletDebugMode::GiProbeAge),
     (egui::Key::F7, MeshletDebugMode::GiProbeCells),
     (egui::Key::F8, MeshletDebugMode::AmbientOcclusion),
     (egui::Key::F9, MeshletDebugMode::VirtualPages),

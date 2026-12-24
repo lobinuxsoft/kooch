@@ -1,4 +1,4 @@
-//! The GI field (#2158): camera-centred SDF cascades of the terrain that the surfels' rays march
+//! The GI field (#2158): camera-centred SDF cascades of the terrain that the GI's rays march
 //! off screen, one texture read a step instead of a walk down the terrain's octree. Lumen's global
 //! distance field and Brixelizer's cascades, filled from the terrain's own block atlas.
 //!
@@ -8,7 +8,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-/// Cascades in the field. Mirrors `FIELD_CASCADES` in `gi_surfels_terrain.wgsl`.
+/// Cascades in the field. Mirrors `FIELD_CASCADES` in `gi_terrain.wgsl`.
 pub const FIELD_CASCADES: usize = 4;
 /// Texels along each side of a cascade.
 pub const FIELD_SIDE: u32 = 128;
@@ -31,7 +31,7 @@ pub struct FieldCascade {
     pub ready: u32,
 }
 
-/// The field's uniform. Mirrors `GiField` in `gi_surfels_terrain.wgsl`.
+/// The field's uniform. Mirrors `GiField` in `gi_terrain.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct FieldUniform {

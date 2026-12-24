@@ -115,23 +115,15 @@ pub struct MeshletRenderStage {
     pub(super) reject_overlay: Option<MeshletRejectOverlay>,
     /// The shadow-page marking pass (#866), when it was asked for.
     pub(super) page_marker: Option<crate::shadow::pages::mark::PageMarker>,
-    /// The GI surfel passes (#2149), built the first frame the debug view asks for them.
-    pub(super) surfel_pass: Option<crate::gi::SurfelPass>,
-    /// The far layer's light (#2153), built once a planet feeds it.
-    pub(super) far_pass: Option<crate::gi::FarPass>,
-    /// Each camera's surfels. Empty while nothing reads them.
-    pub(super) surfel_pools: slotmap::SecondaryMap<ViewId, crate::gi::SurfelPool>,
-    /// The split cascades' probes (#2202), built and held only under their debug views.
+    /// The split cascades' probes (#2202), built the first frame the GI runs.
     pub(super) split_pass: Option<crate::gi::SplitPass>,
     pub(super) split_pools: slotmap::SecondaryMap<ViewId, crate::gi::SplitPool>,
-    /// Each camera's GI timer and the work it grants (#2177).
-    pub(super) gi_budgets: slotmap::SecondaryMap<ViewId, crate::gi::GiBudget>,
     /// The short-range occlusion pass (#2162), built the first frame it is enabled.
     pub(super) ao_pass: Option<crate::ao::AoPass>,
     /// Each camera's occlusion targets, sized to its own render.
     pub(super) ao_targets: slotmap::SecondaryMap<ViewId, crate::ao::AoTargets>,
-    /// The scene the surfels' hardware rays query (#2152); `None` on the screen's rays.
-    pub(super) surfel_rays: Option<crate::gi::SceneRays>,
+    /// The scene the GI's hardware rays query (#2152); `None` on the terrain field's.
+    pub(super) gi_scene: Option<crate::gi::SceneRays>,
     /// The lights as the pages see them: moving lamps redraw on a budget (#1861).
     pub(super) lamp_pace: crate::shadow::pages::pace::LampPace,
     /// The last count read back, for the panel.

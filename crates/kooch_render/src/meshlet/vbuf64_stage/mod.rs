@@ -1,6 +1,5 @@
 //! Atomic R64 visibility-buffer pipeline (#493).
 
-mod albedo;
 mod clear;
 mod compute_shade;
 mod debug_resolve;
@@ -34,8 +33,6 @@ use crate::meshlet::render_stage::create_2d_attachment;
 use crate::meshlet::scene::MeshletScene;
 
 use crate::meshlet::deferred::DEFERRED_COLOR_FORMAT;
-pub(crate) use albedo::ALBEDO_FORMAT;
-use albedo::AlbedoTarget;
 use clear::Vbuf64Clear;
 use compute_shade::ComputeShading;
 use debug_resolve::DebugResolve;
@@ -115,7 +112,6 @@ pub struct Vbuf64Stage {
     /// reduced-resolution targets; idle at [`ShadingRate::Full`], which is what every capture
     /// before this issue was taken against.
     upsample: ShadingUpsample,
-    albedo: AlbedoTarget,
     tonemap: Tonemap,
     motion: MotionVectors,
     /// The temporal resolve (#481) and whether it is switched on. Built unconditionally: its two
@@ -196,7 +192,6 @@ impl Vbuf64Stage {
         let compute_shade = ComputeShading::new(device, meshlet_bgl);
         let compute_enabled = compute_shade::enabled_by_environment().unwrap_or(false);
         let upsample = ShadingUpsample::new(device, size);
-        let albedo = AlbedoTarget::new(device, size);
         let tonemap = Tonemap::new(device, size);
         let motion = MotionVectors::new(device, size, meshlet_bgl);
         let taa = Taa::new(device, size);
@@ -219,7 +214,6 @@ impl Vbuf64Stage {
             compute_shade,
             compute_enabled,
             upsample,
-            albedo,
             tonemap,
             motion,
             taa,
@@ -268,7 +262,6 @@ impl Vbuf64Stage {
         self.material_depth_texture = md_tex;
         self.material_depth_view = md_view;
         self.upsample.resize(device, size);
-        self.albedo = AlbedoTarget::new(device, size);
         self.tonemap.resize(device, size);
         self.motion.resize(device, size);
         self.taa.resize(device, size);
@@ -438,11 +431,6 @@ impl Vbuf64Stage {
 
     pub fn shading_rate(&self) -> ShadingRate {
         self.shading_rate
-    }
-
-    /// Each pixel's shaded base colour this frame, alpha 0 where none was written.
-    pub(crate) fn albedo_view(&self) -> &wgpu::TextureView {
-        self.albedo.view()
     }
 
     pub fn material_depth_view(&self) -> &wgpu::TextureView {

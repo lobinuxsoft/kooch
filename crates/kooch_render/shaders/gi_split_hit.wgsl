@@ -34,7 +34,7 @@ struct TileHit {
 // The tile's hit of the last frame, on the frames it is its turn to bounce.
 fn tile_hit(tile: vec2<u32>) -> TileHit {
     var out: TileHit;
-    let every = surfels.lamps_at.y;
+    let every = ray_frame.lamps_at.y;
     if every == 0u || any(tile >= split.tiles.xy) {
         return out;
     }
@@ -69,7 +69,7 @@ fn split_insert_hits(@builtin(global_invocation_id) id: vec3<u32>) {
 
 fn bounce_at(spot: Spot) -> vec3<f32> {
     let level = spot.lod.level + HIT_COARSER;
-    if surfels.lamps_at.y == 0u || spot.lod.level < 0 || level >= SPLIT_LEVELS {
+    if ray_frame.lamps_at.y == 0u || spot.lod.level < 0 || level >= SPLIT_LEVELS {
         return vec3<f32>(0.0);
     }
     let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
@@ -102,8 +102,8 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
     var total = 0.0;
     var picked = vec4<f32>(0.0);
     var chosen = 0u;
-    for (var i = 0u; i < surfels.lamps_at.x; i = i + 1u) {
-        let lamp = surfels.lamps[i];
+    for (var i = 0u; i < ray_frame.lamps_at.x; i = i + 1u) {
+        let lamp = ray_frame.lamps[i];
         let offset = lamp.place.xyz - p;
         let far_sq = dot(offset, offset);
         let toward = offset * inverseSqrt(max(far_sq, 1e-8));
@@ -131,7 +131,7 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
     if unit_hash(seed + 7177u) >= odds {
         return vec3<f32>(0.0);
     }
-    let lamp = surfels.lamps[chosen];
+    let lamp = ray_frame.lamps[chosen];
     let offset = lamp.place.xyz - p;
     let far = length(offset);
     // Short of the lamp's own sphere, whose mesh would shadow it.
@@ -155,9 +155,9 @@ fn hit_light(hit: RayHit, dir: vec3<f32>) -> vec3<f32> {
         albedo = albedo * (1.0 - saturate(surface.x));
     }
     var light = bounce_at(lit_spot);
-    let lit = dot(n, -surfels.sun.xyz);
-    if surfels.sun.w > 0.0 && lit > 0.0 && hit.sunlit {
-        light = light + surfels.sun_color.rgb * (lit / 3.14159265);
+    let lit = dot(n, -ray_frame.sun.xyz);
+    if ray_frame.sun.w > 0.0 && lit > 0.0 && hit.sunlit {
+        light = light + ray_frame.sun_color.rgb * (lit / 3.14159265);
     }
     light = light + lamp_light(lifted, n, light);
     return glow + albedo * light;
@@ -184,7 +184,7 @@ fn split_trace_hits(@builtin(global_invocation_id) id: vec3<u32>) {
     let body = split.bodies[spot.body];
     let lift = spot.normal * (cell_spacing(spot.lod.level, 0u) * SPLIT_RAY_LIFT);
     let origin = split.eye.xyz + turned(body.turn, spot.local + lift - body.eye.xyz);
-    let back = ray_light_to(origin, turned(body.turn, dir), surfels.hardware.y);
+    let back = ray_light_to(origin, turned(body.turn, dir), ray_frame.hardware.y);
     let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
     if slot != SPLIT_NONE {
         atomicMax(&expiry[slot], split.clock.x + HIT_LIFETIME);

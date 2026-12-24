@@ -6,13 +6,12 @@ use kooch_core::resource::Resources;
 
 use crate::gi::{
     GiSettings, HardwareRays, RAYS_SCREEN, RayScene, SceneRays, SplitGeometry, SplitPaint,
-    SplitPass, SplitView,
+    SplitPass, SplitView, SunPages,
 };
 use crate::meshlet::MeshletDebugMode;
 
 use super::super::ViewId;
 use super::super::stage::MeshletRenderStage;
-use super::surfels::{pages_of, sun_of};
 
 fn paint_of(debug: MeshletDebugMode) -> Option<SplitPaint> {
     match debug {
@@ -25,8 +24,40 @@ fn paint_of(debug: MeshletDebugMode) -> Option<SplitPaint> {
 }
 
 /// Whether the probes run this frame: they light it, or a view of theirs is up.
-pub(super) fn runs(settings: &GiSettings, debug: MeshletDebugMode) -> bool {
-    settings.probes_light() || paint_of(debug).is_some()
+fn runs(settings: &GiSettings, debug: MeshletDebugMode) -> bool {
+    settings.enabled || paint_of(debug).is_some()
+}
+
+/// The casting sun's direction and its colour times its intensity, as the shading lights with it.
+fn sun_of(frame: &kooch_lighting::LightFrame) -> Option<(Vec3, Vec3)> {
+    let sun = frame.sun()?;
+    let lights = frame.lights();
+    lights
+        .lights
+        .iter()
+        .take(lights.directional_count as usize)
+        .find(|l| Vec3::from(l.direction).abs_diff_eq(sun, 1e-5))
+        .map(|l| (sun, Vec3::from(l.color) * l.intensity))
+}
+
+/// What `bind_page_shadows` hands the shading, so a ray's hit is shadowed as the screen is.
+fn pages_of<'a>(
+    raster: &'a Option<crate::shadow::pages::raster::PageRasterizer>,
+    marker: &'a Option<crate::shadow::pages::mark::PageMarker>,
+    resources: &Resources,
+    view_id: ViewId,
+) -> Option<SunPages<'a>> {
+    let (Some(raster), Some(marker)) = (raster, marker) else {
+        return None;
+    };
+    super::pages::page_settings(resources)
+        .enabled
+        .then(|| SunPages {
+            uniform: raster.uniform_buffer(),
+            span: raster.uniform_span(super::pages::page_view_index(view_id)),
+            slots: marker.pool().slots(),
+            atlas: raster.atlas(),
+        })
 }
 
 impl MeshletRenderStage {
@@ -47,7 +78,9 @@ impl MeshletRenderStage {
     ) {
         let settings = resources.get::<GiSettings>().copied().unwrap_or_default();
         if !runs(&settings, debug) {
-            self.split_pools.remove(view_id);
+            self.split_pools.clear();
+            self.gi_scene = None;
+            self.lights.bind_gi(device, None);
             return;
         }
         profiling::scope!("gi probes");
@@ -60,9 +93,10 @@ impl MeshletRenderStage {
             .map(|b| b.spaces(origin.cell, eye))
             .unwrap_or_default();
         let hardware = settings.ray_provider != RAYS_SCREEN && crate::gi::hardware_rays(device);
-        // The surfels built the scene already this frame when they run.
-        if hardware && !super::surfels::runs(&settings, debug) {
-            self.surfel_rays
+        let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
+        if hardware {
+            let query = scopes.map(|s| s.begin("gi scene", encoder));
+            self.gi_scene
                 .get_or_insert_with(|| SceneRays::new(device))
                 .record(
                     device,
@@ -71,11 +105,15 @@ impl MeshletRenderStage {
                     self.slots.rows(),
                     self.slots.reserved_len() as usize,
                 );
+            if let (Some(scopes), Some(query)) = (scopes, query) {
+                scopes.end(encoder, query);
+            }
+        } else {
+            self.gi_scene = None;
         }
         let rays = self
-            .surfel_rays
+            .gi_scene
             .as_ref()
-            .filter(|_| hardware)
             .map(|scene| HardwareRays { tlas: scene.tlas() });
         if self
             .split_pass
@@ -135,7 +173,6 @@ impl MeshletRenderStage {
             .split_pass
             .get_or_insert_with(|| SplitPass::new(device, hardware));
         let mut pool = self.split_pools.remove(view_id);
-        let scopes = resources.get::<kooch_core::gpu::GpuScopes>();
         let query = scopes.map(|s| s.begin("gi probe normals", encoder));
         pass.record_normals(device, queue, encoder, &mut pool, &view, &settings);
         if let (Some(scopes), Some(query)) = (scopes, query) {
@@ -158,10 +195,9 @@ impl MeshletRenderStage {
                 scopes.end(encoder, query);
             }
         }
-        if settings.probes_light() {
-            self.lights
-                .bind_gi(device, pool.as_ref().map(|p| p.irradiance()));
-        }
+        let irradiance = pool.as_ref().filter(|_| settings.enabled);
+        self.lights
+            .bind_gi(device, irradiance.map(|p| p.irradiance()));
         if let Some(pool) = pool {
             self.split_pools.insert(view_id, pool);
         }

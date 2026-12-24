@@ -261,39 +261,12 @@ pub struct RenderSettings {
     #[serde(default = "default_window_mode")]
     #[reflect(group = "Presentation", choices = WINDOW_MODE_CHOICES)]
     pub window_mode: u32,
-    /// Indirect light (#450): the ambient's diffuse half comes from what `gi_method` gathered instead
-    /// of the flat sky. Off, each method runs only under its debug views.
+    /// Indirect light (#450): the ambient's diffuse half comes from the split cascades' probes
+    /// (#2202) instead of the flat sky. Off, they run only under their debug views.
     #[serde(default)]
     #[reflect(group = "Global illumination")]
     pub gi_enabled: bool,
-    /// Who gathers it: the surfels, or the split cascades' probes (#2202), under test. Only the
-    /// `gi_probe*` settings and the rays' reach apply to the probes.
-    #[serde(default)]
-    #[reflect(group = "Global illumination", choices = GI_METHOD_CHOICES)]
-    pub gi_method: u32,
-    /// Slots in the GI surfel pool (#2149).
-    #[serde(default = "default_gi_surfels")]
-    #[reflect(group = "Global illumination", choices = GI_SURFELS_CHOICES)]
-    pub gi_surfels: u32,
-    /// A surfel's radius in screen pixels near the camera; far ones grow past it.
-    #[serde(default = "default_gi_surfel_pixels")]
-    #[reflect(group = "Global illumination", range = GI_SURFEL_PIXELS_RANGE)]
-    pub gi_surfel_pixels: f32,
-    /// The distance between surfels, as a fraction of their radius. Lower is denser: smoother light,
-    /// more cost. Under 0.5 reads as 0.5, where the pool's cover limits would break the even spacing.
-    #[serde(default = "default_gi_surfel_spacing")]
-    #[reflect(group = "Global illumination", range = GI_SURFEL_SPACING_RANGE)]
-    pub gi_surfel_spacing: f32,
-    /// Rays each visible surfel shoots a frame (#2151). More converge faster and cost more.
-    #[serde(default = "default_gi_rays")]
-    #[reflect(group = "Global illumination", choices = GI_RAYS_CHOICES)]
-    pub gi_rays: u32,
-    /// Extra rays all surfels may shoot a frame where their light still disagrees, as Wicked's
-    /// ray boost. More clears noise in the dark and far away faster, and costs more.
-    #[serde(default = "default_gi_ray_budget")]
-    #[reflect(group = "Global illumination", choices = GI_RAY_BUDGET_CHOICES)]
-    pub gi_ray_budget: u32,
-    /// Where the surfels' rays find their hits: Auto takes hardware ray queries when the GPU has
+    /// Where the rays find their hits: Auto takes hardware ray queries when the GPU has
     /// them; Terrain field only marches the terrain, so meshes neither bounce nor shadow the GI.
     #[serde(default = "default_gi_ray_provider")]
     #[reflect(group = "Global illumination", choices = GI_RAY_PROVIDER_CHOICES)]
@@ -306,35 +279,6 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_field_reach")]
     #[reflect(group = "Global illumination", range = GI_FIELD_REACH_RANGE)]
     pub gi_field_reach: f32,
-    /// How far off its plane a surfel still lights a pixel, in metres near the camera.
-    #[serde(default = "default_gi_surfel_slab")]
-    #[reflect(group = "Global illumination", range = GI_SURFEL_SLAB_RANGE)]
-    pub gi_surfel_slab: f32,
-    /// Past this distance in metres the far layer lights the terrain instead of the surfels; 0 off.
-    #[serde(default = "default_gi_far_from")]
-    #[reflect(group = "Global illumination", range = GI_FAR_FROM_RANGE)]
-    pub gi_far_from: f32,
-    /// The far layer's finest window side in metres, each coarser one four times wider.
-    #[serde(default = "default_gi_far_reach")]
-    #[reflect(group = "Global illumination", range = GI_FAR_REACH_RANGE)]
-    pub gi_far_reach: f32,
-    /// The ground's albedo in the far layer's sun bounce.
-    #[serde(default = "default_gi_far_albedo")]
-    #[reflect(group = "Global illumination", range = GI_FAR_ALBEDO_RANGE)]
-    pub gi_far_albedo: f32,
-    /// GPU milliseconds the surfels' rays aim for: their extra rays shrink or grow toward it; 0 off.
-    #[serde(default)]
-    #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
-    pub gi_rays_ms: f32,
-    /// GPU milliseconds the far layer's light aims for: levels lit a frame follow it; 0 lights one.
-    #[serde(default)]
-    #[reflect(group = "Global illumination", range = GI_TARGET_MS_RANGE)]
-    pub gi_far_ms: f32,
-    /// The surfels' rays as Surfel Radiance Cascades (#2178): about one short ray a surfel a frame,
-    /// steadier and cheaper. Off, each surfel shoots `gi_rays` plus its share of `gi_ray_budget`.
-    #[serde(default = "default_gi_cascades")]
-    #[reflect(group = "Global illumination")]
-    pub gi_cascades: bool,
     /// Finest probes of the split cascades (#2202).
     #[serde(default = "default_gi_probes")]
     #[reflect(group = "Global illumination", choices = GI_PROBES_CHOICES)]
@@ -368,7 +312,7 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_probe_decay")]
     #[reflect(group = "Global illumination", range = GI_PROBE_DECAY_RANGE)]
     pub gi_probe_decay: f32,
-    /// Short-range occlusion on the indirect light (#2162): creases and contacts the surfels miss.
+    /// Short-range occlusion on the indirect light (#2162): creases and contacts the probes miss.
     #[serde(default)]
     #[reflect(group = "Ambient occlusion")]
     pub ao_enabled: bool,

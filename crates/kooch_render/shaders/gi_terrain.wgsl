@@ -41,7 +41,7 @@ struct TerrainLevel {
 }
 
 // Mirrors `MaterialParams`: the base colour, then 128 bytes this pass does not read.
-struct SurfelMaterial {
+struct GiMaterial {
     base_color: vec4<f32>,
     rest: array<vec4<f32>, 8>,
 }
@@ -62,10 +62,10 @@ struct GiField {
     pad2: u32,
 }
 
-@group(0) @binding(20) var<storage, read> materials: array<SurfelMaterial>;
+@group(0) @binding(20) var<storage, read> materials: array<GiMaterial>;
 @group(0) @binding(21) var<storage, read> terrain_planets: array<TerrainPlanet>;
 @group(0) @binding(22) var<storage, read> terrain_levels: array<TerrainLevel>;
-@group(0) @binding(23) var<storage, read> terrain_templates: array<SurfelInstance>;
+@group(0) @binding(23) var<storage, read> terrain_templates: array<GiInstance>;
 @group(0) @binding(24) var<uniform> gi_field: GiField;
 @group(0) @binding(25) var field_0: texture_3d<f32>;
 @group(0) @binding(26) var field_1: texture_3d<f32>;
@@ -86,7 +86,7 @@ const TERRAIN_CLEAR: f32 = 1.0;
 // The least step, in texels, so a grazing ray still advances.
 const TERRAIN_CREEP: f32 = 0.25;
 // Off the surface a shadow ray starts, against hitting its own triangle.
-const SURFEL_SHADOW_BIAS: f32 = 0.02;
+const GI_SHADOW_BIAS: f32 = 0.02;
 
 // What a ray hit, for `hit_light`.
 struct RayHit {
@@ -110,7 +110,7 @@ struct TerrainHit {
 }
 
 fn terrain_on() -> bool {
-    return surfels.hardware.z > 0.0 && gi_field.count > 0u;
+    return ray_frame.hardware.z > 0.0 && gi_field.count > 0u;
 }
 
 // The finest ready cascade holding `w` a texel inside its walls, where the filter stays in the
@@ -214,23 +214,23 @@ fn terrain_sunlit(p: vec3<f32>) -> bool {
     if paged >= 0.0 {
         return paged > 0.5;
     }
-    return terrain_trace(p, -surfels.sun.xyz, surfels.hardware.y, TERRAIN_SHADOW_STEPS).t < 0.0;
+    return terrain_trace(p, -ray_frame.sun.xyz, ray_frame.hardware.y, TERRAIN_SHADOW_STEPS).t < 0.0;
 }
 
 // Whether the planet's bulk, which no march reaches, hides the sun: the line toward it passes
 // through the body. Without it a night-side face turned down at the sun was lit (#2166).
 fn planet_sunlit(p: vec3<f32>) -> bool {
-    if !(surfels.body.w > 0.0) {
+    if !(ray_frame.body.w > 0.0) {
         return true;
     }
-    let oc = p - surfels.body.xyz;
-    let b = dot(oc, -surfels.sun.xyz);
-    return b >= 0.0 || dot(oc, oc) - b * b > surfels.body.w * surfels.body.w;
+    let oc = p - ray_frame.body.xyz;
+    let b = dot(oc, -ray_frame.sun.xyz);
+    return b >= 0.0 || dot(oc, oc) - b * b > ray_frame.body.w * ray_frame.body.w;
 }
 
 // Whether the sun reaches a terrain hit: the surface faces it and no terrain on the way blocks it.
 fn terrain_lit(hit: TerrainHit, p: vec3<f32>) -> bool {
-    return surfels.sun.w > 0.0 && dot(hit.n, -surfels.sun.xyz) > 0.0
+    return ray_frame.sun.w > 0.0 && dot(hit.n, -ray_frame.sun.xyz) > 0.0
         && terrain_sunlit(p + hit.n * hit.voxel);
 }
 

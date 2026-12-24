@@ -5,7 +5,6 @@
 //! GPU, so the editor draws a playing game's planets itself, as it does a block's mesh.
 
 mod bodies;
-mod gi_far;
 mod gi_field;
 mod pace;
 mod ray;
@@ -119,8 +118,6 @@ pub struct PlanetTerrain {
     pub(crate) runtime: Option<Runtime>,
     /// The GI field's fill (#2158), started with the runtime.
     field_fill: Option<crate::runtime::FieldFill>,
-    /// The GI far layer's heights (#2153), started with the runtime.
-    far_fill: Option<crate::runtime::FarFill>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
     /// The scene epoch last seen; a new one restarts the runtime at its first size (#2078).
@@ -176,8 +173,6 @@ pub fn sync_planets(resources: &mut Resources) {
         // The cascades hold the old tree's ground, and nothing refills them until a runtime runs.
         state.field_fill = None;
         resources.remove::<kooch_render::gi::GiField>();
-        state.far_fill = None;
-        resources.remove::<kooch_render::gi::GiFar>();
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
             meshes.set_moved_list(None);
@@ -282,17 +277,6 @@ pub fn sync_planets(resources: &mut Resources) {
                 runtime,
                 &mut state.field_fill,
                 origin.offset(),
-                eye,
-            );
-            gi_far::fill(
-                resources,
-                &device,
-                &queue,
-                runtime,
-                &mut state.far_fill,
-                &placed,
-                &found,
-                &state.sources,
                 eye,
             );
         }

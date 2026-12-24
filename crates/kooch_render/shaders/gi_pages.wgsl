@@ -68,9 +68,9 @@ fn gi_page_read(p: vec3<f32>, basis: mat3x3<f32>) -> vec3<f32> {
 }
 
 // Whether the pages let the sun reach `p`: 1 lit, 0 shadowed, -1 when no page covers the way. One
-// ray of `inti_page_march`, as the surfels blur a hit's light anyway.
+// ray of `inti_page_march`, as the probes blur a hit's light anyway.
 fn gi_page_sun(p: vec3<f32>) -> f32 {
-    if !(surfels.hardware.w > 0.5) || !(gi_pages.sun.w > 0.5) {
+    if !(ray_frame.hardware.w > 0.5) || !(gi_pages.sun.w > 0.5) {
         return -1.0;
     }
     let basis = sun_frame(gi_pages.sun.xyz, gi_pages.anchor, gi_pages.whole);

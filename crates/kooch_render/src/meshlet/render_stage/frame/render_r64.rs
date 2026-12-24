@@ -203,19 +203,8 @@ impl MeshletRenderStage {
             debug_mode,
         );
         self.bind_page_shadows(device, resources, view_id);
-        // The GI surfels (#450), after the pages the shading binds and before the shading that
-        // reads their irradiance. Jittered, as the depth they reconstruct from was drawn.
-        self.record_surfel_update(
-            device,
-            queue,
-            &mut encoder,
-            resources,
-            view_id,
-            view_proj,
-            cam_pos,
-            debug_mode,
-            exposure,
-        );
+        // The GI's probes (#2202), after the pages their rays read and before the shading that takes
+        // their irradiance. Jittered, as the depth they reconstruct from was drawn.
         self.record_split_update(
             device,
             queue,
@@ -294,11 +283,6 @@ impl MeshletRenderStage {
             if self.ao_targets.contains_key(view_id) {
                 vbuf64.keep_radiance(&mut encoder);
             }
-            let rays_query = scopes.as_deref().map(|s| s.begin("gi rays", &mut encoder));
-            self.record_surfel_trace(&mut encoder, view_id, scopes.is_some());
-            if let (Some(scopes), Some(query)) = (scopes.as_deref(), rays_query) {
-                scopes.end(&mut encoder, query);
-            }
             // 🔴 Kept until the submit below, where it goes in the SAME submission and immediately
             // after this encoder.
             dlss_commands
@@ -314,7 +298,6 @@ impl MeshletRenderStage {
         // marking itself moved to the top of the frame, but the paint writes the view's FINAL
         // colour and has to land after the fused pass and after the DLSS cut.
         self.record_page_paint(&mut encoder, view_id);
-        self.record_surfel_paint(&mut encoder, view_id, debug_mode);
         self.record_split_paint(&mut encoder, view_id, debug_mode);
 
         if timer_slot.is_some() {
@@ -379,9 +362,6 @@ impl MeshletRenderStage {
             self.gpu_timers.write_stage_end(&mut encoder, 2);
             self.gpu_timers.resolve_and_copy(&mut encoder, slot_idx);
         }
-        if let Some(budget) = self.gi_budgets.get(view_id) {
-            budget.resolve(&mut encoder);
-        }
         queue.submit(std::iter::once(encoder.finish()));
         // The counters' ring maps after the submit, the way every other
         // readback here does.
@@ -393,12 +373,6 @@ impl MeshletRenderStage {
         }
         if let Some(slot_idx) = stage_slot {
             self.stage_counters.submit_readback(slot_idx);
-        }
-        if let Some(budget) = self.gi_budgets.get_mut(view_id) {
-            budget.submit();
-        }
-        if let Some(scopes) = scopes.as_deref() {
-            self.note_surfel_requests(view_id, scopes);
         }
         self.note_split_counts(view_id, scopes);
 
@@ -439,7 +413,6 @@ impl MeshletRenderStage {
                 None
             },
             stage_timings,
-            gi_budget: self.gi_budgets.get(view_id).map(crate::gi::GiBudget::stats),
         }
     }
 }

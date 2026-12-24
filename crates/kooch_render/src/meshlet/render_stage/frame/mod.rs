@@ -13,7 +13,6 @@ mod render_r64;
 mod resize;
 mod shadows;
 mod split;
-mod surfels;
 mod trim;
 pub(in crate::meshlet::render_stage) use shadows::ClassicAlloc;
 

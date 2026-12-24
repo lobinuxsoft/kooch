@@ -92,26 +92,11 @@ pub enum MeshletDebugMode {
     /// The same edges, drawn over the shaded frame: what the mesh is, and where it sits on what it
     /// is drawing.
     WireframeOver = 32,
-    /// The GI surfel pool (#2149), over the shaded frame: each surface in the colour of the surfel
-    /// that covers it, magenta where none does, and the pool's ledger across the top.
-    Surfels = 33,
-    /// What the GI surfels hand the shading's ambient (#2150), over the shaded frame; magenta where
-    /// it falls back to the sky.
-    GiIrradiance = 34,
-    /// The indirect diffuse the final frame receives (#2155), in grey: the surfels' irradiance as
+    /// The indirect diffuse the final frame receives (#2155), in grey: the probes' irradiance as
     /// far as it is trusted, the sky's ambient for the rest, without albedo or direct light.
     GiIndirect = 35,
-    /// Where a few rays from each pixel end (#2155), over the shaded frame: green on screen, blue
-    /// in the hardware rays' TLAS, grey the sky.
-    GiRays = 36,
     /// The short-range occlusion the indirect light gets (#2162): white open, black hidden.
     AmbientOcclusion = 37,
-    /// Each surface by how far its GI surfels are through their fade-in (#2166): red newborn,
-    /// green settled, magenta uncovered.
-    GiSurfelAge = 38,
-    /// Which cascade lights each GI surfel (#2178): green near hits, blue far light, magenta where
-    /// no c1 probe reaches it, a white dot on each c1 probe.
-    GiCascades = 39,
     /// Each surface by its split-cascade probe (#2202): the hue its level, the shade its slot,
     /// magenta where it has none.
     GiProbes = 40,
@@ -187,12 +172,7 @@ impl MeshletDebugMode {
             Self::TextureMipLevel,
             Self::Wireframe,
             Self::WireframeOver,
-            Self::Surfels,
-            Self::GiIrradiance,
             Self::GiIndirect,
-            Self::GiRays,
-            Self::GiSurfelAge,
-            Self::GiCascades,
             Self::GiProbes,
             Self::GiProbeAge,
             Self::GiProbeLight,
@@ -283,12 +263,7 @@ impl MeshletDebugMode {
             Self::LightsPerPixel => "Lights per pixel",
             Self::Wireframe => "Wireframe",
             Self::WireframeOver => "Wireframe over",
-            Self::Surfels => "GI surfels",
-            Self::GiIrradiance => "GI irradiance",
             Self::GiIndirect => "GI",
-            Self::GiRays => "GI rays",
-            Self::GiSurfelAge => "GI surfel age",
-            Self::GiCascades => "GI cascades",
             Self::GiProbes => "GI probes",
             Self::GiProbeAge => "GI probe age",
             Self::GiProbeLight => "GI probe light",
@@ -340,11 +315,6 @@ impl MeshletDebugMode {
         matches!(
             self,
             Self::WireframeOver
-                | Self::Surfels
-                | Self::GiIrradiance
-                | Self::GiRays
-                | Self::GiSurfelAge
-                | Self::GiCascades
                 | Self::GiProbes
                 | Self::GiProbeAge
                 | Self::GiProbeLight

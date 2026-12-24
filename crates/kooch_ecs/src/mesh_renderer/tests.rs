@@ -42,6 +42,7 @@ fn reflect_fields() {
             "visible",
             "cast_shadows",
             "receive_shadows",
+            "emits_light",
             "layers",
             "layer"
         ],

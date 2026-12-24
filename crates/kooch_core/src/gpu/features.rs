@@ -142,11 +142,11 @@ pub(super) fn mesh_features(adapter: &Adapter) -> wgpu::Features {
     }
 }
 
-/// Hardware ray queries (#2152), the surfel GI's off-screen rays; same gate as mesh shaders. Only
+/// Hardware ray queries (#2152), the GI's rays; same gate as mesh shaders. Only
 /// with vertex return: the hit's normal comes from the triangle the query hands back.
 pub(super) fn ray_features(adapter: &Adapter) -> wgpu::Features {
-    let ray = wgpu::Features::EXPERIMENTAL_RAY_QUERY
-        | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+    let ray =
+        wgpu::Features::EXPERIMENTAL_RAY_QUERY | wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
     let info = adapter.get_info();
     if adapter.features().contains(ray)
         && info.backend == wgpu::Backend::Vulkan

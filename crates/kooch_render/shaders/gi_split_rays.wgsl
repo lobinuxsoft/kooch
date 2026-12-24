@@ -26,7 +26,7 @@ struct RayFrame {
     lamps: array<Lamp, 64>,
 }
 
-@group(0) @binding(16) var<uniform> surfels: RayFrame;
+@group(0) @binding(16) var<uniform> ray_frame: RayFrame;
 
 const R2_X: u32 = 3242174889u;
 const R2_Y: u32 = 2447445413u;
@@ -38,7 +38,7 @@ const SPLIT_BIN_RAYS: u32 = 512u;
 const SPLIT_RAY_LIFT: f32 = 0.05;
 
 fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
-    let s = surfels.sky;
+    let s = ray_frame.sky;
     return max(s[0].rgb + s[1].rgb * dir.x + s[2].rgb * dir.y + s[3].rgb * dir.z, vec3<f32>(0.0));
 }
 
@@ -208,7 +208,7 @@ fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let dir = side_direction(fract(unit), spot.normal);
 
     let origin = own.world + own.normal * (cell_spacing(level, 0u) * SPLIT_RAY_LIFT);
-    let back = ray_light_to(origin, turned(split.bodies[spot.body].turn, dir), surfels.hardware.y);
+    let back = ray_light_to(origin, turned(split.bodies[spot.body].turn, dir), ray_frame.hardware.y);
     if back.w >= 0.0 {
         hit_store(kept, lit_spot);
     }

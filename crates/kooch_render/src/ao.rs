@@ -1,4 +1,4 @@
-//! Short-range ambient occlusion (#2162): what the surfels are too coarse to see, the creases, the
+//! Short-range ambient occlusion (#2162): what the probes are too coarse to see, the creases, the
 //! foot of a slope and the contact of a body with the ground, measured on the screen's depth and
 //! applied to the indirect light only.
 

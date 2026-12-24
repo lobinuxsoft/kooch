@@ -20,9 +20,6 @@ pub const INSTANCE_CASTS_NO_SHADOW: u32 = 1u32 << 2;
 pub const INSTANCE_MASKED: u32 = 1u32 << 3;
 /// A slot no mesh holds (#2014): no layer and a mesh with no meshlets, so nothing draws it.
 pub const INSTANCE_EMPTY: u32 = 1u32 << 4;
-/// A terrain row: its linear part is its planet's turn, its translation follows whichever block it
-/// holds, and the high half of its tint names the planet. A surfel anchors in planet space.
-pub const INSTANCE_PLANET: u32 = 1u32 << 5;
 /// Its glow is a light of its own (#2208), so a GI ray that hits it must not add it again.
 pub const INSTANCE_EMITS_LIGHT: u32 = 1u32 << 6;
 
