@@ -33,7 +33,10 @@ fn ray_hit(ray: Ray) -> RayHit {
     if met && ray.shadow {
         return ray_met(hit.t);
     }
-    let ground = terrain_trace(ray.origin, ray.dir, select(ray.reach, hit.t, met), ray.steps);
+    var ground = TerrainHit(-1.0, vec3<f32>(0.0), 0u);
+    if ray.ground {
+        ground = terrain_trace(ray.origin, ray.dir, select(ray.reach, hit.t, met));
+    }
     if ray.shadow || (!met && ground.t < 0.0) {
         return ray_met(ground.t);
     }

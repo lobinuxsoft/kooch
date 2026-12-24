@@ -78,13 +78,17 @@ const FIELD_SIDE: f32 = 128.0;
 const TERRAIN_LEVELS: u32 = 64u;
 const TERRAIN_ALIVE: u32 = 1u;
 const TERRAIN_PLANE: u32 = 4u;
-const TERRAIN_STEPS: u32 = 48u;
-// A shadow only asks whether anything blocks: a coarser march.
-const TERRAIN_SHADOW_STEPS: u32 = 24u;
-// Farther than this, in texels, a ray has left the surface it started on.
-const TERRAIN_CLEAR: f32 = 1.0;
-// The least step, in texels, so a grazing ray still advances.
-const TERRAIN_CREEP: f32 = 0.25;
+const TERRAIN_STEPS: u32 = 24u;
+// A step against the distance read, and the least one in texels, so a grazing ray still advances.
+const TERRAIN_STRETCH: f32 = 1.6;
+const TERRAIN_CREEP: f32 = 0.5;
+// Where a ray starts the field may already read solid. That much and this share of a texel are
+// forgiven, less and less over these many texels: any longer and a cave's rays cross its rock.
+const TERRAIN_GRAIN: f32 = 0.1;
+const TERRAIN_NEAR: f32 = 4.0;
+// A march out of steps hit what it grazes, if nearer than this share of its way: as open sky it lit
+// the caves.
+const TERRAIN_GRAZE: f32 = 0.1;
 // Off the surface a shadow ray starts, against hitting its own triangle.
 const GI_SHADOW_BIAS: f32 = 0.02;
 
@@ -92,8 +96,8 @@ struct Ray {
     origin: vec3<f32>,
     reach: f32,
     dir: vec3<f32>,
-    // Steps of the terrain's march, 0 for none.
-    steps: u32,
+    // Whether the terrain can stop it.
+    ground: bool,
     // It only asks whether anything blocks it.
     shadow: bool,
     // It passes through the meshes that are lamps themselves (#2208).
@@ -189,16 +193,19 @@ fn terrain_planet_at(w: vec3<f32>) -> u32 {
     return best;
 }
 
-// The nearest terrain the ray meets within `reach`, marching the finest cascade at each step.
-fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> TerrainHit {
+// The nearest terrain the ray meets within `reach`, marching the finest cascade at each step by
+// Keinert's enhanced sphere tracing.
+fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> TerrainHit {
     let miss = TerrainHit(-1.0, vec3<f32>(0.0), 0u);
     if !terrain_on() {
         return miss;
     }
     var t = 0.0;
-    // A ray leaving the surface it starts on hits only once it has been clear of it.
-    var clear = false;
-    for (var k = 0u; k < steps && t < reach; k = k + 1u) {
+    var off = 0.0;
+    var radius = 0.0;
+    var stride = 0.0;
+    var grazed = miss;
+    for (var k = 0u; k < TERRAIN_STEPS; k = k + 1u) {
         let w = origin + dir * t;
         let i = field_pick(w);
         if i >= FIELD_CASCADES {
@@ -206,15 +213,30 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
         }
         let texel = gi_field.cascades[i].texel;
         let d = field_sample(i, w);
+        if k == 0u {
+            off = max(-d, 0.0);
+        }
+        // The last sphere and this one do not touch, so what lies between was not seen: back.
+        if stride > radius + abs(d) {
+            t = t - stride + radius;
+            stride = radius;
+            continue;
+        }
         // Only entering the solid is a hit: above the relief band and in empty leaves the field is
         // a lower bound, near zero at the band's top, and "close" there hit air (#2173).
-        if d < 0.0 && clear {
+        let forgiven = (off + TERRAIN_GRAIN * texel) * saturate(1.0 - t / (TERRAIN_NEAR * texel));
+        if d < -forgiven {
             return TerrainHit(max(t + d, 0.0), w + dir * d, i);
         }
-        clear = clear || d > TERRAIN_CLEAR * texel;
-        t = t + max(d, TERRAIN_CREEP * texel);
+        grazed = TerrainHit(select(-1.0, t, d < t * TERRAIN_GRAZE), w, i);
+        radius = max(d, TERRAIN_CREEP * texel);
+        stride = radius * TERRAIN_STRETCH;
+        t = t + stride;
+        if t >= reach {
+            return miss;
+        }
     }
-    return miss;
+    return grazed;
 }
 
 // The ground a march met. A texel there is how far a shadow ray starts off it.

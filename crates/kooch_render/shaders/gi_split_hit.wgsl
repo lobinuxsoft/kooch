@@ -176,7 +176,7 @@ const STAGE_DONE: u32 = 3u;
 // The light a ray brings back, and in w how far it went, negative on a miss. The ray itself, the one
 // toward the sun and the one toward a lamp are turns of one loop, each lane on its own next ray.
 fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
-    var ray = Ray(origin, limit, dir, TERRAIN_STEPS, false, false);
+    var ray = Ray(origin, limit, dir, true, false, false);
     var on: Surface;
     var far = -1.0;
     var light = vec3<f32>(0.0);
@@ -205,8 +205,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
                 // The screen's own shadow first, which sees every caster: a ray only where it is lit.
                 let paged = sun_paged(on.p, hit.lift * 2.0);
                 if paged != 0.0 {
-                    let steps = select(TERRAIN_SHADOW_STEPS, 0u, paged > 0.0);
-                    ray = Ray(on.p, ray_frame.hardware.y, toward, steps, true, false);
+                    ray = Ray(on.p, ray_frame.hardware.y, toward, paged < 0.0, true, false);
                     beyond = ray_frame.sun_color.rgb * (lit / 3.14159265);
                     stage = STAGE_SUN;
                 }
@@ -217,7 +216,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
         if stage == STAGE_DONE && was != STAGE_LAMP {
             let lamp = lamp_pick(on.p, on.n, light);
             if lamp.reach >= 0.0 {
-                ray = Ray(on.p, lamp.reach, lamp.toward, TERRAIN_SHADOW_STEPS, true, true);
+                ray = Ray(on.p, lamp.reach, lamp.toward, true, true, true);
                 beyond = lamp.light;
                 stage = STAGE_LAMP;
             }
