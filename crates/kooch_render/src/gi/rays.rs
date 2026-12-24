@@ -4,7 +4,7 @@
 use wgpu::util::DeviceExt;
 
 use crate::meshlet::GlobalMeshPool;
-use crate::meshlet::{INSTANCE_EMPTY, INSTANCE_TRANSPARENT, MeshInstance};
+use crate::meshlet::{INSTANCE_EMITS_LIGHT, INSTANCE_EMPTY, INSTANCE_TRANSPARENT, MeshInstance};
 
 /// What the hardware rays need from the device: ray queries, and the hit triangle handed back for
 /// its normal.
@@ -64,6 +64,15 @@ fn rows_of(m: &[[f32; 4]; 4]) -> [f32; 12] {
     ]
 }
 
+/// Which rays see a row: the ones toward a lamp pass through a mesh that is one (#2208), `LAMP_MASK`
+/// in `gi_surfels_rays.wgsl`.
+fn mask_of(row: &MeshInstance) -> u8 {
+    match row.flags & INSTANCE_EMITS_LIGHT {
+        0 => 1,
+        _ => 2,
+    }
+}
+
 fn traced(row: &MeshInstance) -> bool {
     row.flags & (INSTANCE_EMPTY | INSTANCE_TRANSPARENT) == 0 && row.layers != 0
 }
@@ -109,7 +118,7 @@ impl SceneRays {
                     blas,
                     rows_of(&instance.transform),
                     row,
-                    0xff,
+                    mask_of(instance),
                 ));
             }
         }

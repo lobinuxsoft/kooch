@@ -11,7 +11,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec4<f32> {
         return vec4<f32>(sky_radiance(dir), -1.0);
     }
     let p = origin + dir * hit.t;
-    let ground = RayHit(p, hit.n, terrain_material(hit.planet), hit.voxel, terrain_lit(hit, p));
+    let ground = RayHit(p, hit.n, terrain_material(hit.planet), hit.voxel, terrain_lit(hit, p), false);
     return vec4<f32>(hit_light(ground, dir), hit.t);
 }
 

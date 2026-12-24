@@ -111,7 +111,8 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
         let window = far_sq / max(lamp.place.w * lamp.place.w, 1e-4);
         let fade = saturate(1.0 - window * window);
         let cone = saturate(dot(lamp.axis.xyz, -toward) + lamp.color.w);
-        let falls = fade * fade * cone * cone / max(far_sq, 1e-4);
+        let falls = fade * fade * cone * cone 
+            / max(max(far_sq, lamp.axis.w * lamp.axis.w), 1e-4);
         let light = lamp.color.rgb * (falls * max(dot(n, toward), 0.0) / 3.14159265);
         let weight = light_sum(light);
         if !(weight > 0.0) {
@@ -150,7 +151,7 @@ fn hit_light(hit: RayHit, dir: vec3<f32>) -> vec3<f32> {
     if hit.material < arrayLength(&materials) {
         // x metallic, z emissive. A metal has no diffuse; the glow is authored after the exposure.
         let surface = materials[hit.material].rest[0];
-        glow = albedo * (max(surface.z, 0.0) / split.light.x);
+        glow = select(albedo * (max(surface.z, 0.0) / split.light.x), glow, hit.lamp);
         albedo = albedo * (1.0 - saturate(surface.x));
     }
     var light = bounce_at(lit_spot);

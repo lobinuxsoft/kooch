@@ -272,6 +272,23 @@ reads the file itself: every frame the settings system derives `GiSettings`,
 `AoSettings` and the rest from the active asset and replaces them when a value
 moved, so a value written straight into those resources lasts one frame.
 
+### Emitters: a mesh as a light (#2208)
+
+`MeshRenderer::emits_light` adds a sphere light a frame (`frame/emitters.rs`), at the centre of the
+mesh and with its area, measured on the coarsest level: `r = √(A / 4π)`. A sphere of radiance `L`
+gives `4π² r² L` lumens, where `L` is the material's glow over the exposure, so the light matches what
+the surface shows at any exposure. Its range ends where it gives a white surface 1 % of full
+brightness.
+
+- **Its own mesh is left out of its shadow.** `GpuLight::source` holds the instance's `tint` and the
+  lamp cull skips that pair; every other light still sees the mesh. The classic cubes have no such
+  test, so without the pages an emitter casts nothing.
+- **The glow is counted once.** A probe's ray that hits the mesh takes no glow from it
+  (`INSTANCE_EMITS_LIGHT`): the hits take the light as a lamp. A ray toward a lamp passes through
+  every emitter, by the TLAS mask.
+- **The falloff stops at the sphere's surface.** A flat mesh is wider than it is thick, so a point can
+  stand inside its sphere, where `1/d²` would blow up. This holds for every light with a radius.
+
 ## The GPU record
 
 `GpuLight` is 80 bytes, `#[repr(C)]`, mirroring `IntiLight` in

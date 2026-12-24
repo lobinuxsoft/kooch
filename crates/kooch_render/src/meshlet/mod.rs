@@ -85,8 +85,8 @@ pub use pool::{
 pub use reject_overlay::{MeshletRejectOverlay, RejectReason};
 pub use render_stage::{MeshletRenderStage, MeshletRenderStageConfig, MeshletRenderStats, ViewId};
 pub use scene::{
-    INSTANCE_EMPTY, INSTANCE_PLANET, INSTANCE_TRANSPARENT, MeshInstance, MeshletScene,
-    SceneCullParams,
+    INSTANCE_EMITS_LIGHT, INSTANCE_EMPTY, INSTANCE_PLANET, INSTANCE_TRANSPARENT, MeshInstance,
+    MeshletScene, SceneCullParams,
 };
 pub use stage_counters::{CounterRing, CullStageCounts, MeshletStageCounters};
 pub use submitted::{DrawKey, Submitted, for_each_drawn};

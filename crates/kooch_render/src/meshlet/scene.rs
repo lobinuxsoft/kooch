@@ -23,6 +23,8 @@ pub const INSTANCE_EMPTY: u32 = 1u32 << 4;
 /// A terrain row: its linear part is its planet's turn, its translation follows whichever block it
 /// holds, and the high half of its tint names the planet. A surfel anchors in planet space.
 pub const INSTANCE_PLANET: u32 = 1u32 << 5;
+/// Its glow is a light of its own (#2208), so a GI ray that hits it must not add it again.
+pub const INSTANCE_EMITS_LIGHT: u32 = 1u32 << 6;
 
 /// Per-instance scene record consumed by `cs_cull_scene`.
 #[repr(C)]

@@ -15,6 +15,8 @@ struct LampMeshDescriptor {
 // the precedent and the warning about a mismatch.
 // `scene::INSTANCE_CASTS_NO_SHADOW`.
 const INSTANCE_CASTS_NO_SHADOW: u32 = 4u;
+// `GpuLight::FLAG_EMITTER`.
+const LIGHT_EMITTER: u32 = 2u;
 
 struct LampMeshInstance {
     transform: mat4x4<f32>,
@@ -26,7 +28,7 @@ struct LampMeshInstance {
     flags: u32,
     // Which layers the instance is in (#1218). `MeshInstance` in `scene.rs`.
     layers: u32,
-    _pad2: u32,
+    tint: u32,
 }
 
 struct LampMeshlet {
@@ -146,6 +148,10 @@ fn cs_lamp_pairs(
     // A lamp's cull is a shadow view: an instance that casts none is not in it (#452), and neither
     // is one on a layer this light does not shadow (#1220).
     if (inst.flags & INSTANCE_CASTS_NO_SHADOW) != 0u || (inst.layers & light.shadow_layers) == 0u {
+        return;
+    }
+    // A glowing mesh does not shadow the light it gives (#2208): its lamp stands inside it.
+    if (light.flags & LIGHT_EMITTER) != 0u && inst.tint == light.source {
         return;
     }
     let bounds = lamp_mesh_bounds[inst.mesh_id];

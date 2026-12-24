@@ -120,6 +120,23 @@ impl LightFrame {
         }
     }
 
+    /// Adds a mesh's own light (#2208), after the scene's: `lights` keeps its directional prefix.
+    pub fn push_emitter(&mut self, entity: Entity, light: GpuLight, casts: bool) {
+        if casts {
+            self.point_shadows.push(PointShadowSource {
+                entity,
+                buffer_slot: self.lights.lights.len() as u32,
+                position: light.position.into(),
+                range: light.range,
+                intensity: light.intensity,
+                importance: 0.0,
+                shadow_layers: light.shadow_layers,
+            });
+        }
+        self.lights.lights.push(light);
+        self.lights.entities.push(entity);
+    }
+
     /// The lights as the shader reads them.
     #[inline]
     pub fn lights(&self) -> &ExtractedLights {

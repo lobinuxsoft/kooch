@@ -14,11 +14,16 @@ fn sun_visible(p: vec3<f32>) -> bool {
     return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
 
+// `mask_of` in `gi/rays.rs`: every mesh but those that are lamps themselves (#2208).
+const LAMP_MASK: u32 = 1u;
+// `INSTANCE_EMITS_LIGHT` in scene.rs.
+const ROW_EMITS_LIGHT: u32 = 64u;
+
 // Whether nothing stands between a surface and a lamp.
 fn lamp_visible(p: vec3<f32>, toward: vec3<f32>, reach: f32) -> bool {
     var q: ray_query<vertex_return>;
     let flags = RAY_FLAG_TERMINATE_ON_FIRST_HIT | RAY_FLAG_FORCE_OPAQUE;
-    rayQueryInitialize(&q, scene_bvh, RayDesc(flags, 0xffu, 0.0, reach, p, toward));
+    rayQueryInitialize(&q, scene_bvh, RayDesc(flags, LAMP_MASK, 0.0, reach, p, toward));
     rayQueryProceed(&q);
     return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE
         && terrain_trace(p, toward, reach, TERRAIN_SHADOW_STEPS).t < 0.0;
@@ -29,6 +34,10 @@ fn row_material(row: u32) -> u32 {
         return 0xffffffffu;
     }
     return instances[row].material_id;
+}
+
+fn row_is_lamp(row: u32) -> bool {
+    return row < arrayLength(&instances) && (instances[row].flags & ROW_EMITS_LIGHT) != 0u;
 }
 
 struct TlasHit {
@@ -84,7 +93,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     if ground.t >= 0.0 {
         let p = origin + dir * ground.t;
         let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
-        let hit = RayHit(p, ground.n, terrain_material(ground.planet), ground.voxel, sunlit);
+        let hit = RayHit(p, ground.n, terrain_material(ground.planet), ground.voxel, sunlit, false);
         return vec4<f32>(hit_light(hit, dir), ground.t);
     }
     if scene.t < 0.0 {
@@ -97,6 +106,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     }
     let lift = p + face * SURFEL_SHADOW_BIAS;
     let sunlit = sun_visible(lift) && terrain_sunlit(lift);
-    let hit = RayHit(p, scene.n, row_material(scene.row), SURFEL_SHADOW_BIAS, sunlit);
+    let hit = RayHit(
+        p, scene.n, row_material(scene.row), SURFEL_SHADOW_BIAS, sunlit, row_is_lamp(scene.row));
     return vec4<f32>(hit_light(hit, dir), scene.t);
 }

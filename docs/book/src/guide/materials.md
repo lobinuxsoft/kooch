@@ -23,7 +23,7 @@ convention, so a material exported from Blender or Substance means the same thin
 | `base_color` | white | The colour, multiplied into `albedo` when there is a map |
 | `metallic` | 0 | 0 is a dielectric — plastic, wood, stone. 1 is bare metal. In between is rarely right |
 | `roughness` | 0.5 | 0 is a mirror, 1 is chalk |
-| `emissive` | 0 | Light the surface gives off, as a multiple of `base_color`. Not a light: it lights nothing else |
+| `emissive` | 0 | Light the surface gives off, as a multiple of `base_color`. To light the scene with it, tick `emits_light` on the renderer |
 | `albedo` | — | The colour map |
 | `normal` | — | A tangent-space normal map. None is the mesh's own normal |
 | `metal_roughness` | — | Metal in blue, roughness in green (glTF). Multiplied into the two numbers above |
@@ -33,8 +33,9 @@ Textures themselves — import settings, tiling, why a floor goes blurry at a gr
 [Textures](textures.md).
 
 **`emissive` is relative to the exposure.** The renderer divides it by the camera's exposure, so an
-emissive sign reads as glowing in a dark room and in daylight alike. It does not cast light on what
-is around it; put a point light beside it for that.
+emissive sign reads as glowing in a dark room and in daylight alike. On its own it reaches
+other surfaces only through the GI probes; `emits_light` on the mesh's renderer makes it a
+[light with shadows](lighting.md#a-glowing-mesh-as-a-light).
 
 ## The light model
 
