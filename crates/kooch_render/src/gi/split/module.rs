@@ -19,6 +19,7 @@ macro_rules! readers {
             include_str!("../../../shaders/gi_split_tile.wgsl"),
             include_str!("../../../shaders/gi_split_find.wgsl"),
             include_str!("../../../shaders/gi_split_map.wgsl"),
+            include_str!("../../../shaders/gi_split_extra.wgsl"),
             include_str!("../../../shaders/gi_split_rays.wgsl"),
             include_str!("../../../shaders/gi_split_hit.wgsl"),
             include_str!("../../../shaders/gi_split_light.wgsl"),

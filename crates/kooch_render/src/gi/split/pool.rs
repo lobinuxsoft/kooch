@@ -7,14 +7,17 @@ use super::{CASCADES, DENSITY_RANGE, DIRECTIONS, MAP, PROBES_RANGE};
 use crate::gi::GiSettings;
 
 /// Words of one half of `counters`, `COUNT_WORDS` in `gi_split.wgsl`, and where each count starts.
-const HALF: usize = 16;
+const HALF: usize = 20;
 const ASKED: usize = 4;
 const FREED: usize = 8;
 const LOST: usize = 12;
 const TICK: usize = 13;
 const RAYS: usize = 14;
+const EXTRA: usize = 16;
 /// Words of each tile: the bins its rays touched, `SPLIT_RECORD`, and its hit, `HIT_WORDS`.
 const RECORD: u64 = 12 + 4;
+/// Words of an extra ray: its tile, and the bins it touched, `EXTRA_RECORD`.
+const EXTRA_RAY: u64 = 1 + 8;
 /// Threads of a pass over the slots: a cascade starts at a whole workgroup.
 pub(super) const GROUP: u32 = 64;
 /// Words of a point of the screen's grid, `POINT_WORDS`.
@@ -43,12 +46,13 @@ pub(super) struct Span {
     pub(super) merged_at: u32,
 }
 
-/// The render size in pixels, in rays' tiles and in points.
+/// The render size in pixels, in rays' tiles and in points, and the extra rays it may shoot.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Screen {
     pub(super) size: (u32, u32),
     pub(super) tiles: (u32, u32),
     pub(super) points: (u32, u32),
+    pub(super) extra: u32,
 }
 
 /// The pool a settings file asks for.
@@ -88,8 +92,8 @@ pub struct SplitPool {
     /// Deposits, bins, the rays' words, their offsets, the probes' quality and the merged light: 11,
     /// 12, 14, 17, 18, 30.
     pub(super) light: [wgpu::Buffer; 6],
-    /// The bins each tile's rays touched and its hit, then the screen's points; regrown with the
-    /// render size.
+    /// The bins each tile's rays touched and its hit, then the screen's points and the extra rays;
+    /// regrown with the render size.
     pub(super) records: wgpu::Buffer,
     pub(super) screen: Screen,
     /// What the shading's ambient reads: the light, and 1 where there is any.
@@ -326,9 +330,12 @@ impl SplitPool {
         self.screen = screen;
         let area = |(x, y): (u32, u32)| u64::from(x) * u64::from(y);
         // Fresh and zeroed, so no tile bounces from a hit of the old size.
+        let words = area(screen.tiles) * RECORD
+            + area(screen.points) * POINT
+            + u64::from(screen.extra) * EXTRA_RAY;
         self.records = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi_split_records"),
-            size: (area(screen.tiles) * RECORD + area(screen.points) * POINT) * 4,
+            size: words * 4,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -386,8 +393,16 @@ impl SplitPool {
             scopes.note(
                 "gi probes",
                 format!(
-                    "c0={} c1={} c2={} c3={} born={} lost={} rays={} bias={:.2}",
-                    now[0], now[1], now[2], now[3], now[ASKED], now[LOST], now[RAYS], self.bias,
+                    "c0={} c1={} c2={} c3={} born={} lost={} rays={} extra={} bias={:.2}",
+                    now[0],
+                    now[1],
+                    now[2],
+                    now[3],
+                    now[ASKED],
+                    now[LOST],
+                    now[RAYS],
+                    now[EXTRA].min(self.screen.extra),
+                    self.bias,
                 ),
             );
         }

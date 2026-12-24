@@ -20,7 +20,7 @@ fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-// Adds this tile's ray to its probe, and keeps both its levels' probes alive.
+// Adds this tile's rays to its probe, and keeps both its levels' probes alive.
 @compute @workgroup_size(8, 8)
 fn split_count(@builtin(global_invocation_id) id: vec3<u32>) {
     let own = tile_spot(id.xy);
@@ -38,7 +38,7 @@ fn split_count(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         atomicMax(&expiry[slot], split.clock.x + split.clock.z);
         if i == main_level(own.spot.lod) {
-            atomicAdd(&ray_words[slot], 1u);
+            atomicAdd(&ray_words[slot], 1u + extra_shots(id.xy, slot));
         }
     }
 }
@@ -156,17 +156,24 @@ fn deposit_ray(spot: Spot, level: i32, dir: vec3<f32>, back: vec4<f32>, record: 
 }
 
 @compute @workgroup_size(8, 8)
-fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
-    if any(id.xy >= split.tiles.xy) {
+fn split_trace(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let shot = shot_at(group.xy, id.xy, lane);
+    if !shot.real {
         return;
     }
-    let record = (id.y * split.tiles.x + id.x) * SPLIT_RECORD;
+    let record = shot.record;
     for (var i = 0u; i < SPLIT_CASCADES * 2u; i = i + 1u) {
         records[record + i] = SPLIT_NONE;
     }
-    let kept = hit_words(id.xy);
-    records[kept + 3u] = 0u;
-    let own = tile_spot(id.xy);
+    let kept = hit_words(shot.tile);
+    if !shot.extra {
+        records[kept + 3u] = 0u;
+    }
+    let own = tile_spot(shot.tile);
     if !own.seen {
         return;
     }
@@ -185,7 +192,7 @@ fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let origin = own.world + own.normal * (cell_spacing(level, 0u) * SPLIT_RAY_LIFT);
     let back = ray_light_to(origin, turned(split.bodies[spot.body].turn, dir), ray_frame.hardware.y);
-    if back.w >= 0.0 {
+    if back.w >= 0.0 && !shot.extra {
         hit_store(kept, lit_spot);
     }
     if spot.lod.coarse < 1.0 {

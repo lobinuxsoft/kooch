@@ -57,6 +57,7 @@ impl Default for RenderSettings {
             gi_probe_cascades: default_gi_probe_cascades(),
             gi_probe_tile: default_gi_probe_tile(),
             gi_probe_grid: default_gi_probe_grid(),
+            gi_probe_extra: default_gi_probe_extra(),
             gi_probe_bounce: default_gi_probe_bounce(),
             gi_probe_decay: default_gi_probe_decay(),
             ao_enabled: false,

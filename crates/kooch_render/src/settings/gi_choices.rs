@@ -147,6 +147,17 @@ pub(super) const GI_PROBE_GRID_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     },
 ];
 
+pub(super) fn default_gi_probe_extra() -> f32 {
+    crate::gi::GiSettings::default().probe_extra
+}
+
+pub(super) const GI_PROBE_EXTRA_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+    };
+
 pub(super) fn default_gi_probe_bounce() -> u32 {
     crate::gi::GiSettings::default().probe_bounce
 }
@@ -196,6 +207,7 @@ impl super::RenderSettings {
             probe_cascades: self.gi_probe_cascades,
             probe_tile: self.gi_probe_tile,
             probe_grid: self.gi_probe_grid,
+            probe_extra: self.gi_probe_extra,
             probe_bounce: self.gi_probe_bounce,
             probe_decay: self.gi_probe_decay,
         }

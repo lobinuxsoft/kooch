@@ -27,13 +27,17 @@ fn decayed(weight: f32, frames: f32) -> f32 {
 }
 
 @compute @workgroup_size(8, 8)
-fn split_accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
-    if any(id.xy >= split.tiles.xy) {
+fn split_accumulate(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let shot = shot_at(group.xy, id.xy, lane);
+    if !shot.real {
         return;
     }
-    let record = (id.y * split.tiles.x + id.x) * SPLIT_RECORD;
-    for (var i = 0u; i < SPLIT_RECORD; i = i + 1u) {
-        let bin = records[record + i];
+    for (var i = 0u; i < select(SPLIT_RECORD, EXTRA_RECORD, shot.extra); i = i + 1u) {
+        let bin = records[shot.record + i];
         if bin == SPLIT_NONE {
             continue;
         }

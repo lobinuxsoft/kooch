@@ -27,7 +27,8 @@ struct SplitFrame {
     tune: vec4<f32>,
     // xy output pixels a render pixel, zw the output's size.
     paint: vec4<f32>,
-    // x the debug view, y pixels between the points that read the probes, w points a row.
+    // x the debug view, y pixels between the points that read the probes, z the most extra rays a
+    // frame, w points a row.
     mode: vec4<u32>,
     // xy how many tiles, z how many cascades run, w a tile's side in pixels.
     tiles: vec4<u32>,
@@ -92,7 +93,10 @@ const COUNT_FREED: u32 = 8u;
 const COUNT_LOST: u32 = 12u;
 const COUNT_TICK: u32 = 13u;
 const COUNT_RAYS: u32 = 14u;
-const COUNT_WORDS: u32 = 16u;
+// The extra rays new probes would take, and those they got.
+const COUNT_WANTED: u32 = 15u;
+const COUNT_EXTRA: u32 = 16u;
+const COUNT_WORDS: u32 = 20u;
 
 @group(0) @binding(0) var<uniform> split: SplitFrame;
 // Two halves, this frame's and the last's.
@@ -116,7 +120,8 @@ const COUNT_WORDS: u32 = 16u;
 // Two words a bin: red and green, blue and the share that went past. Then one more a bin: the weight
 // and its tick, which only the rays' passes read.
 @group(0) @binding(12) var<storage, read_write> bins: array<u32>;
-// The bins each tile's rays touched, then where its own hit, then the screen's points.
+// The bins each tile's rays touched, then where its own hit, then the screen's points, then the tile
+// of each extra ray and the bins it touched.
 @group(0) @binding(13) var<storage, read_write> records: array<u32>;
 // Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
 // own have started. Then a bit a bin: whether a ray lit it since its probe was born.

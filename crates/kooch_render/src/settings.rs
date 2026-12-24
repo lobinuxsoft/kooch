@@ -304,6 +304,11 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_probe_grid")]
     #[reflect(group = "Global illumination", choices = GI_PROBE_GRID_CHOICES)]
     pub gi_probe_grid: u32,
+    /// Extra rays a frame for probes that just appeared, as a share of one a tile: less noise while
+    /// the view moves, and none spent once it settles.
+    #[serde(default = "default_gi_probe_extra")]
+    #[reflect(group = "Global illumination", range = GI_PROBE_EXTRA_RANGE)]
+    pub gi_probe_extra: f32,
     /// Rays that bring the split probes every further bounce, on top of one a tile.
     #[serde(default = "default_gi_probe_bounce")]
     #[reflect(group = "Global illumination", choices = GI_PROBE_BOUNCE_CHOICES)]

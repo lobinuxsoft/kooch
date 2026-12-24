@@ -10,7 +10,7 @@ use super::bindings::{RayFrame, SplitFrame, Turns, bind, layout};
 use super::module::modules;
 use super::normals::{Normals, SplitGeometry};
 use super::pool::{ARGS, GROUP, Screen, scale_of, size_of_pool};
-use super::{CASCADES, SplitPool};
+use super::{CASCADES, EXTRA_MOST, SplitPool};
 use crate::gi::GiSettings;
 use crate::gi::scene::{Blank, RayScene, ambient_sky, sky_up};
 
@@ -202,10 +202,13 @@ impl SplitPass {
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
         let [tile, grid] = strides_of(settings);
         let over = |side: u32| (width.div_ceil(side), height.div_ceil(side));
+        let tiles = over(tile);
+        let share = settings.probe_extra.clamp(0.0, EXTRA_MOST);
         let screen = Screen {
             size: (width, height),
-            tiles: over(tile),
+            tiles,
             points: over(grid),
+            extra: ((tiles.0 * tiles.1) as f32 * share) as u32,
         };
         pool.fit_screen(device, screen);
         self.normals.record(device, queue, encoder, pool, view);
@@ -294,7 +297,7 @@ impl SplitPass {
             mode: [
                 view.paint.map_or(0, |p| p as u32),
                 grid,
-                0,
+                pool.screen.extra,
                 pool.screen.points.0,
             ],
             tiles: [
@@ -368,6 +371,8 @@ impl SplitPass {
             pass.set_bind_group(1, &pool.turned.sample, &[]);
             let (tiles_x, tiles_y) = pool.screen.tiles;
             let (tiles_x, tiles_y) = (tiles_x.div_ceil(8), tiles_y.div_ceil(8));
+            // The extra rays take rows of their own below the tiles'.
+            let shots_y = tiles_y + pool.screen.extra.div_ceil(GROUP).div_ceil(tiles_x);
             let groups = |n: usize| pool.spans[n].slots.div_ceil(GROUP);
             let top = pool.cascades() - 1;
             timed(&mut pass, scopes, parent, "gi rays: share", |pass| {
@@ -385,10 +390,10 @@ impl SplitPass {
                 run(pass, &self.trace_hits, tiles_x, tiles_y);
             });
             timed(&mut pass, scopes, parent, "gi rays: tiles", |pass| {
-                run(pass, &self.trace, tiles_x, tiles_y);
+                run(pass, &self.trace, tiles_x, shots_y);
             });
             timed(&mut pass, scopes, parent, "gi rays: keep", |pass| {
-                run(pass, &self.accumulate, tiles_x, tiles_y);
+                run(pass, &self.accumulate, tiles_x, shots_y);
                 run(pass, &self.quality, pool.slots.div_ceil(GROUP), 1);
             });
         }
