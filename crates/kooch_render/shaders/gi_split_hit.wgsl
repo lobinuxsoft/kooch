@@ -38,7 +38,8 @@ fn tile_hit(tile: vec2<u32>) -> TileHit {
     if every == 0u || any(tile >= split.tiles.xy) {
         return out;
     }
-    if (mix_key(tile.y * split.tiles.x + tile.x) + split.clock.x) % every != 0u {
+    // A workgroup's tiles take their turn together: a lane left out costs as much as one that traces.
+    if (mix_key((tile.y >> 3u) * split.tiles.x + (tile.x >> 3u)) + split.clock.x) % every != 0u {
         return out;
     }
     let at = hit_words(tile);
