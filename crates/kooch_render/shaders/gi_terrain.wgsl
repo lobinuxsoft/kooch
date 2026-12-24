@@ -43,7 +43,11 @@ struct TerrainLevel {
 // Mirrors `MaterialParams`: the base colour, then 128 bytes this pass does not read.
 struct GiMaterial {
     base_color: vec4<f32>,
-    rest: array<vec4<f32>, 8>,
+    // x metallic, z emissive.
+    scalars: vec4<f32>,
+    // The base colour over its map's mean: a ray reaches no texture.
+    bounce: vec4<f32>,
+    rest: array<vec4<f32>, 6>,
 }
 
 struct FieldCascade {
@@ -288,5 +292,5 @@ fn material_albedo(id: u32) -> vec3<f32> {
     if id >= arrayLength(&materials) {
         return vec3<f32>(0.5);
     }
-    return saturate(materials[id].base_color.rgb);
+    return saturate(materials[id].bounce.rgb);
 }

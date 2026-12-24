@@ -36,3 +36,11 @@ fn bytes_per_pixel_is_four_for_rgba8() {
     assert_eq!(ImageFormat::Rgba8UnormSrgb.bytes_per_pixel(), 4);
     assert_eq!(ImageFormat::Rgba8Unorm.bytes_per_pixel(), 4);
 }
+
+#[test]
+fn the_mean_is_linear() {
+    let halves = |format| Image::from_rgba8(vec![0, 0, 0, 255, 255, 255, 255, 255], 2, 1, format);
+    assert_eq!(halves(ImageFormat::Rgba8UnormSrgb).mean(), [0.5; 3]);
+    let grey = Image::solid_color([188, 188, 188, 255], ImageFormat::Rgba8UnormSrgb);
+    assert!(grey.mean().iter().all(|c| (c - 0.503).abs() < 0.001));
+}

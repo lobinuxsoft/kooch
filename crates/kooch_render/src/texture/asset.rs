@@ -28,6 +28,11 @@ impl ImageFormat {
     }
 }
 
+/// Pixels [`Image::mean`] reads at most, which leaves it within a hundredth.
+const MEAN_PIXELS: usize = 16_384;
+/// A prime near 2³² over the golden ratio: the pixels read spread over rows and columns alike.
+const MEAN_STEP: u64 = 2_654_435_761;
+
 /// CPU-side image data: tightly packed RGBA8 pixel array + dimensions + format hint.
 #[derive(Debug, Clone)]
 pub struct Image {
@@ -90,6 +95,31 @@ impl Image {
             animation: None,
             video: None,
         }
+    }
+
+    /// The mean colour, in linear light; white for an empty image.
+    pub fn mean(&self) -> [f32; 3] {
+        let pixels = self.data.len() / 4;
+        if pixels == 0 {
+            return [1.0; 3];
+        }
+        let light: [f32; 256] = std::array::from_fn(|level| {
+            let c = level as f32 / 255.0;
+            match self.format {
+                ImageFormat::Rgba8Unorm => c,
+                ImageFormat::Rgba8UnormSrgb if c <= 0.04045 => c / 12.92,
+                ImageFormat::Rgba8UnormSrgb => ((c + 0.055) / 1.055).powf(2.4),
+            }
+        });
+        let count = pixels.min(MEAN_PIXELS);
+        let mut sum = [0.0; 3];
+        for i in 0..count as u64 {
+            let at = (i.wrapping_mul(MEAN_STEP) % pixels as u64) as usize * 4;
+            for (total, level) in sum.iter_mut().zip(self.data.iter().skip(at)) {
+                *total += light[usize::from(*level)];
+            }
+        }
+        sum.map(|total| total / count as f32)
     }
 
     /// Total byte count of the pixel buffer.

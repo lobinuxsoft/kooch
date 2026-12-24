@@ -1803,10 +1803,11 @@ each gets its share at random. A settled view spends none of it.
 
 **Hardware rays (#2152).** With `gi_ray_provider` on Auto or Hardware and a Vulkan GPU that has ray
 queries with vertex return, rays ask the scene's acceleration structure, up to `gi_hardware_reach`
-metres; the nearer of it and the terrain's field wins. A mesh hit takes its material's base colour,
-since a ray reaches no texture. The structure holds one BLAS per drawn mesh, built once from its
-unsimplified (LOD 0) meshlets, 16 meshes a frame at most, and a TLAS of the opaque rows, rebuilt only
-when one of them changes and shared by every camera.
+metres; the nearer of it and the terrain's field wins. A mesh hit takes its material's base colour
+times the mean of its albedo map (`MaterialParams::bounce`), since a ray reaches no texture; a material
+with a custom shader bounces its base colour alone, which the inspector does not show. The structure
+holds one BLAS per drawn mesh, built once from its unsimplified (LOD 0) meshlets, 16 meshes a frame at
+most, and a TLAS of the opaque rows, rebuilt only when one of them changes and shared by every camera.
 
 **Terrain rays (#2155, #2158).** The terrain is not in the TLAS: a BLAS of its finest meshlets
 measured 566k triangles rebuilt as its LOD moves, and 9 ms more of CPU a frame. Instead, on either
@@ -1826,7 +1827,7 @@ never sees it), the camera's virtual shadow pages (the same shadow the screen dr
 distance), and only where no page covers the way, the TLAS and terrain march within
 `gi_hardware_reach`. So a hit's light does not change as it enters or leaves the screen.
 
-**What a hit gives back.** Its material's glow, plus its flat base colour times the sun, the lamps and
+**What a hit gives back.** Its material's glow, plus the colour it bounces times the sun, the lamps and
 the bounce. Of the 64 point and spot lights nearest the camera one is picked in proportion to its light
 there, with one shadow ray; a lamp's layers are not checked. For the bounce, the hit asks for a probe
 two levels coarser, and the next frame shoots a ray from it (`gi_probe_bounce`: off, or one ray for

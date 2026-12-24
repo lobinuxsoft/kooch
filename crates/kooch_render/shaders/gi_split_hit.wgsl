@@ -106,10 +106,10 @@ fn surface_of(hit: RayHit, ray: Ray) -> Surface {
     let n = select(-hit.n, hit.n, dot(hit.n, ray.dir) < 0.0);
     var on = Surface(ray.origin + ray.dir * hit.t + n * hit.lift, n, material_albedo(hit.material), vec3<f32>(0.0));
     if hit.material < arrayLength(&materials) {
-        // x metallic, z emissive. A metal has no diffuse; the glow is authored after the exposure.
-        let rest = materials[hit.material].rest[0];
-        on.glow = select(on.albedo * (max(rest.z, 0.0) / split.light.x), on.glow, hit.lamp);
-        on.albedo = on.albedo * (1.0 - saturate(rest.x));
+        // A metal has no diffuse; the glow is authored after the exposure.
+        let scalars = materials[hit.material].scalars;
+        on.glow = select(on.albedo * (max(scalars.z, 0.0) / split.light.x), on.glow, hit.lamp);
+        on.albedo = on.albedo * (1.0 - saturate(scalars.x));
     }
     return on;
 }

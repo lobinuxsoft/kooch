@@ -5,7 +5,8 @@ struct MaterialParams {
     base_color: vec4<f32>,
     // x metallic, y roughness, z emissive, w pad.
     metallic_roughness_emissive_pad: vec4<f32>,
-    texture_indices: vec4<u32>,
+    // The colour it bounces, for the GI's rays; a surface reads its map instead.
+    bounce: vec4<f32>,
     // xy tiling, zw offset. Also declared in `meshlet_deferred.wgsl`; a test reads both.
     uv_scale_offset: vec4<f32>,
     // `Callisto::pack` (#1657), read through `inti_callisto`.

@@ -26,18 +26,14 @@ pub use values::{PackedParams, ParamValue, ParamValues, TextureRef, retain_decla
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-/// Sentinel written to a `texture_indices` slot when the material has
-/// no map for that channel. The shader tests against this to decide
-/// whether to sample or fall back to the scalar coefficient.
-pub const NO_TEXTURE: u32 = u32::MAX;
-
 /// PBR scalar parameters for a single material slot.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct MaterialParams {
     pub base_color: [f32; 4],
     pub metallic_roughness_emissive_pad: [f32; 4],
-    pub texture_indices: [u32; 4],
+    /// The colour it bounces: the base colour over its map's mean, as the GI's rays reach no texture.
+    pub bounce: [f32; 4],
     pub uv_scale_offset: [f32; 4],
     /// [`Callisto::pack`]'s five rows, in the order `IntiCallisto` declares them.
     pub callisto: [[f32; 4]; 5],
@@ -54,7 +50,7 @@ impl MaterialParams {
         Self {
             base_color,
             metallic_roughness_emissive_pad: [metallic, roughness, emissive, 0.0],
-            texture_indices: [NO_TEXTURE; 4],
+            bounce: base_color,
             uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
             callisto: Callisto::default().pack(),
         }
@@ -63,6 +59,13 @@ impl MaterialParams {
     /// Sets the light model's controls.
     pub fn with_callisto(mut self, callisto: &Callisto) -> Self {
         self.callisto = callisto.pack();
+        self
+    }
+
+    /// Tints the bounce with the mean colour of the albedo map.
+    pub fn with_mean(mut self, mean: [f32; 3]) -> Self {
+        let [r, g, b, a] = self.base_color;
+        self.bounce = [r * mean[0], g * mean[1], b * mean[2], a];
         self
     }
 
@@ -84,29 +87,14 @@ impl MaterialParams {
         self.metallic_roughness_emissive_pad[1]
     }
 
-    /// The base colour times the emissive, in display units.
+    /// The bounced colour times the emissive, in display units.
     pub fn glow(&self) -> glam::Vec3 {
-        let [r, g, b, _] = self.base_color;
+        let [r, g, b, _] = self.bounce;
         (glam::Vec3::new(r, g, b) * self.emissive()).max(glam::Vec3::ZERO)
     }
 
     pub fn emissive(&self) -> f32 {
         self.metallic_roughness_emissive_pad[2]
-    }
-
-    #[cfg(test)]
-    pub fn albedo_index(&self) -> u32 {
-        self.texture_indices[0]
-    }
-
-    #[cfg(test)]
-    pub fn normal_index(&self) -> u32 {
-        self.texture_indices[1]
-    }
-
-    #[cfg(test)]
-    pub fn metal_roughness_index(&self) -> u32 {
-        self.texture_indices[2]
     }
 }
 
