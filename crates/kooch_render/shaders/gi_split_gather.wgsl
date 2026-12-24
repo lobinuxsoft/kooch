@@ -1,6 +1,9 @@
 // The light of every pixel (#2202), after three.js PR 35349: a grid of points reads the maps of the
 // probes around it, and each pixel takes that of the points on its own surface.
 
+// What the shading reads, by pixel.
+@group(1) @binding(2) var light_out: texture_storage_2d<rgba16float, write>;
+
 // Words of a point, after every tile's hit.
 const POINT_WORDS: u32 = 2u;
 // Pixels each way of a workgroup, and points it may need at the finest grid that has any: its 4 and

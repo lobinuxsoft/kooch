@@ -173,12 +173,14 @@ impl MeshletRenderStage {
             .split_pass
             .get_or_insert_with(|| SplitPass::new(device, hardware));
         let mut pool = self.split_pools.remove(view_id);
-        let query = scopes.map(|s| s.begin("gi probe normals", encoder));
-        pass.record_normals(device, queue, encoder, &mut pool, &view, &settings);
-        if let (Some(scopes), Some(query)) = (scopes, query) {
-            scopes.end(encoder, query);
-        }
+        let sibling = self.split_pools.values().next();
+        pass.fit_pool(device, &mut pool, sibling, &view, &settings);
         if let Some(pool) = pool.as_mut() {
+            let query = scopes.map(|s| s.begin("gi probe normals", encoder));
+            pass.record_normals(device, queue, encoder, pool, &view);
+            if let (Some(scopes), Some(query)) = (scopes, query) {
+                scopes.end(encoder, query);
+            }
             let query = scopes.map(|s| s.begin("gi probes", encoder));
             pass.record_table(device, queue, encoder, pool, &view, &settings);
             if let (Some(scopes), Some(query)) = (scopes, query) {

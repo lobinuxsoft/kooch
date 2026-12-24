@@ -125,8 +125,8 @@ impl SplitPass {
             })
         };
         let alone = over(None);
-        let [args, store, sample] =
-            [&turns.args, &turns.store, &turns.sample].map(|turn| over(Some(turn)));
+        let [args, store, sample, resolve] =
+            [&turns.args, &turns.store, &turns.sample, &turns.resolve].map(|t| over(Some(t)));
         let build = |module, layout, entry: &str, cascade: usize| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -165,7 +165,7 @@ impl SplitPass {
             merge: std::array::from_fn(|n| pipeline("split_merge", n + 1)),
             map: build(&readers, &store, "split_map", 0),
             points: pipeline("split_points", 0),
-            resolve: pipeline("split_resolve", 0),
+            resolve: build(&readers, &resolve, "split_resolve", 0),
             paint: pipeline("split_paint", 0),
             layout,
             turns,
@@ -178,14 +178,13 @@ impl SplitPass {
         self.hardware
     }
 
-    /// Every pixel's normal, after the raster that fills the visibility buffer. Builds the pool into
-    /// `slot` on first use, and rebuilds it when its size settings change.
-    pub fn record_normals(
+    /// Builds the pool into `slot` on first use, again when its size settings change, and grows what
+    /// follows the render size. `sibling` is any other camera's, to share what it can.
+    pub fn fit_pool(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
         slot: &mut Option<SplitPool>,
+        sibling: Option<&SplitPool>,
         view: &SplitView<'_>,
         settings: &GiSettings,
     ) {
@@ -198,7 +197,7 @@ impl SplitPass {
         if slot.as_ref().is_some_and(|p| p.size != size) {
             *slot = None;
         }
-        let pool = slot.get_or_insert_with(|| SplitPool::new(device, &self.turns, size));
+        let pool = slot.get_or_insert_with(|| SplitPool::new(device, &self.turns, size, sibling));
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
         let [tile, grid] = strides_of(settings);
         let over = |side: u32| (width.div_ceil(side), height.div_ceil(side));
@@ -210,7 +209,18 @@ impl SplitPass {
             points: over(grid),
             extra: ((tiles.0 * tiles.1) as f32 * share) as u32,
         };
-        pool.fit_screen(device, screen);
+        pool.fit_screen(device, &self.turns, screen);
+    }
+
+    /// Every pixel's normal, after the raster that fills the visibility buffer.
+    pub fn record_normals(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pool: &SplitPool,
+        view: &SplitView<'_>,
+    ) {
         self.normals.record(device, queue, encoder, pool, view);
     }
 
@@ -441,6 +451,7 @@ impl SplitPass {
         });
         timed(&mut pass, scopes, parent, "gi merge: pixels", |pass| {
             let (x, y) = screen.size;
+            pass.set_bind_group(1, &pool.turned.resolve, &[]);
             run(pass, &self.resolve, x.div_ceil(8), y.div_ceil(8));
         });
     }
@@ -460,7 +471,7 @@ impl SplitPass {
             timestamp_writes: None,
         });
         pass.set_bind_group(0, bound, &[]);
-        pass.set_bind_group(1, &pool.turned.sample, &[]);
+        pass.set_bind_group(1, &pool.turned.paint, &[]);
         pass.set_pipeline(&self.paint);
         pass.dispatch_counted(render_size.0.div_ceil(8), render_size.1.div_ceil(8), 1);
     }

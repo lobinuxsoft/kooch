@@ -66,6 +66,12 @@ fn cell_color(pixel: vec2<u32>, depth: f32, world: vec3<f32>, spot: Spot, level:
 }
 
 fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
+    if split.mode.x == 3u {
+        // What the shading reads: the pass binds it in the maps' place.
+        let light = textureLoad(maps, vec2<i32>(pixel), 0);
+        let c = light.rgb * split.light.x;
+        return select(vec3<f32>(1.0, 0.0, 1.0), c / (vec3<f32>(1.0) + c), light.w > 0.0);
+    }
     let world = world_at(pixel, depth);
     let spot = spot_at(world, surface_normal(pixel));
     if spot.lod.level < 0 {
@@ -79,11 +85,6 @@ fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     if split.mode.x == 2u {
         let settled = saturate(f32(split.clock.x - born[slot]) / SETTLED_TICKS);
         return mix(vec3<f32>(1.0, 0.1, 0.05), vec3<f32>(0.1, 0.9, 0.2), settled);
-    }
-    if split.mode.x == 3u {
-        let light = gather_light(spot);
-        let c = light.rgb * split.light.x;
-        return select(vec3<f32>(1.0, 0.0, 1.0), c / (vec3<f32>(1.0) + c), light.w > 0.0);
     }
     if split.mode.x == 4u {
         return cell_color(pixel, depth, world, spot, level);

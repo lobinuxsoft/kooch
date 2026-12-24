@@ -104,7 +104,6 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
         view_dimension: wgpu::TextureViewDimension::D2,
     };
     entries.push(entry(10, target(wgpu::TextureFormat::Rgba8Unorm)));
-    entries.push(entry(31, target(wgpu::TextureFormat::Rgba16Float)));
     entries.extend(scene_layout(hardware));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gi_split"),
@@ -118,8 +117,10 @@ pub(super) struct Turns {
     pub(super) args: wgpu::BindGroupLayout,
     /// The finest probes' maps, stored.
     pub(super) store: wgpu::BindGroupLayout,
-    /// The same, filtered.
+    /// The same, filtered: or the shading's light, for the paint.
     pub(super) sample: wgpu::BindGroupLayout,
+    /// The maps filtered, and the shading's light stored.
+    pub(super) resolve: wgpu::BindGroupLayout,
 }
 
 impl Turns {
@@ -140,6 +141,17 @@ impl Turns {
             })
         };
         let view_dimension = wgpu::TextureViewDimension::D2;
+        let stored = wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: wgpu::TextureFormat::Rgba16Float,
+            view_dimension,
+        };
+        let sampled = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension,
+            multisampled: false,
+        };
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
         Self {
             args: layout(
                 "gi_split_args",
@@ -149,34 +161,20 @@ impl Turns {
                     min_binding_size: None,
                 }],
             ),
-            store: layout(
-                "gi_split_store",
-                &[wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    view_dimension,
-                }],
-            ),
-            sample: layout(
-                "gi_split_sample",
-                &[
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension,
-                        multisampled: false,
-                    },
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ],
-            ),
+            store: layout("gi_split_store", &[stored]),
+            sample: layout("gi_split_sample", &[sampled, sampler]),
+            resolve: layout("gi_split_resolve", &[sampled, sampler, stored]),
         }
     }
 }
 
-/// [`Turns`]' groups for one pool, which never change while it lives.
+/// [`Turns`]' groups for one pool, rebuilt with the light the shading reads.
 pub(super) struct Turned {
     pub(super) args: wgpu::BindGroup,
     pub(super) store: wgpu::BindGroup,
     pub(super) sample: wgpu::BindGroup,
+    pub(super) resolve: wgpu::BindGroup,
+    pub(super) paint: wgpu::BindGroup,
 }
 
 impl Turned {
@@ -185,6 +183,7 @@ impl Turned {
         turns: &Turns,
         args: &wgpu::Buffer,
         maps: &wgpu::TextureView,
+        light: &wgpu::TextureView,
     ) -> Self {
         let group = |layout, resources: &[wgpu::BindingResource<'_>]| {
             let entries: Vec<_> = (0..)
@@ -206,16 +205,14 @@ impl Turned {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let [maps, light] = [maps, light].map(wgpu::BindingResource::TextureView);
+        let sampler = wgpu::BindingResource::Sampler(&sampler);
         Self {
             args: group(&turns.args, &[args.as_entire_binding()]),
-            store: group(&turns.store, &[wgpu::BindingResource::TextureView(maps)]),
-            sample: group(
-                &turns.sample,
-                &[
-                    wgpu::BindingResource::TextureView(maps),
-                    wgpu::BindingResource::Sampler(&sampler),
-                ],
-            ),
+            store: group(&turns.store, &[maps.clone()]),
+            sample: group(&turns.sample, &[maps.clone(), sampler.clone()]),
+            paint: group(&turns.sample, &[light.clone(), sampler.clone()]),
+            resolve: group(&turns.resolve, &[maps, sampler, light]),
         }
     }
 }
@@ -236,7 +233,6 @@ pub(super) fn bind(
         texture(9, view.depth),
         texture(10, view.color),
         texture(32, &pool.normals),
-        texture(31, &pool.irradiance),
         buffer(13, &pool.records),
         buffer(16, &pool.rays),
     ];

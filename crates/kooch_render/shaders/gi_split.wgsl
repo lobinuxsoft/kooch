@@ -133,7 +133,6 @@ const COUNT_WORDS: u32 = 20u;
 @group(0) @binding(18) var<storage, read_write> quality: array<f32>;
 // Half floats: each coarser cascade's merged light.
 @group(0) @binding(30) var<storage, read_write> merged: array<vec2<u32>>;
-@group(0) @binding(31) var light_out: texture_storage_2d<rgba16float, write>;
 
 fn world_at(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let uv = (vec2<f32>(pixel) + vec2<f32>(0.5)) / vec2<f32>(split.size.xy);
