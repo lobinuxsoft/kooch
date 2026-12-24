@@ -69,7 +69,7 @@ fn tile_spot(tile: vec2<u32>) -> TileSpot {
         return out;
     }
     out.world = world_at(pixel, depth);
-    out.normal = depth_normal(pixel, out.world);
+    out.normal = surface_normal(pixel);
     out.spot = spot_at(out.world, out.normal);
     out.seen = out.spot.lod.level >= 0;
     return out;

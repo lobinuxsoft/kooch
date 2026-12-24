@@ -89,6 +89,14 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
             multisampled: false,
         },
     ));
+    entries.push(entry(
+        32,
+        wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+    ));
     let target = |format| wgpu::BindingType::StorageTexture {
         access: wgpu::StorageTextureAccess::WriteOnly,
         format,
@@ -118,6 +126,7 @@ pub(super) fn bind(
         buffer(0, &pool.uniform),
         texture(9, view.depth),
         texture(10, view.color),
+        texture(32, &pool.normals),
         texture(31, &pool.irradiance),
         buffer(13, &pool.records),
         buffer(16, &pool.rays),

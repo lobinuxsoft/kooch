@@ -6,6 +6,7 @@ use kooch_core::gpu::count::CountedCompute as _;
 use kooch_lighting::BodySpace;
 
 use super::bindings::{RayFrame, SplitFrame, bind, layout};
+use super::normals::{Normals, SplitGeometry};
 use super::pool::{Screen, scale_of, size_of_pool};
 use super::{CASCADES, SplitPool};
 use crate::gi::GiSettings;
@@ -17,6 +18,7 @@ macro_rules! source {
         concat!(
             $enable,
             include_str!("../../../shaders/gi_instance.wgsl"),
+            include_str!("../../../shaders/octahedral.wgsl"),
             include_str!("../../../shaders/gi_split.wgsl"),
             include_str!("../../../shaders/gi_split_table.wgsl"),
             include_str!("../../../shaders/gi_split_rays.wgsl"),
@@ -67,6 +69,7 @@ pub enum SplitPaint {
 pub struct SplitView<'a> {
     /// The visibility buffer's depth, reversed-Z.
     pub depth: &'a wgpu::TextureView,
+    pub geometry: SplitGeometry<'a>,
     /// The frame's final colour, which the debug view paints over.
     pub color: &'a wgpu::TextureView,
     pub render_size: (u32, u32),
@@ -92,11 +95,20 @@ pub struct SplitView<'a> {
     pub scene: RayScene<'a>,
 }
 
+/// Pixels each way of a ray's tile and of a gathered point.
+fn strides_of(settings: &GiSettings) -> [u32; 2] {
+    [
+        settings.probe_tile.clamp(1, 16),
+        settings.probe_grid.clamp(1, 8),
+    ]
+}
+
 /// The pipelines, shared by every camera's pool.
 pub struct SplitPass {
     /// Built from the hardware rays' module; its views must hand it a TLAS.
     hardware: bool,
     layout: wgpu::BindGroupLayout,
+    normals: Normals,
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
     insert: wgpu::ComputePipeline,
@@ -151,6 +163,7 @@ impl SplitPass {
         };
         Self {
             hardware,
+            normals: Normals::new(device),
             reset: pipeline("split_reset", 0),
             clear: pipeline("split_clear", 0),
             insert: pipeline("split_insert", 0),
@@ -182,9 +195,9 @@ impl SplitPass {
         self.hardware
     }
 
-    /// One frame of the tables, after the raster that fills the depth. Builds the pool into `slot`
-    /// on first use, and rebuilds it when its size settings change.
-    pub fn record_table(
+    /// Every pixel's normal, after the raster that fills the visibility buffer. Builds the pool into
+    /// `slot` on first use, and rebuilds it when its size settings change.
+    pub fn record_normals(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -203,10 +216,8 @@ impl SplitPass {
             *slot = None;
         }
         let pool = slot.get_or_insert_with(|| SplitPool::new(device, size));
-        let reset = pool.advance(view.world, settings);
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
-        let tile = settings.probe_tile.clamp(1, 16);
-        let grid = settings.probe_grid.clamp(1, 8);
+        let [tile, grid] = strides_of(settings);
         let over = |side: u32| (width.div_ceil(side), height.div_ceil(side));
         let screen = Screen {
             size: (width, height),
@@ -214,7 +225,21 @@ impl SplitPass {
             points: over(grid),
         };
         pool.fit_screen(device, screen);
-        self.write_frame(queue, encoder, pool, view, settings, [tile, grid]);
+        self.normals.record(device, queue, encoder, pool, view);
+    }
+
+    /// One frame of the tables, after [`Self::record_normals`].
+    pub fn record_table(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pool: &mut SplitPool,
+        view: &SplitView<'_>,
+        settings: &GiSettings,
+    ) {
+        let reset = pool.advance(view.world, settings);
+        self.write_frame(queue, encoder, pool, view, settings);
         // Every frame: the depth and colour views are replaced on a resize.
         let bound = bind(device, &self.layout, pool, view, &self.blank);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -260,8 +285,8 @@ impl SplitPass {
         pool: &mut SplitPool,
         view: &SplitView<'_>,
         settings: &GiSettings,
-        [tile, grid]: [u32; 2],
     ) {
+        let [tile, grid] = strides_of(settings);
         let (spacing, reach) = scale_of(settings);
         let (width, height) = (view.render_size.0.max(1), view.render_size.1.max(1));
         // Under any exposure a frame draws with, and never a zero to divide by.

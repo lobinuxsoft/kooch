@@ -89,6 +89,8 @@ const COUNT_WORDS: u32 = 16u;
 // Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
 // own have started.
 @group(0) @binding(14) var<storage, read_write> ray_words: array<atomic<u32>>;
+// `gi_split_normals.wgsl`'s, octahedral.
+@group(0) @binding(32) var normals: texture_2d<u32>;
 @group(0) @binding(17) var<storage, read_write> ray_offset: array<u32>;
 @group(0) @binding(18) var<storage, read_write> quality: array<f32>;
 // Half floats: each cascade's merged light, then the finest probes' octahedral maps.
@@ -104,27 +106,10 @@ fn world_at(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     return hom.xyz / hom.w;
 }
 
-// The surface's normal toward the eye, from the smaller difference a side so an edge stays out.
-fn depth_normal(pixel: vec2<u32>, world: vec3<f32>) -> vec3<f32> {
-    let top = split.size.xy - vec2<u32>(1u);
-    let r = min(pixel + vec2<u32>(1u, 0u), top);
-    let l = vec2<u32>(max(pixel.x, 1u) - 1u, pixel.y);
-    let d = min(pixel + vec2<u32>(0u, 1u), top);
-    let u = vec2<u32>(pixel.x, max(pixel.y, 1u) - 1u);
-    let dr = world_at(r, textureLoad(depth_tex, vec2<i32>(r), 0)) - world;
-    let dl = world - world_at(l, textureLoad(depth_tex, vec2<i32>(l), 0));
-    let dd = world_at(d, textureLoad(depth_tex, vec2<i32>(d), 0)) - world;
-    let du = world - world_at(u, textureLoad(depth_tex, vec2<i32>(u), 0));
-    // On the screen's border one side is the pixel itself: a zero difference is no slope.
-    let dx = select(dl, dr, pixel.x == 0u || (r.x != pixel.x && dot(dr, dr) < dot(dl, dl)));
-    let dy = select(du, dd, pixel.y == 0u || (d.y != pixel.y && dot(dd, dd) < dot(du, du)));
-    let toward = split.eye.xyz - world;
-    let n = cross(dx, dy);
-    if !(dot(n, n) > 1e-20) {
-        return normalize(toward);
-    }
-    let unit = normalize(n);
-    return select(-unit, unit, dot(unit, toward) >= 0.0);
+// The interpolated vertex normal, as the shading has it: a triangle's flat one shows every facet
+// wherever this light is all there is.
+fn surface_normal(pixel: vec2<u32>) -> vec3<f32> {
+    return octa_decode(unpack2x16unorm(textureLoad(normals, vec2<i32>(pixel), 0).x));
 }
 
 fn unturn(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
