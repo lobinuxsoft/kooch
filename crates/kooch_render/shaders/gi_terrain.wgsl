@@ -232,11 +232,11 @@ fn terrain_surface(ground: TerrainHit, dir: vec3<f32>) -> RayHit {
 
 // What the sun's own shadow says of `p`, before any ray: 0 shadowed, 1 lit, -1 when no page covers
 // the way and the terrain has to be marched.
-fn sun_paged(p: vec3<f32>) -> f32 {
+fn sun_paged(p: vec3<f32>, slack: f32) -> f32 {
     if !planet_sunlit(p) {
         return 0.0;
     }
-    return gi_page_sun(p);
+    return gi_page_sun(p, slack);
 }
 
 // Whether the planet's bulk, which no march reaches, hides the sun: the line toward it passes

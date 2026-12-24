@@ -203,7 +203,7 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
             let lit = dot(on.n, toward);
             if ray_frame.sun.w > 0.0 && lit > 0.0 {
                 // The screen's own shadow first, which sees every caster: a ray only where it is lit.
-                let paged = sun_paged(on.p);
+                let paged = sun_paged(on.p, hit.lift * 2.0);
                 if paged != 0.0 {
                     let steps = select(TERRAIN_SHADOW_STEPS, 0u, paged > 0.0);
                     ray = Ray(on.p, ray_frame.hardware.y, toward, steps, true, false);
