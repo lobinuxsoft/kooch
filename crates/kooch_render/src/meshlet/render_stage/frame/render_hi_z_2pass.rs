@@ -365,7 +365,6 @@ impl MeshletRenderStage {
                 None
             },
             stage_timings,
-            gi_budget: None,
         }
     }
 }

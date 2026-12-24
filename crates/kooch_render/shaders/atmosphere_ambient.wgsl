@@ -1,5 +1,5 @@
 // Kóoch (#248): the sky-view LUT seen from the camera, ground included, projected to the linear
-// radiance `a + B·d` the GI's missed rays read (`SurfelFrame::sky`). One workgroup, once a frame.
+// radiance `a + B·d` the GI's missed rays read (`RayFrame::sky`). One workgroup, once a frame.
 
 @group(0) @binding(13) var<storage, read_write> ambient: array<vec4<f32>, 4>;
 

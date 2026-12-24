@@ -1,59 +1,5 @@
 //! The global illumination group's defaults and choices (#450).
 
-pub(super) fn default_gi_surfels() -> u32 {
-    crate::gi::GiSettings::default().surfels
-}
-
-pub(super) fn default_gi_surfel_pixels() -> f32 {
-    crate::gi::GiSettings::default().surfel_pixels
-}
-
-/// 🔴 Serialised into user projects, so append-only. 180 bytes a surfel, its light, estimator, anchor, lists and cell entries included.
-pub(super) const GI_SURFELS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
-    kooch_ecs::reflect::FieldChoice {
-        label: "16 384 surfels — 3 MiB",
-        value: 16_384,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "32 768 surfels — 6 MiB",
-        value: 32_768,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "65 536 surfels — 11 MiB",
-        value: 65_536,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "131 072 surfels — 23 MiB",
-        value: 131_072,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "262 144 surfels — 45 MiB",
-        value: 262_144,
-    },
-];
-
-pub(super) const GI_SURFEL_PIXELS_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 8.0,
-        max: 128.0,
-        step: 1.0,
-    };
-
-pub(super) fn default_gi_surfel_spacing() -> f32 {
-    crate::gi::GiSettings::default().surfel_spacing
-}
-
-pub(super) const GI_SURFEL_SPACING_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 0.5,
-        max: 1.0,
-        step: 0.05,
-    };
-
-pub(super) fn default_gi_cascades() -> bool {
-    true
-}
-
 pub(super) fn default_gi_ray_provider() -> u32 {
     crate::gi::GiSettings::default().ray_provider
 }
@@ -84,57 +30,6 @@ pub(super) const GI_HARDWARE_REACH_RANGE: kooch_ecs::reflect::FieldRange =
         step: 10.0,
     };
 
-pub(super) fn default_gi_ray_budget() -> u32 {
-    crate::gi::GiSettings::default().ray_budget
-}
-
-pub(super) const GI_RAY_BUDGET_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
-    kooch_ecs::reflect::FieldChoice {
-        label: "Off",
-        value: 0,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "65 536 rays",
-        value: 65_536,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "131 072 rays",
-        value: 131_072,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "262 144 rays",
-        value: 262_144,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "524 288 rays — Wicked's",
-        value: 524_288,
-    },
-];
-
-pub(super) fn default_gi_rays() -> u32 {
-    crate::gi::GiSettings::default().rays
-}
-
-/// 🔴 Serialised into user projects, so append-only.
-pub(super) const GI_RAYS_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
-    kooch_ecs::reflect::FieldChoice {
-        label: "1 ray — slowest to settle",
-        value: 1,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "2 rays",
-        value: 2,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "4 rays",
-        value: 4,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "8 rays — settles fastest",
-        value: 8,
-    },
-];
-
 pub(super) fn default_gi_field_reach() -> f32 {
     crate::gi::GiSettings::default().field_reach
 }
@@ -144,58 +39,6 @@ pub(super) const GI_FIELD_REACH_RANGE: kooch_ecs::reflect::FieldRange =
         min: 8.0,
         max: 256.0,
         step: 8.0,
-    };
-
-pub(super) fn default_gi_surfel_slab() -> f32 {
-    crate::gi::GiSettings::default().surfel_slab
-}
-
-pub(super) const GI_SURFEL_SLAB_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 0.02,
-        max: 1.0,
-        step: 0.01,
-    };
-
-pub(super) fn default_gi_far_from() -> f32 {
-    crate::gi::GiSettings::default().far_from
-}
-
-pub(super) const GI_FAR_FROM_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 0.0,
-        max: 50_000.0,
-        step: 100.0,
-    };
-
-pub(super) fn default_gi_far_reach() -> f32 {
-    crate::gi::GiSettings::default().far_reach
-}
-
-pub(super) const GI_FAR_REACH_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 1_024.0,
-        max: 32_768.0,
-        step: 512.0,
-    };
-
-pub(super) fn default_gi_far_albedo() -> f32 {
-    crate::gi::GiSettings::default().far_albedo
-}
-
-pub(super) const GI_FAR_ALBEDO_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 0.0,
-        max: 1.0,
-        step: 0.01,
-    };
-
-/// A layer's GPU time target: up to a whole handheld frame, 13.9 ms.
-pub(super) const GI_TARGET_MS_RANGE: kooch_ecs::reflect::FieldRange =
-    kooch_ecs::reflect::FieldRange {
-        min: 0.0,
-        max: 14.0,
-        step: 0.05,
     };
 
 pub(super) fn default_gi_probes() -> u32 {
@@ -284,18 +127,6 @@ pub(super) const GI_PROBE_TILE_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     },
 ];
 
-/// 🔴 Serialised into user projects, so append-only.
-pub(super) const GI_METHOD_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
-    kooch_ecs::reflect::FieldChoice {
-        label: "Surfels",
-        value: crate::gi::GI_SURFELS as i64,
-    },
-    kooch_ecs::reflect::FieldChoice {
-        label: "Split radiance cascades — under test",
-        value: crate::gi::GI_PROBES as i64,
-    },
-];
-
 pub(super) fn default_gi_probe_grid() -> u32 {
     crate::gi::GiSettings::default().probe_grid
 }
@@ -356,22 +187,9 @@ impl super::RenderSettings {
     pub fn gi(&self) -> crate::gi::GiSettings {
         crate::gi::GiSettings {
             enabled: self.gi_enabled,
-            method: self.gi_method,
-            surfels: self.gi_surfels,
-            surfel_pixels: self.gi_surfel_pixels,
-            surfel_spacing: self.gi_surfel_spacing,
-            rays: self.gi_rays,
-            ray_budget: self.gi_ray_budget,
             ray_provider: self.gi_ray_provider,
             hardware_reach: self.gi_hardware_reach,
             field_reach: self.gi_field_reach,
-            surfel_slab: self.gi_surfel_slab,
-            far_from: self.gi_far_from,
-            far_reach: self.gi_far_reach,
-            far_albedo: self.gi_far_albedo,
-            rays_ms: self.gi_rays_ms,
-            far_ms: self.gi_far_ms,
-            cascades: self.gi_cascades,
             probes: self.gi_probes,
             probe_spacing: self.gi_probe_spacing,
             probe_density: self.gi_probe_density,

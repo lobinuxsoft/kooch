@@ -1,7 +1,7 @@
 // The scene's instance rows, as the GI passes read them.
 
 // `MeshInstance` in scene.rs, field for field.
-struct SurfelInstance {
+struct GiInstance {
     transform: mat4x4<f32>,
     mesh_id: u32,
     material_id: u32,
@@ -14,4 +14,4 @@ struct SurfelInstance {
     tint: u32,
 }
 
-@group(0) @binding(15) var<storage, read> instances: array<SurfelInstance>;
+@group(0) @binding(15) var<storage, read> instances: array<GiInstance>;

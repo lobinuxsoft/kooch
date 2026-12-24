@@ -170,7 +170,7 @@ impl GpuLights {
                     },
                     count: None,
                 },
-                // The GI surfels' irradiance per render pixel (#2150), loaded, never filtered.
+                // The GI's irradiance per render pixel (#2150), loaded, never filtered.
                 wgpu::BindGroupLayoutEntry {
                     binding: 15,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,

@@ -1,4 +1,4 @@
-//! What the GI's rays trace and how they are bound, shared by the surfels and the split cascades:
+//! What the GI's rays trace and how they are bound, for the split cascades:
 //! the instance rows, the TLAS, the materials, the terrain's field and the sun's shadow pages.
 
 use glam::Vec3;
@@ -16,12 +16,12 @@ pub struct RayScene<'a> {
     /// The terrain's SDF cascades, which every provider marches off screen (#2158).
     pub field: Option<&'a super::GiField>,
     /// This camera's sun shadow pages, which light a hit as the screen's shadow does (#2166).
-    pub pages: Option<SurfelPages<'a>>,
+    pub pages: Option<SunPages<'a>>,
 }
 
 /// The virtual shadow map's sun pages, as the shading binds them.
 #[derive(Clone, Copy)]
-pub struct SurfelPages<'a> {
+pub struct SunPages<'a> {
     pub uniform: &'a wgpu::Buffer,
     /// This camera's slice of `uniform`, `(0, 0)` for the whole buffer.
     pub span: (u64, u64),
@@ -43,15 +43,13 @@ pub(super) struct Blank {
     atlas: wgpu::TextureView,
     /// Bound for the shadow pages while a camera has none.
     pages: wgpu::TextureView,
-    /// Bound for the far layer's light while no planet feeds it; the zeroed uniform counts none.
-    pub(super) far: wgpu::TextureView,
     sampler: wgpu::Sampler,
 }
 
 impl Blank {
     pub(super) fn new(device: &wgpu::Device) -> Self {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gi_surfels_blank"),
+            label: Some("gi_blank"),
             size: 256,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
@@ -67,7 +65,7 @@ impl Blank {
         });
         let atlas = device
             .create_texture(&wgpu::TextureDescriptor {
-                label: Some("gi_surfels_blank_atlas"),
+                label: Some("gi_blank_atlas"),
                 size: wgpu::Extent3d {
                     width: 1,
                     height: 1,
@@ -83,7 +81,7 @@ impl Blank {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let pages = device
             .create_texture(&wgpu::TextureDescriptor {
-                label: Some("gi_surfels_blank_pages"),
+                label: Some("gi_blank_pages"),
                 size: wgpu::Extent3d {
                     width: 1,
                     height: 1,
@@ -100,30 +98,10 @@ impl Blank {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             });
-        let far = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("gi_surfels_blank_far"),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: crate::gi::FAR_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            });
         Self {
             buffer,
             atlas,
             pages,
-            far,
             sampler,
         }
     }

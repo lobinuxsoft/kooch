@@ -1,4 +1,4 @@
-//! The scene's acceleration structures for the surfels' hardware rays (#2152): one BLAS per mesh,
+//! The scene's acceleration structures for the GI's hardware rays (#2152): one BLAS per mesh,
 //! built once from its finest triangles, and a TLAS of the drawn rows rebuilt every frame.
 
 use wgpu::util::DeviceExt;
@@ -11,7 +11,7 @@ use crate::meshlet::{INSTANCE_EMITS_LIGHT, INSTANCE_EMPTY, INSTANCE_TRANSPARENT,
 pub const RAY_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY
     .union(wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN);
 
-/// Whether `device` can trace the surfels' rays in hardware.
+/// Whether `device` can trace the GI's rays in hardware.
 pub fn available(device: &wgpu::Device) -> bool {
     device.features().contains(RAY_FEATURES)
 }
@@ -65,7 +65,7 @@ fn rows_of(m: &[[f32; 4]; 4]) -> [f32; 12] {
 }
 
 /// Which rays see a row: the ones toward a lamp pass through a mesh that is one (#2208), `LAMP_MASK`
-/// in `gi_surfels_rays.wgsl`.
+/// in `gi_rays_hardware.wgsl`.
 fn mask_of(row: &MeshInstance) -> u8 {
     match row.flags & INSTANCE_EMITS_LIGHT {
         0 => 1,

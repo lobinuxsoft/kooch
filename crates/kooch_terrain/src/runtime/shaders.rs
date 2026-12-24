@@ -149,30 +149,19 @@ pub(crate) const FIELD: Module = Module {
     entries: &["field_fill_main"],
 };
 
-/// The GI far layer's heights (#2153): reads the field fill's `planet_distance`.
-pub(crate) const FAR: Module = Module {
-    name: "terrain_far",
-    parts: &[
-        COMMON,
-        include_str!("../../shaders/field_fill.wgsl"),
-        include_str!("../../shaders/far_fill.wgsl"),
-    ],
-    entries: &["far_fill_main"],
-};
-
 pub(crate) const MODULES: [&Module; 11] = [
     &MARK, &CONTROL, &PLAN, &TOUCH, &ENTER, &JOBS, &ALLOC, &COMMIT, &ABORT, &PLACE, &STATS,
 ];
 
 #[cfg(test)]
 mod tests {
-    use super::{FAR, FIELD, MODULES};
+    use super::{FIELD, MODULES};
 
     /// Every module's errors at once: naga stops at a module's first one.
     #[test]
     fn every_module_validates() {
         let mut errors = Vec::new();
-        for module in MODULES.into_iter().chain([&FIELD, &FAR]) {
+        for module in MODULES.into_iter().chain([&FIELD]) {
             let source = module.source();
             let parsed = match naga::front::wgsl::parse_str(&source) {
                 Ok(parsed) => parsed,

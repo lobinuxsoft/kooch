@@ -216,8 +216,8 @@ struct IntiClusterCell {
 // Each light at the pose its pages were drawn from (#1861): a small moving lamp redraws every few
 // frames, so its shadow is sampled from where it was drawn, not where it lights from.
 @group({{INTI_GROUP}}) @binding(13) var<storage, read> inti_page_lights: array<IntiLight>;
-// The GI surfels' irradiance over π per render pixel (#2150), alpha their coverage; a 1×1 zero while
-// the GI is off, which reads as "no surfel here".
+// The GI's irradiance over π per render pixel (#2150), alpha their coverage; a 1×1 zero while
+// the GI is off, which reads as "no probe here".
 @group({{INTI_GROUP}}) @binding(15) var inti_gi: texture_2d<f32>;
 
 // GGX / Trowbridge-Reitz, in Filament's reassociated form. The naïve
@@ -383,9 +383,9 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
     return out;
 }
 
-// Hemisphere ambient, standing in for IBL (#450) so metals are not black. Where the GI surfels
+// Hemisphere ambient, standing in for IBL (#450) so metals are not black. Where the GI's probes
 // cover the pixel (#2150) their irradiance replaces the sky's diffuse half; specular keeps the sky,
-// which surfels do not carry. Both are occluded at short range (#2162). ⚠️ `n.y` is world up.
+// which probes do not carry. Both are occluded at short range (#2162). ⚠️ `n.y` is world up.
 fn inti_ambient(
     p: vec3<f32>,
     n: vec3<f32>,
@@ -431,7 +431,7 @@ fn inti_sky_frame(p: vec3<f32>) -> vec3<f32> {
     return up;
 }
 
-// The ambient's diffuse half on a white surface: the GI surfels' irradiance as far as it is
+// The ambient's diffuse half on a white surface: the GI's irradiance as far as it is
 // trusted, the sky's for the rest. What the "GI" debug view shows.
 fn inti_ambient_diffuse(p: vec3<f32>, n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
     let gi = inti_gi_at(frag_coord);

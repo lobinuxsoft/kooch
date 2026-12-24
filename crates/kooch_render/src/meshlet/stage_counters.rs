@@ -1,5 +1,5 @@
 //! Async CPU mirror of a few GPU counters: the cull pipeline's per-stage survivors (#454.6) and the
-//! surfel GI's ray requesters (#2173).
+//! GI probes' ledger (#2202).
 //!
 //! A 3-slot ring of `MAP_READ` buffers mapped with `map_async` after the frame's submit, so the
 //! CPU never stalls on `device.poll` for a few bytes; when every slot is in flight the frame skips

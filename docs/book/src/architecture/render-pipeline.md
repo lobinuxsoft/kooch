@@ -701,10 +701,10 @@ cursor captured), the function keys switch it (#2165):
 
 | Key | View | Key | View |
 |---|---|---|---|
-| F1 | Off | F6 | GI rays |
+| F1 | Off | F6 | GI probe age |
 | F2 | Wireframe over | F7 | GI cells |
-| F3 | GI surfels | F8 | AO |
-| F4 | GI irradiance | F9 | Virtual shadow pages |
+| F3 | GI probes | F8 | AO |
+| F4 | GI probe light | F9 | Virtual shadow pages |
 | F5 | GI | F10 | Normals |
 | F12 | the next view | | |
 
@@ -832,10 +832,6 @@ What is genuinely still absent:
 - **Virtual shadow maps** ([#477](https://github.com/lobinuxsoft/kooch/issues/477)).
   Cascades cover the sun; a hundred shadowed point lights each want a
   cube map, and that is the wall VSM exists to move.
-- **Global illumination** ([#450](https://github.com/lobinuxsoft/kooch/issues/450)) —
-  surfel + voxel, not raytraced. Its absence is why punctual light
-  defaults are larger than physics says they should be; see
-  [Lighting](./lighting.md).
 - **Atmosphere** ([#250](https://github.com/lobinuxsoft/kooch/issues/250),
   [#248](https://github.com/lobinuxsoft/kooch/issues/248)) — correct from
   orbit, and tinting the sunlight.

@@ -1,15 +1,14 @@
 
 // Hardware rays (#2152, #2166): the scene's acceleration structure and the terrain's field, the
-// nearer wins, as webgiya's BVH. A hit is lit by the surfels there (the bounce) and the sun through a
-// shadow ray, times the albedo the surfels learnt there or the material's base colour.
+// nearer wins, as webgiya's BVH.
 
 @group(0) @binding(19) var scene_bvh: acceleration_structure<vertex_return>;
 
 fn sun_visible(p: vec3<f32>) -> bool {
     var q: ray_query<vertex_return>;
     let flags = RAY_FLAG_TERMINATE_ON_FIRST_HIT | RAY_FLAG_FORCE_OPAQUE;
-    let toward = -surfels.sun.xyz;
-    rayQueryInitialize(&q, scene_bvh, RayDesc(flags, 0xffu, 0.0, surfels.hardware.y, p, toward));
+    let toward = -ray_frame.sun.xyz;
+    rayQueryInitialize(&q, scene_bvh, RayDesc(flags, 0xffu, 0.0, ray_frame.hardware.y, p, toward));
     rayQueryProceed(&q);
     return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
@@ -63,29 +62,7 @@ fn tlas_hit(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> TlasHit {
     return TlasHit(hit.t, hit.instance_custom_data, normalize(cross(b - a, c - a)));
 }
 
-// Where a ray ends, for the "GI rays" view: 2 in the TLAS, 3 the sunlit terrain, 4 the terrain in
-// shadow, 0 the sky.
-fn ray_kind(origin: vec3<f32>, dir: vec3<f32>) -> u32 {
-    let scene = tlas_hit(origin, dir, surfels.hardware.y);
-    let reach = select(surfels.hardware.y, scene.t, scene.t >= 0.0);
-    let ground = terrain_trace(origin, dir, reach, TERRAIN_STEPS);
-    if ground.t >= 0.0 {
-        if ground.t < 2.0 * ground.voxel {
-            return 5u;
-        }
-        let p = origin + dir * ground.t;
-        let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
-        return select(4u, 3u, sunlit);
-    }
-    return select(0u, 2u, scene.t >= 0.0);
-}
-
 // The light a ray brings back, and in w how far it went, negative on a miss.
-fn ray_light(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
-    return ray_light_to(origin, dir, surfels.hardware.y);
-}
-
-// `ray_light` within `limit` metres: a cascade's interval (#2178).
 fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     let scene = tlas_hit(origin, dir, limit);
     let reach = select(limit, scene.t, scene.t >= 0.0);
@@ -104,9 +81,9 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     if !(dot(face, dir) < 0.0) {
         face = -face;
     }
-    let lift = p + face * SURFEL_SHADOW_BIAS;
+    let lift = p + face * GI_SHADOW_BIAS;
     let sunlit = sun_visible(lift) && terrain_sunlit(lift);
     let hit = RayHit(
-        p, scene.n, row_material(scene.row), SURFEL_SHADOW_BIAS, sunlit, row_is_lamp(scene.row));
+        p, scene.n, row_material(scene.row), GI_SHADOW_BIAS, sunlit, row_is_lamp(scene.row));
     return vec4<f32>(hit_light(hit, dir), scene.t);
 }

@@ -2,7 +2,7 @@
 // marks which of its sectors a nearby surface hides, so thin objects stop hiding everything behind
 // them. Stores occlusion, not visibility, so a cleared target reads as open.
 // SSILVB (#2185, Therrien et al. 2023; SSRT3): the sectors a sample hides first also gather its
-// radiance from last frame's image, the near bounce the surfels are too coarse to carry.
+// radiance from last frame's image, the near bounce the probes are too coarse to carry.
 
 @group(0) @binding(0) var<uniform> ao: AoFrame;
 @group(0) @binding(1) var depth_mips: texture_2d<f32>;

@@ -79,35 +79,6 @@ pub(super) fn debug_controls(
             }
         }
     }
-    if *meshlet_debug_mode == MeshletDebugMode::Surfels {
-        ui.label(
-            egui::RichText::new(
-                "disc = a surfel's light · dark = between surfels · magenta = uncovered · top bar = ledger",
-            )
-            .small()
-            .weak(),
-        )
-        .on_hover_text(
-            "Each GI surfel as a disc of the light it holds, half its spawn gap wide, so every \
-             surfel should look the same size near or far. Magenta is surface no surfel covers yet; it should fill within a few frames. The top bar is \
-             the pool's fill: green while alive + free equals the capacity, red when a slot was \
-             lost or handed out twice. Orange past the fill means a tile's list overflowed.",
-        );
-    }
-    if *meshlet_debug_mode == MeshletDebugMode::GiIrradiance {
-        ui.label(
-            egui::RichText::new("the ambient's diffuse light · magenta = falls back to the sky")
-                .small()
-                .weak(),
-        )
-        .on_hover_text(
-            "What the GI surfels hand the shading as the ambient on a white surface, through \
-             the exposure. A wall next to a red object should turn red. Magenta is surface no \
-             surfel with rays yet covers, where the flat sky still lights it. Shown \
-             before the screen filter, so it is grainier than what the shading gets. Needs \
-             gi_enabled for the shading to use it; the view shows it either way.",
-        );
-    }
     if *meshlet_debug_mode == MeshletDebugMode::GiIndirect {
         ui.label(
             egui::RichText::new("the indirect diffuse the frame gets · grey, white surface")
@@ -115,36 +86,9 @@ pub(super) fn debug_controls(
                 .weak(),
         )
         .on_hover_text(
-            "The ambient's diffuse half exactly as the shading uses it: the light of whichever \
-             gi_method is on where it has any, the flat sky where it has none, exposed like the frame. \
+            "The ambient's diffuse half exactly as the shading uses it: the probes' light \
+             where they have any, the flat sky where it has none, exposed like the frame. \
              No albedo and no direct light, so only the GI is judged.",
-        );
-    }
-    if *meshlet_debug_mode == MeshletDebugMode::GiSurfelAge {
-        ui.label(
-            egui::RichText::new("red = newborn surfel · green = settled · magenta = uncovered")
-                .small()
-                .weak(),
-        )
-        .on_hover_text(
-            "Each surface by how far the GI surfels covering it are through their 64-frame \
-             fade-in. Where the light darkens and brightens under a still sun, red here means the \
-             change comes from surfels being born.",
-        );
-    }
-    if *meshlet_debug_mode == MeshletDebugMode::GiCascades {
-        ui.label(
-            egui::RichText::new(
-                "green = near light (c0) · blue = far light and sky (c1) · magenta = no c1 probe \
-                 in reach · white dot = c1 probe",
-            )
-            .small()
-            .weak(),
-        )
-        .on_hover_text(
-            "Each surfel as a disc by which cascade its light comes from. A magenta surfel takes \
-             the open sky for its far light, so indoors or in a cave it leaks. Needs gi_cascades \
-             in the active render settings; flat grey while it is off, or past the surfels' reach.",
         );
     }
     if *meshlet_debug_mode == MeshletDebugMode::GiProbes {
@@ -157,7 +101,7 @@ pub(super) fn debug_controls(
             .weak(),
         )
         .on_hover_text(
-            "The split cascades' probes, which light the frame when gi_method picks them. A cell \
+            "The split cascades' probes, which light the frame while gi_enabled is on. A cell \
              keeps its shade while it keeps its probe, also on a planet that turns or moves. A bar turns \
              orange when its cascade runs out of probes and red when one is lost.",
         );
@@ -179,13 +123,15 @@ pub(super) fn debug_controls(
     }
     if *meshlet_debug_mode == MeshletDebugMode::GiProbeLight {
         ui.label(
-            egui::RichText::new("what the split cascades give a white surface · magenta = no light yet")
-                .small()
-                .weak(),
+            egui::RichText::new(
+                "what the split cascades give a white surface · magenta = no light yet",
+            )
+            .small()
+            .weak(),
         )
         .on_hover_text(
             "The sun off what the probes' rays hit, and the sky, merged and through the exposure, \
-             whichever gi_method lights the frame. Lamps, glowing materials and every bounce are in \
+             also while gi_enabled is off. Lamps, glowing materials and every bounce are in \
              it. Look for light where there should be none.",
         );
     }
@@ -210,25 +156,6 @@ pub(super) fn debug_controls(
             "What the screen-space occlusion takes from the indirect light: creases, the foot of \
              a slope, a body's contact with the ground. Never the sun, which the shadows already \
              occlude. Needs ao_enabled; white everywhere while it is off.",
-        );
-    }
-    if *meshlet_debug_mode == MeshletDebugMode::GiRays {
-        ui.label(
-            egui::RichText::new(
-                "blue = TLAS · orange = sunlit terrain · dark red = terrain in shadow · \
-                 magenta = terrain at the start · grey = sky · cyan/yellow = field below/above \
-                 the drawn surface",
-            )
-            .small()
-            .weak(),
-        )
-        .on_hover_text(
-            "Eight fixed rays from each pixel, mixed by where they end. Blue needs the Hardware \
-             ray provider on a GPU with ray queries. Ground that should be in the TLAS and reads \
-             grey is missing from it. Magenta is a ray hitting the ground it left, within two \
-             field texels: open ground under a clear sky should read mostly grey and orange. Cyan or \
-             yellow paints the pixel itself: the terrain field there is more than two texels \
-             from the drawn surface. Expected on meshes above the ground, a bug on the ground.",
         );
     }
     // The scale is a control, not a caption. A heatmap's top of scale is the one number that

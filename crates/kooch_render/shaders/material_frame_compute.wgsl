@@ -12,9 +12,6 @@
 
 // Each material's tiles, laid out as `material_tile_bins.wgsl` writes them (#1157).
 @group(0) @binding(7) var<storage, read> tile_bins: array<u32>;
-
-// Each pixel's base colour, which the GI's surfels learn their albedo from (#2158).
-@group(0) @binding(8) var albedo_out: texture_storage_2d<rgba8unorm, write>;
 const BIN_LIST: u32 = 259u;
 const BIN_ROW: u32 = 4096u;
 
@@ -267,7 +264,6 @@ fn cs_shade_tile(
         let shaded = surface(surface_input(surf, frag_coord));
         // An unlit surface reflects nothing: its pixel stays unknown to the GI.
         if (!SURFACE_UNLIT) {
-            textureStore(albedo_out, vec2<i32>(pixel), vec4<f32>(saturate(shaded.base_color), 1.0));
         }
 
         var rgb: vec3<f32>;

@@ -1269,10 +1269,10 @@ falta lo primero.
 
 ### Lighting stack (locked 2026-05-06)
 
-- **Diffuse GI = Surfel radiance cache + voxel/DC coupling (#450).** NO Radiance Cascades
-  (#114 closed as not planned; reopen solo si Sannikov publica RC 3D shipping). SSGI cancelado.
+- **Diffuse GI = Split Radiance Cascades (#2202)**: sondas en tablas hash por cascada, tras three.js
+  PR 35349. Los surfels (#450) se midieron, perdieron y se borraron (#2197). SSGI cancelado.
 - **Specular = SSR Hi-Z + parallax-corrected probes (#478) + RT futuro** detrás de feature flag.
-  Probes specular-only, surfels diffuse-only, sin overlap.
+  Probes de reflexión specular-only, las de GI diffuse-only, sin overlap.
 - **Direct shadows: CSM (#476) → VSM (#477).** Shadow sampling abstracto detrás de UNA function
   call en deferred — swap por reemplazo de impl, no de call sites.
 - **Sky: stellar_delivery port (#248) ahora → Hillaire 2020 upgrade path** (shader-only, no rompe

@@ -82,7 +82,7 @@ pub struct AtmosphereLuts {
     lut_sampler: wgpu::Sampler,
     sky_view: wgpu::TextureView,
     aerial_view: wgpu::TextureView,
-    /// The primary's sky as `SurfelFrame::sky`: linear radiance, copied into the GI's uniform.
+    /// The primary's sky as `RayFrame::sky`: linear radiance, copied into the GI's uniform.
     ambient: wgpu::Buffer,
     planets: Vec<PlanetLuts>,
 }

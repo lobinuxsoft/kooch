@@ -36,9 +36,6 @@ const SHADED_IDS_BINDING: u32 = 6;
 /// Group-0 binding of each material's tile list (#1157).
 const TILE_BINS_BINDING: u32 = 7;
 
-/// Group-0 binding of each pixel's shaded base colour, which the GI learns albedo from (#2158).
-const ALBEDO_OUT_BINDING: u32 = 8;
-
 /// `KOOCH_COMPUTE_SHADING=on` (or `1`, or `true`), read once.
 pub(crate) fn enabled_by_environment() -> Option<bool> {
     static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
@@ -192,16 +189,6 @@ impl ComputeShading {
                     count: None,
                 },
                 storage_read(TILE_BINS_BINDING),
-                wgpu::BindGroupLayoutEntry {
-                    binding: ALBEDO_OUT_BINDING,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: super::ALBEDO_FORMAT,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
             ],
         });
         let materials_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -301,7 +288,6 @@ impl ComputeShading {
         depth_sample_view: &wgpu::TextureView,
         color_view: &wgpu::TextureView,
         ids_view: &wgpu::TextureView,
-        albedo_view: &wgpu::TextureView,
         meshlet_bg: &wgpu::BindGroup,
         cull: &MeshletCull,
         scene: &MeshletScene,
@@ -442,10 +428,6 @@ impl ComputeShading {
                         wgpu::BindGroupEntry {
                             binding: TILE_BINS_BINDING,
                             resource: binned.bins.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: ALBEDO_OUT_BINDING,
-                            resource: wgpu::BindingResource::TextureView(albedo_view),
                         },
                     ],
                 },

@@ -93,13 +93,9 @@ impl MeshletRenderStage {
             // Built on the first frame that finds the environment
             // variable set; see the field's doc.
             page_marker: None,
-            surfel_pass: None,
-            far_pass: None,
-            surfel_pools: slotmap::SecondaryMap::new(),
             split_pass: None,
             split_pools: slotmap::SecondaryMap::new(),
-            gi_budgets: slotmap::SecondaryMap::new(),
-            surfel_rays: None,
+            gi_scene: None,
             ao_pass: None,
             ao_targets: slotmap::SecondaryMap::new(),
             lamp_pace: Default::default(),
@@ -480,9 +476,7 @@ impl MeshletRenderStage {
         if id == self.primary {
             return false;
         }
-        self.surfel_pools.remove(id);
         self.split_pools.remove(id);
-        self.gi_budgets.remove(id);
         self.ao_targets.remove(id);
         self.views.remove(id).is_some()
     }

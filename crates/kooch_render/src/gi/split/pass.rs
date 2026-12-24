@@ -26,18 +26,18 @@ macro_rules! source {
             include_str!("../../../shaders/gi_split_light.wgsl"),
             include_str!("../../../shaders/gi_split_merge.wgsl"),
             include_str!("../../../shaders/gi_split_paint.wgsl"),
-            include_str!("../../../shaders/gi_surfels_terrain.wgsl"),
+            include_str!("../../../shaders/gi_terrain.wgsl"),
             include_str!("../../../../kooch_lighting/shaders/page_table.wgsl"),
-            include_str!("../../../shaders/gi_surfels_pages.wgsl"),
+            include_str!("../../../shaders/gi_pages.wgsl"),
             include_str!($rays),
         )
     };
 }
-pub(in crate::gi) const SOURCE: &str = source!("", "../../../shaders/gi_surfels_screen.wgsl");
+const SOURCE: &str = source!("", "../../../shaders/gi_rays_field.wgsl");
 /// With hardware rays: compiled only on a device that has them.
-pub(in crate::gi) const HARDWARE: &str = source!(
-    include_str!("../../../shaders/gi_surfels_enable.wgsl"),
-    "../../../shaders/gi_surfels_rays.wgsl"
+const HARDWARE: &str = source!(
+    include_str!("../../../shaders/gi_rays_enable.wgsl"),
+    "../../../shaders/gi_rays_hardware.wgsl"
 );
 const GROUP: u32 = 64;
 /// Slots along a dispatch of one workgroup a slot, `MERGE_ROW`.
@@ -454,3 +454,6 @@ impl SplitPass {
         pass.dispatch_counted(render_size.0.div_ceil(8), render_size.1.div_ceil(8), 1);
     }
 }
+
+#[cfg(test)]
+mod tests;

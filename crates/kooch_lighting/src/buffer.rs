@@ -133,7 +133,7 @@ impl GpuLights {
         self.rebuild_bind_group(device);
     }
 
-    /// Points the ambient at the GI surfels' irradiance (#2150), or back at the sky with `None`. A
+    /// Points the ambient at the GI's irradiance (#2150), or back at the sky with `None`. A
     /// no-op while nothing changed, since every camera calls it every frame.
     pub fn bind_gi(&mut self, device: &wgpu::Device, gi: Option<&wgpu::TextureView>) {
         if self.gi.as_ref() == gi {
