@@ -94,9 +94,18 @@ fn light_sum(c: vec3<f32>) -> f32 {
     return c.r + c.g + c.b;
 }
 
-// The lamps at a hit: one picked in proportion to its light there, over the odds of the pick, with
-// a shadow ray. `other` is the rest of the hit's light.
-fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
+// A lamp's light on a surface before its shadow ray, and the way to it.
+struct LampPick {
+    light: vec3<f32>,
+    // Negative where the hit's light has no use for a lamp.
+    reach: f32,
+    toward: vec3<f32>,
+}
+
+// One lamp picked in proportion to its light there, over the odds of the pick. `other` is the rest of
+// the hit's light.
+fn lamp_pick(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> LampPick {
+    let none = LampPick(vec3<f32>(0.0), -1.0, vec3<f32>(0.0));
     let bits = bitcast<vec3<u32>>(p);
     let seed = bits.x + bits.y * 7919u + bits.z * 104729u + split.clock.x * 31337u;
     var total = 0.0;
@@ -125,42 +134,96 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
         }
     }
     if !(total > 0.0) {
-        return vec3<f32>(0.0);
+        return none;
     }
     let odds = min(total / ((total + light_sum(other)) * LAMP_SHARE), 1.0);
     if unit_hash(seed + 7177u) >= odds {
-        return vec3<f32>(0.0);
+        return none;
     }
     let lamp = ray_frame.lamps[chosen];
     let offset = lamp.place.xyz - p;
     let far = length(offset);
     // Short of the lamp's own sphere, whose mesh would shadow it.
-    let reach = far * 0.99 - lamp.axis.w;
-    if reach > 0.0 && !lamp_visible(p, offset / max(far, 1e-4), reach) {
-        return vec3<f32>(0.0);
-    }
-    return picked.rgb * (total / (picked.w * odds));
+    let reach = max(far * 0.99 - lamp.axis.w, 0.0);
+    return LampPick(picked.rgb * (total / (picked.w * odds)), reach, offset / max(far, 1e-4));
 }
 
-fn hit_light(hit: RayHit, dir: vec3<f32>) -> vec3<f32> {
-    let n = select(-hit.n, hit.n, dot(hit.n, dir) < 0.0);
-    let lifted = hit.p + n * hit.lift;
-    lit_spot = spot_at(lifted, n);
-    var albedo = material_albedo(hit.material);
-    var glow = vec3<f32>(0.0);
+// The surface a ray met, lifted off itself: how much of the light on it comes back, and its own.
+struct Surface {
+    p: vec3<f32>,
+    n: vec3<f32>,
+    albedo: vec3<f32>,
+    glow: vec3<f32>,
+}
+
+fn surface_of(hit: RayHit, ray: Ray) -> Surface {
+    let n = select(-hit.n, hit.n, dot(hit.n, ray.dir) < 0.0);
+    var on = Surface(ray.origin + ray.dir * hit.t + n * hit.lift, n, material_albedo(hit.material), vec3<f32>(0.0));
     if hit.material < arrayLength(&materials) {
         // x metallic, z emissive. A metal has no diffuse; the glow is authored after the exposure.
-        let surface = materials[hit.material].rest[0];
-        glow = select(albedo * (max(surface.z, 0.0) / split.light.x), glow, hit.lamp);
-        albedo = albedo * (1.0 - saturate(surface.x));
+        let rest = materials[hit.material].rest[0];
+        on.glow = select(on.albedo * (max(rest.z, 0.0) / split.light.x), on.glow, hit.lamp);
+        on.albedo = on.albedo * (1.0 - saturate(rest.x));
     }
-    var light = bounce_at(lit_spot);
-    let lit = dot(n, -ray_frame.sun.xyz);
-    if ray_frame.sun.w > 0.0 && lit > 0.0 && hit.sunlit {
-        light = light + ray_frame.sun_color.rgb * (lit / 3.14159265);
+    return on;
+}
+
+const STAGE_OWN: u32 = 0u;
+const STAGE_SUN: u32 = 1u;
+const STAGE_LAMP: u32 = 2u;
+const STAGE_DONE: u32 = 3u;
+
+// The light a ray brings back, and in w how far it went, negative on a miss. The ray itself, the one
+// toward the sun and the one toward a lamp are turns of one loop, each lane on its own next ray.
+fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
+    var ray = Ray(origin, limit, dir, TERRAIN_STEPS, false, false);
+    var on: Surface;
+    var far = -1.0;
+    var light = vec3<f32>(0.0);
+    // What reaches the surface if nothing blocks the shadow ray under way.
+    var beyond = vec3<f32>(0.0);
+    var stage = STAGE_OWN;
+    while stage != STAGE_DONE {
+        let hit = ray_hit(ray);
+        let was = stage;
+        stage = STAGE_DONE;
+        if was == STAGE_OWN {
+            if hit.t < 0.0 {
+                return vec4<f32>(sky_radiance(dir), -1.0);
+            }
+            far = hit.t;
+            on = surface_of(hit, ray);
+            lit_spot = spot_at(on.p, on.n);
+            // Nothing that falls on it comes back.
+            if !(light_sum(on.albedo) > 0.0) {
+                break;
+            }
+            light = bounce_at(lit_spot);
+            let toward = -ray_frame.sun.xyz;
+            let lit = dot(on.n, toward);
+            if ray_frame.sun.w > 0.0 && lit > 0.0 {
+                // The screen's own shadow first, which sees every caster: a ray only where it is lit.
+                let paged = sun_paged(on.p);
+                if paged != 0.0 {
+                    let steps = select(TERRAIN_SHADOW_STEPS, 0u, paged > 0.0);
+                    ray = Ray(on.p, ray_frame.hardware.y, toward, steps, true, false);
+                    beyond = ray_frame.sun_color.rgb * (lit / 3.14159265);
+                    stage = STAGE_SUN;
+                }
+            }
+        } else if hit.t < 0.0 {
+            light = light + beyond;
+        }
+        if stage == STAGE_DONE && was != STAGE_LAMP {
+            let lamp = lamp_pick(on.p, on.n, light);
+            if lamp.reach >= 0.0 {
+                ray = Ray(on.p, lamp.reach, lamp.toward, TERRAIN_SHADOW_STEPS, true, true);
+                beyond = lamp.light;
+                stage = STAGE_LAMP;
+            }
+        }
     }
-    light = light + lamp_light(lifted, n, light);
-    return glow + albedo * light;
+    return vec4<f32>(on.glow + on.albedo * light, far);
 }
 
 // A ray from each of the last frame's hits, into the probe its bounce is read from.

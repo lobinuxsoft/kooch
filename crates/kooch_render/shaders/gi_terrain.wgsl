@@ -88,25 +88,41 @@ const TERRAIN_CREEP: f32 = 0.25;
 // Off the surface a shadow ray starts, against hitting its own triangle.
 const GI_SHADOW_BIAS: f32 = 0.02;
 
-// What a ray hit, for `hit_light`.
+struct Ray {
+    origin: vec3<f32>,
+    reach: f32,
+    dir: vec3<f32>,
+    // Steps of the terrain's march, 0 for none.
+    steps: u32,
+    // It only asks whether anything blocks it.
+    shadow: bool,
+    // It passes through the meshes that are lamps themselves (#2208).
+    past_lamps: bool,
+}
+
+// What a ray met.
 struct RayHit {
-    p: vec3<f32>,
+    // Negative on a miss.
+    t: f32,
     n: vec3<f32>,
     material: u32,
     // How far off the surface a ray from it starts.
     lift: f32,
-    sunlit: bool,
     // Its glow lights the scene as a lamp already (#2208).
     lamp: bool,
+}
+
+// How far a ray went and nothing else: a miss, or what blocked a shadow's.
+fn ray_met(t: f32) -> RayHit {
+    return RayHit(t, vec3<f32>(0.0), 0xffffffffu, 0.0, false);
 }
 
 struct TerrainHit {
     // Negative on a miss.
     t: f32,
-    n: vec3<f32>,
-    planet: u32,
-    // A texel there, in metres: how far a shadow ray starts off it.
-    voxel: f32,
+    // Where the march crossed the ground, and the cascade it read there.
+    at: vec3<f32>,
+    cascade: u32,
 }
 
 fn terrain_on() -> bool {
@@ -175,7 +191,7 @@ fn terrain_planet_at(w: vec3<f32>) -> u32 {
 
 // The nearest terrain the ray meets within `reach`, marching the finest cascade at each step.
 fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> TerrainHit {
-    let miss = TerrainHit(-1.0, vec3<f32>(0.0), 0u, 0.0);
+    let miss = TerrainHit(-1.0, vec3<f32>(0.0), 0u);
     if !terrain_on() {
         return miss;
     }
@@ -193,10 +209,7 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
         // Only entering the solid is a hit: above the relief band and in empty leaves the field is
         // a lower bound, near zero at the band's top, and "close" there hit air (#2173).
         if d < 0.0 && clear {
-            let back = w + dir * d;
-            let n = field_normal(i, back);
-            let len = length(n);
-            return TerrainHit(max(t + d, 0.0), select(-dir, n / len, len > 0.0), terrain_planet_at(back), texel);
+            return TerrainHit(max(t + d, 0.0), w + dir * d, i);
         }
         clear = clear || d > TERRAIN_CLEAR * texel;
         t = t + max(d, TERRAIN_CREEP * texel);
@@ -204,17 +217,26 @@ fn terrain_trace(origin: vec3<f32>, dir: vec3<f32>, reach: f32, steps: u32) -> T
     return miss;
 }
 
-// The sun on `p`: the planet's bulk, the shadow pages, else the terrain march.
-fn terrain_sunlit(p: vec3<f32>) -> bool {
+// The ground a march met. A texel there is how far a shadow ray starts off it.
+fn terrain_surface(ground: TerrainHit, dir: vec3<f32>) -> RayHit {
+    let n = field_normal(ground.cascade, ground.at);
+    let len = length(n);
+    return RayHit(
+        ground.t,
+        select(-dir, n / len, len > 0.0),
+        terrain_material(terrain_planet_at(ground.at)),
+        gi_field.cascades[ground.cascade].texel,
+        false,
+    );
+}
+
+// What the sun's own shadow says of `p`, before any ray: 0 shadowed, 1 lit, -1 when no page covers
+// the way and the terrain has to be marched.
+fn sun_paged(p: vec3<f32>) -> f32 {
     if !planet_sunlit(p) {
-        return false;
+        return 0.0;
     }
-    // The screen's own shadow first, which sees every caster; the march where no page covers.
-    let paged = gi_page_sun(p);
-    if paged >= 0.0 {
-        return paged > 0.5;
-    }
-    return terrain_trace(p, -ray_frame.sun.xyz, ray_frame.hardware.y, TERRAIN_SHADOW_STEPS).t < 0.0;
+    return gi_page_sun(p);
 }
 
 // Whether the planet's bulk, which no march reaches, hides the sun: the line toward it passes
@@ -226,12 +248,6 @@ fn planet_sunlit(p: vec3<f32>) -> bool {
     let oc = p - ray_frame.body.xyz;
     let b = dot(oc, -ray_frame.sun.xyz);
     return b >= 0.0 || dot(oc, oc) - b * b > ray_frame.body.w * ray_frame.body.w;
-}
-
-// Whether the sun reaches a terrain hit: the surface faces it and no terrain on the way blocks it.
-fn terrain_lit(hit: TerrainHit, p: vec3<f32>) -> bool {
-    return ray_frame.sun.w > 0.0 && dot(hit.n, -ray_frame.sun.xyz) > 0.0
-        && terrain_sunlit(p + hit.n * hit.voxel);
 }
 
 // A row outside the material pool where there is none: `material_albedo` greys it.
