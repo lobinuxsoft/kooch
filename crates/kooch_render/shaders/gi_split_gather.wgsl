@@ -111,6 +111,16 @@ fn point_at(cell: vec2<u32>) -> Point {
     );
 }
 
+// The four points' light with no regard to their surfaces: nearer the truth than none.
+fn plain_mean(nearest: u32, share: vec4<f32>) -> vec4<f32> {
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let held = points[nearest + (i & 1u) + (i >> 1u) * POINTS_SIDE];
+        sum = sum + vec4<f32>(held.light, 1.0) * (held.lit * share[i]);
+    }
+    return sum;
+}
+
 // Every pixel's light, from the four points around it that lie on its own surface; one unlike them
 // all, on an edge or something thin, gathers its own.
 @compute @workgroup_size(8, 8)
@@ -138,14 +148,16 @@ fn split_resolve(
     let place = world_at(pixel, depth) - split.eye.xyz;
     let normal = surface_normal(pixel);
     var sum = vec4<f32>(0.0);
+    var nearest = 0u;
+    var share = vec4<f32>(0.0);
     if split.mode.y > 1u {
         let centre = vec2<f32>(pixel) + vec2<f32>(0.5);
         let low = point_before(centre);
         let f = centre / f32(split.mode.y) - vec2<f32>(0.5) - vec2<f32>(low);
-        let share = vec4<f32>(1.0 - f.x, f.x, 1.0 - f.x, f.x)
+        share = vec4<f32>(1.0 - f.x, f.x, 1.0 - f.x, f.x)
             * vec4<f32>(1.0 - f.y, 1.0 - f.y, f.y, f.y);
         let at = vec2<u32>(low - first);
-        let nearest = at.y * POINTS_SIDE + at.x;
+        nearest = at.y * POINTS_SIDE + at.x;
         let plane = dot(normal, place);
         let sharp = -1.0 / max(length(place) * POINT_GAP, 1e-4);
         for (var i = 0u; i < 4u; i = i + 1u) {
@@ -159,6 +171,9 @@ fn split_resolve(
     }
     if !(sum.w > 1e-3) {
         sum = gather_light(spot_at(place + split.eye.xyz, normal));
+    }
+    if !(sum.w > 0.0) {
+        sum = plain_mean(nearest, share);
     }
     let lit = select(0.0, 1.0, sum.w > 0.0);
     let light = min(sum.rgb / max(sum.w, 1e-5), vec3<f32>(65000.0));
