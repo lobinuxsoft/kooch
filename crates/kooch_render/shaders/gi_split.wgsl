@@ -10,7 +10,7 @@ struct SplitBody {
     centre: vec4<f32>,
     // Its rotation, a quaternion.
     turn: vec4<f32>,
-    // The eye in its space.
+    // The eye in its space, which counts from a place near it (`ANCHOR` in `gi/split/bodies.rs`).
     eye: vec4<f32>,
 }
 
@@ -197,7 +197,8 @@ struct Spot {
 fn spot_at(world: vec3<f32>, normal: vec3<f32>) -> Spot {
     let body = body_at(world);
     let turn = split.bodies[body].turn;
-    let local = unturn(turn, world - split.bodies[body].centre.xyz);
+    // From the eye and never the centre, which is too far for an f32 on a planet.
+    let local = split.bodies[body].eye.xyz + unturn(turn, world - split.eye.xyz);
     return Spot(local, unturn(turn, normal), body, lod_at(local, body));
 }
 

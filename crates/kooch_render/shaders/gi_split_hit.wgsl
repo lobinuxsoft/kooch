@@ -183,7 +183,7 @@ fn split_trace_hits(@builtin(global_invocation_id) id: vec3<u32>) {
     let dir = side_direction(vec2<f32>(unit_hash(seed), unit_hash(seed ^ 0x5bd1e995u)), spot.normal);
     let body = split.bodies[spot.body];
     let lift = spot.normal * (cell_spacing(spot.lod.level, 0u) * SPLIT_RAY_LIFT);
-    let origin = body.centre.xyz + turned(body.turn, spot.local + lift);
+    let origin = split.eye.xyz + turned(body.turn, spot.local + lift - body.eye.xyz);
     let back = ray_light_to(origin, turned(body.turn, dir), surfels.hardware.y);
     let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
     if slot != SPLIT_NONE {

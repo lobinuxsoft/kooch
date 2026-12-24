@@ -1998,6 +1998,10 @@ every **level** of distance, and each of the four cascades doubles it again. The
 every frame: a key that was there last frame keeps its slot, a new one takes a slot from the stack
 of free ones, and a probe no tile asks for goes after 8 frames.
 
+A body's space counts its cells from a place near the eye, never from the centre: 6371 km out an `f32`
+steps by half a metre, and half the 0.5 m cells looked for their probe a layer off and fell back to the
+sky's ambient. That place moves in steps every cell wraps to the same key at, so probes survive it.
+
 **Normals.** Tiles, points and pixels all read the interpolated vertex normal, rebuilt from the
 visibility buffer by a pass of its own, as the reference reads it from its G-buffer. The flat normal
 of the depth showed every facet of a mesh in shade, where this light is all there is.

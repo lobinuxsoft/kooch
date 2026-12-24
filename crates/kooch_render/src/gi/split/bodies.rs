@@ -1,6 +1,6 @@
 //! Which index each body's space has in the probes' keys, steady while the body stays near.
 
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use kooch_lighting::BodySpace;
 
 use super::bindings::SplitBody;
@@ -11,6 +11,10 @@ pub(super) const SLOTS: usize = 16;
 const WORLDS: usize = 2;
 /// Cores a body's space reaches from its centre: buildings and caves ride it, its moon does not.
 const REACH: f32 = 2.0;
+/// Finest cells between the places a body's space may count from: near enough to the eye that an
+/// `f32` tells its cells apart on a planet of any size, and a multiple of every key's wrap out to
+/// level 11, so a probe keeps its key when the place changes.
+const ANCHOR: f64 = (1u32 << 18) as f64;
 
 /// The bodies' indices, and when each was last held.
 #[derive(Default)]
@@ -32,7 +36,14 @@ impl BodySlots {
 
     /// This frame's table for the shader. `near` is sorted by its ground's distance to the eye;
     /// past the cap the far ones light in the world's space.
-    pub(super) fn fit(&mut self, near: &[BodySpace], eye: Vec3, tick: u32) -> [SplitBody; SLOTS] {
+    pub(super) fn fit(
+        &mut self,
+        near: &[BodySpace],
+        eye: Vec3,
+        spacing: f32,
+        tick: u32,
+    ) -> [SplitBody; SLOTS] {
+        let anchor = f64::from(spacing) * ANCHOR;
         let near = near.get(..SLOTS - WORLDS).unwrap_or(near);
         for i in WORLDS..SLOTS {
             if self.held[i].is_some_and(|id| !near.iter().any(|b| b.id == id)) {
@@ -52,12 +63,13 @@ impl BodySlots {
             };
             self.held[i] = Some(body.id);
             let [x, y, z, radius] = body.sphere;
-            let centre = Vec3::new(x, y, z);
-            let turn = Quat::from_array(body.turn);
             out[i] = SplitBody {
                 centre: [x, y, z, radius * REACH],
                 turn: body.turn,
-                eye: (turn.inverse() * (eye - centre)).extend(0.0).to_array(),
+                eye: (body.eye - (body.eye / anchor).round() * anchor)
+                    .as_vec3()
+                    .extend(0.0)
+                    .to_array(),
             };
         }
         out
