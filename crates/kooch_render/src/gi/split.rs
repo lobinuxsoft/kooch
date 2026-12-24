@@ -4,6 +4,7 @@
 
 mod bindings;
 mod bodies;
+mod lamps;
 mod pass;
 mod pool;
 
@@ -17,6 +18,8 @@ const CASCADES: usize = 4;
 /// Directions from pole to pole of the finest cascade, twice as many around; each coarser cascade
 /// doubles both.
 const DIRECTIONS: u32 = 4;
+/// Point and spot lights a ray's hit may read, those nearest the eye.
+const LAMPS: usize = 64;
 /// Texels of a finest probe's octahedral map, `MAP_TEXELS`.
 const MAP_TEXELS: u32 = 36;
 /// Finest probes the pool is clamped to: past it a reset would not fit one dispatch.

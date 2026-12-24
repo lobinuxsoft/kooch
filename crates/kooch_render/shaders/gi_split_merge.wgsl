@@ -170,13 +170,14 @@ fn split_map(
     light_write(split.mode.z + slot * MAP_TEXELS + texel, light);
 }
 
-// The light on a spot from the finest probes around it, in each of its levels. w is how much of the
-// levels had any.
-fn gather_light(spot: Spot) -> vec4<f32> {
-    if spot.lod.level < 0 {
-        return vec4<f32>(0.0);
-    }
-    let texel = octa_encode(spot.normal) * f32(MAP_SIDE) - vec2<f32>(0.5);
+// The four texels of a map around a normal, and each one's share.
+struct MapTaps {
+    at: vec4<u32>,
+    part: vec4<f32>,
+}
+
+fn map_taps(normal: vec3<f32>) -> MapTaps {
+    let texel = octa_encode(normal) * f32(MAP_SIDE) - vec2<f32>(0.5);
     let base = vec2<i32>(floor(texel));
     let t = texel - vec2<f32>(base);
     let at = vec4<u32>(
@@ -186,6 +187,16 @@ fn gather_light(spot: Spot) -> vec4<f32> {
         octa_texel(base + vec2<i32>(1, 1)),
     );
     let part = vec4<f32>((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+    return MapTaps(at, part);
+}
+
+// The light on a spot from the finest probes around it, in each of its levels. w is how much of the
+// levels had any.
+fn gather_light(spot: Spot) -> vec4<f32> {
+    if spot.lod.level < 0 {
+        return vec4<f32>(0.0);
+    }
+    let taps = map_taps(spot.normal);
     var total = vec4<f32>(0.0);
     for (var l = 0; l < 2; l = l + 1) {
         let share = select(1.0 - spot.lod.coarse, spot.lod.coarse, l == 1);
@@ -207,8 +218,8 @@ fn gather_light(spot: Spot) -> vec4<f32> {
             let w = select(vec3<f32>(1.0) - f, f, corner == vec3<i32>(1));
             let weight = w.x * w.y * w.z * quality[slot];
             for (var k = 0u; k < 4u; k = k + 1u) {
-                let light = light_read(split.mode.z + slot * MAP_TEXELS + at[k]);
-                sum = sum + vec4<f32>(light.rgb, 1.0) * (light.w * part[k] * weight);
+                let light = light_read(split.mode.z + slot * MAP_TEXELS + taps.at[k]);
+                sum = sum + vec4<f32>(light.rgb, 1.0) * (light.w * taps.part[k] * weight);
             }
         }
         if sum.w > 0.0 {
@@ -219,7 +230,8 @@ fn gather_light(spot: Spot) -> vec4<f32> {
 }
 
 fn point_words(cell: vec2<u32>) -> u32 {
-    return split.tiles.x * split.tiles.y * SPLIT_RECORD + (cell.y * split.mode.w + cell.x) * POINT_WORDS;
+    return split.tiles.x * split.tiles.y * (SPLIT_RECORD + HIT_WORDS)
+        + (cell.y * split.mode.w + cell.x) * POINT_WORDS;
 }
 
 fn point_pixel(cell: vec2<u32>) -> vec2<u32> {

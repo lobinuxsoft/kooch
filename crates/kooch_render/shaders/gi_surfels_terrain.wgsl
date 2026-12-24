@@ -88,6 +88,16 @@ const TERRAIN_CREEP: f32 = 0.25;
 // Off the surface a shadow ray starts, against hitting its own triangle.
 const SURFEL_SHADOW_BIAS: f32 = 0.02;
 
+// What a ray hit, for `hit_light`.
+struct RayHit {
+    p: vec3<f32>,
+    n: vec3<f32>,
+    material: u32,
+    // How far off the surface a ray from it starts.
+    lift: f32,
+    sunlit: bool,
+}
+
 struct TerrainHit {
     // Negative on a miss.
     t: f32,
@@ -222,15 +232,16 @@ fn terrain_lit(hit: TerrainHit, p: vec3<f32>) -> bool {
         && terrain_sunlit(p + hit.n * hit.voxel);
 }
 
-fn terrain_albedo(planet: u32) -> vec3<f32> {
+// A row outside the material pool where there is none: `material_albedo` greys it.
+fn terrain_material(planet: u32) -> u32 {
     if planet >= arrayLength(&terrain_planets) {
-        return vec3<f32>(0.5);
+        return 0xffffffffu;
     }
     let row = terrain_planets[planet].row_template;
     if row >= arrayLength(&terrain_templates) {
-        return vec3<f32>(0.5);
+        return 0xffffffffu;
     }
-    return material_albedo(terrain_templates[row].material_id);
+    return terrain_templates[row].material_id;
 }
 
 fn material_albedo(id: u32) -> vec3<f32> {

@@ -14,11 +14,21 @@ fn sun_visible(p: vec3<f32>) -> bool {
     return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
 
-fn base_color(row: u32) -> vec3<f32> {
+// Whether nothing stands between a surface and a lamp.
+fn lamp_visible(p: vec3<f32>, toward: vec3<f32>, reach: f32) -> bool {
+    var q: ray_query<vertex_return>;
+    let flags = RAY_FLAG_TERMINATE_ON_FIRST_HIT | RAY_FLAG_FORCE_OPAQUE;
+    rayQueryInitialize(&q, scene_bvh, RayDesc(flags, 0xffu, 0.0, reach, p, toward));
+    rayQueryProceed(&q);
+    return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE
+        && terrain_trace(p, toward, reach, TERRAIN_SHADOW_STEPS).t < 0.0;
+}
+
+fn row_material(row: u32) -> u32 {
     if row >= arrayLength(&instances) {
-        return vec3<f32>(0.5);
+        return 0xffffffffu;
     }
-    return material_albedo(instances[row].material_id);
+    return instances[row].material_id;
 }
 
 struct TlasHit {
@@ -74,7 +84,8 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     if ground.t >= 0.0 {
         let p = origin + dir * ground.t;
         let sunlit = terrain_lit(ground, p) && sun_visible(p + ground.n * ground.voxel);
-        return vec4<f32>(hit_light(p, ground.n, dir, terrain_albedo(ground.planet), sunlit), ground.t);
+        let hit = RayHit(p, ground.n, terrain_material(ground.planet), ground.voxel, sunlit);
+        return vec4<f32>(hit_light(hit, dir), ground.t);
     }
     if scene.t < 0.0 {
         return vec4<f32>(sky_radiance(dir), -1.0);
@@ -86,5 +97,6 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> vec4<f32> {
     }
     let lift = p + face * SURFEL_SHADOW_BIAS;
     let sunlit = sun_visible(lift) && terrain_sunlit(lift);
-    return vec4<f32>(hit_light(p, scene.n, dir, base_color(scene.row), sunlit), scene.t);
+    let hit = RayHit(p, scene.n, row_material(scene.row), SURFEL_SHADOW_BIAS, sunlit);
+    return vec4<f32>(hit_light(hit, dir), scene.t);
 }

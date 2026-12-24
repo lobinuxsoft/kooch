@@ -49,8 +49,8 @@ const SPLIT_LEVELS: i32 = 16;
 const SPLIT_BODIES: u32 = 16u;
 // Most entries an insert or a lookup walks; the tables are a quarter full at most.
 const SPLIT_WALK: u32 = 64u;
-// Bins a ray may touch: a cascade's each, in two levels.
-const SPLIT_RECORD: u32 = 8u;
+// Bins a tile's rays may touch: a cascade's each, in its own ray's two levels and its bounce's one.
+const SPLIT_RECORD: u32 = 12u;
 // How far in front of its surface a cell is picked, in spacings: a wall on a cell's face would
 // otherwise flip between two.
 const SPLIT_LIFT: f32 = 0.25;
@@ -84,7 +84,7 @@ const COUNT_WORDS: u32 = 16u;
 @group(0) @binding(11) var<storage, read_write> deposits: array<atomic<u32>>;
 // Three words a bin: red and green, blue and the share that went past, the weight and its tick.
 @group(0) @binding(12) var<storage, read_write> bins: array<u32>;
-// The bins each tile's ray touched, then the screen's points.
+// The bins each tile's rays touched, then where its own hit, then the screen's points.
 @group(0) @binding(13) var<storage, read_write> records: array<u32>;
 // Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
 // own have started.
