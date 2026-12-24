@@ -20,6 +20,7 @@ macro_rules! source {
             include_str!("../../../shaders/gi_split.wgsl"),
             include_str!("../../../shaders/gi_split_table.wgsl"),
             include_str!("../../../shaders/gi_split_rays.wgsl"),
+            include_str!("../../../shaders/gi_split_hit.wgsl"),
             include_str!("../../../shaders/gi_split_light.wgsl"),
             include_str!("../../../shaders/gi_split_merge.wgsl"),
             include_str!("../../../shaders/gi_split_paint.wgsl"),
@@ -85,6 +86,8 @@ pub struct SplitView<'a> {
     pub sky: Option<&'a wgpu::Buffer>,
     /// The casting sun: where its light travels, and its colour times its intensity.
     pub sun: Option<(Vec3, Vec3)>,
+    /// The point and spot lights.
+    pub lamps: &'a [kooch_lighting::GpuLight],
     pub exposure: f32,
     pub scene: RayScene<'a>,
 }
@@ -97,6 +100,7 @@ pub struct SplitPass {
     reset: wgpu::ComputePipeline,
     clear: wgpu::ComputePipeline,
     insert: wgpu::ComputePipeline,
+    insert_hits: wgpu::ComputePipeline,
     keep: wgpu::ComputePipeline,
     assign: [wgpu::ComputePipeline; CASCADES],
     /// From the second cascade: the finest is filled by the tiles.
@@ -108,6 +112,7 @@ pub struct SplitPass {
     offset: [wgpu::ComputePipeline; CASCADES - 1],
     /// From the second cascade: whichever is the last one running.
     offset_top: [wgpu::ComputePipeline; CASCADES - 1],
+    trace_hits: wgpu::ComputePipeline,
     trace: wgpu::ComputePipeline,
     accumulate: wgpu::ComputePipeline,
     quality: wgpu::ComputePipeline,
@@ -149,6 +154,7 @@ impl SplitPass {
             reset: pipeline("split_reset", 0),
             clear: pipeline("split_clear", 0),
             insert: pipeline("split_insert", 0),
+            insert_hits: pipeline("split_insert_hits", 0),
             keep: pipeline("split_keep", 0),
             assign: std::array::from_fn(|n| pipeline("split_assign", n)),
             fill: std::array::from_fn(|n| pipeline("split_fill", n + 1)),
@@ -157,6 +163,7 @@ impl SplitPass {
             count_up: std::array::from_fn(|n| pipeline("split_count_up", n + 1)),
             offset: std::array::from_fn(|n| pipeline("split_offset", n + 1)),
             offset_top: std::array::from_fn(|n| pipeline("split_offset_top", n + 1)),
+            trace_hits: pipeline("split_trace_hits", 0),
             trace: pipeline("split_trace", 0),
             accumulate: pipeline("split_accumulate", 0),
             quality: pipeline("split_quality", 0),
@@ -229,6 +236,9 @@ impl SplitPass {
         );
         run(&self.clear, pool.entries.div_ceil(GROUP), 1);
         run(&self.insert, tiles.0, tiles.1);
+        if settings.probe_bounce > 0 {
+            run(&self.insert_hits, tiles.0, tiles.1);
+        }
         run(&self.keep, pool.spans[0].slots.div_ceil(GROUP), 1);
         for (n, assign) in self.assign.iter().enumerate().take(pool.cascades()) {
             // A coarser cascade holds the cells of the finer one's probes, so after its slots.
@@ -300,6 +310,7 @@ impl SplitPass {
         let up = sky_up((body[3] > 0.0).then_some(body), view.eye);
         let scene = &view.scene;
         let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        let (lamps, lit) = super::lamps::nearest(view.lamps, view.eye);
         let rays = RayFrame {
             sky: ambient_sky(&view.ambient, up),
             sun: view
@@ -313,6 +324,8 @@ impl SplitPass {
                 flag(scene.pages.is_some()),
             ],
             body,
+            lamps_at: [lit, settings.probe_bounce.min(64), 0, 0],
+            lamps,
         };
         queue.write_buffer(&pool.rays, 0, bytemuck::bytes_of(&rays));
         // The atmosphere's sky, projected on the GPU last frame, over the two colours.
@@ -351,6 +364,8 @@ impl SplitPass {
             for n in (1..=top).rev() {
                 run(&self.offset[n - 1], groups(n), 1);
             }
+            // Before the trace, which writes this frame's hits over the last's.
+            run(&self.trace_hits, tiles.0, tiles.1);
             run(&self.trace, tiles.0, tiles.1);
             run(&self.accumulate, tiles.0, tiles.1);
             run(&self.quality, pool.slots.div_ceil(GROUP), 1);

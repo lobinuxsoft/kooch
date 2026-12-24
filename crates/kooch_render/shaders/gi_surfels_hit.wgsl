@@ -40,10 +40,10 @@ fn learn_albedo(slot: u32, p: vec3<f32>) {
 }
 
 // A ray's hit, lit by the surfels there (the bounce) and the sun when `sunlit` says it reaches,
-// times the albedo those surfels learnt, else `albedo`, the material's own. Never the drawn frame:
+// times the albedo those surfels learnt, else the material's own. Never the drawn frame:
 // a hit's light must not change as it enters or leaves the screen (#2166).
-fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, sunlit: bool) -> vec3<f32> {
-    var n = n_in;
+fn hit_light(hit: RayHit, dir: vec3<f32>) -> vec3<f32> {
+    var n = hit.n;
     // A degenerate normal reads as facing the ray, like a back face.
     if !(dot(n, dir) < 0.0) {
         n = -n;
@@ -52,8 +52,8 @@ fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, s
         n = -dir;
     }
     // Irradiance over π, as `surfel_irradiance` keeps it: the surfels there, else the sky's.
-    let g = gather(p, n, false);
-    var base = albedo;
+    let g = gather(hit.p, n, false);
+    var base = material_albedo(hit.material);
     if g.known > 0.0 {
         base = g.albedo / g.known;
     }
@@ -62,7 +62,7 @@ fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, s
         e = g.light / g.weight;
     }
     let lit = dot(n, -surfels.sun.xyz);
-    if surfels.sun.w > 0.0 && lit > 0.0 && sunlit {
+    if surfels.sun.w > 0.0 && lit > 0.0 && hit.sunlit {
         e = e + surfels.sun_color.rgb * (lit / 3.14159265);
     }
     return min(max(base * e, vec3<f32>(0.0)), vec3<f32>(SURFEL_RADIANCE_CAP));

@@ -2,6 +2,15 @@
 // discrepancy sequence. A ray leaves its light in the cascade whose interval holds the hit, and
 // that it passed in the finer ones.
 
+struct Lamp {
+    // xyz its place, w its range.
+    place: vec4<f32>,
+    // rgb candela, w the cone's offset: 1 for a point, whose axis is zero.
+    color: vec4<f32>,
+    // xyz where a spot points times the cone's scale, w the emitting sphere's radius.
+    axis: vec4<f32>,
+}
+
 // What the shared ray shaders read of a frame, under the name they read it by.
 struct RayFrame {
     sky: array<vec4<f32>, 4>,
@@ -12,6 +21,9 @@ struct RayFrame {
     hardware: vec4<f32>,
     // The nearest body: xyz its centre, w its radius.
     body: vec4<f32>,
+    // x how many lamps, y how many hits share a bounce ray a frame, 0 for no bounce.
+    lamps_at: vec4<u32>,
+    lamps: array<Lamp, 64>,
 }
 
 @group(0) @binding(16) var<uniform> surfels: RayFrame;
@@ -24,23 +36,10 @@ const SPLIT_BRIGHTEST: f32 = 500.0;
 const SPLIT_BIN_RAYS: u32 = 512u;
 // How far off its surface a ray starts, in spacings.
 const SPLIT_RAY_LIFT: f32 = 0.05;
-const SPLIT_ALBEDO_CAP: f32 = 60000.0;
 
 fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
     let s = surfels.sky;
     return max(s[0].rgb + s[1].rgb * dir.x + s[2].rgb * dir.y + s[3].rgb * dir.z, vec3<f32>(0.0));
-}
-
-// A hit gives back the sun alone until the secondary probes bring the bounce: the sky in its place
-// would light closed rooms.
-fn hit_light(p: vec3<f32>, n_in: vec3<f32>, dir: vec3<f32>, albedo: vec3<f32>, sunlit: bool) -> vec3<f32> {
-    let n = select(-n_in, n_in, dot(n_in, dir) < 0.0);
-    let lit = dot(n, -surfels.sun.xyz);
-    if !(surfels.sun.w > 0.0 && lit > 0.0 && sunlit) {
-        return vec3<f32>(0.0);
-    }
-    let light = albedo * surfels.sun_color.rgb * (lit / 3.14159265);
-    return min(max(light, vec3<f32>(0.0)), vec3<f32>(SPLIT_ALBEDO_CAP));
 }
 
 fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -155,15 +154,42 @@ fn deposit(n: u32, slot: u32, dir: vec3<f32>, light: vec3<f32>, passed: bool) ->
     return bin;
 }
 
+// A direction of the sequence, on the surface's side.
+fn side_direction(unit: vec2<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let dir = line_direction(unit);
+    return select(dir, -dir, dot(dir, normal) < 0.0);
+}
+
+// A ray into a level's cascades: its light where the interval holds the hit, that it went past in
+// the finer ones. Each interval is four times the one before; the last runs to the sky.
+fn deposit_ray(spot: Spot, level: i32, dir: vec3<f32>, back: vec4<f32>, record: u32) {
+    let light = min(max(back.rgb * split.light.x, vec3<f32>(0.0)), vec3<f32>(SPLIT_BRIGHTEST));
+    let cell = spot_cell(spot, level);
+    let first = cell_spacing(level, 0u) * split.light.z;
+    let top = split.tiles.z - 1u;
+    var holds = top;
+    if back.w >= 0.0 {
+        holds = min(u32(ceil(max(log2(max(back.w / first, 1e-6)) * 0.5, 0.0))), top);
+    }
+    for (var n = 0u; n <= holds; n = n + 1u) {
+        let slot = find_slot(n, key_of(cell >> vec3<u32>(n), level, spot.body), split.clock.y);
+        if slot != SPLIT_NONE {
+            records[record + n] = deposit(n, slot, dir, light, n < holds);
+        }
+    }
+}
+
 @compute @workgroup_size(8, 8)
 fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= split.tiles.xy) {
         return;
     }
     let record = (id.y * split.tiles.x + id.x) * SPLIT_RECORD;
-    for (var i = 0u; i < SPLIT_RECORD; i = i + 1u) {
+    for (var i = 0u; i < SPLIT_CASCADES * 2u; i = i + 1u) {
         records[record + i] = SPLIT_NONE;
     }
+    let kept = hit_words(id.xy);
+    records[kept + 3u] = 0u;
     let own = tile_spot(id.xy);
     if !own.seen {
         return;
@@ -179,32 +205,17 @@ fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     // The whole sequence shifts every frame, or each probe would repeat its directions.
     let shift = vec2<u32>(mix_key(split.clock.x), mix_key(split.clock.x ^ 0x5bd1e995u));
     let unit = vec2<f32>(vec2<u32>(at * R2_X, at * R2_Y) + shift) / 4294967296.0;
-    var dir = line_direction(fract(unit));
-    dir = select(dir, -dir, dot(dir, spot.normal) < 0.0);
+    let dir = side_direction(fract(unit), spot.normal);
 
-    let space = split.bodies[spot.body].turn;
     let origin = own.world + own.normal * (cell_spacing(level, 0u) * SPLIT_RAY_LIFT);
-    let back = ray_light_to(origin, turned(space, dir), surfels.hardware.y);
-    let light = min(max(back.rgb * split.light.x, vec3<f32>(0.0)), vec3<f32>(SPLIT_BRIGHTEST));
-
-    for (var l = 0u; l < 2u; l = l + 1u) {
-        if select(spot.lod.coarse >= 1.0, !(spot.lod.coarse > 0.0), l == 1u) {
-            continue;
-        }
-        let lit = spot.lod.level + i32(l);
-        let cell = spot_cell(spot, lit);
-        let first = cell_spacing(lit, 0u) * split.light.z;
-        let top = split.tiles.z - 1u;
-        // Each interval is four times the one before; the last runs to the sky.
-        var holds = top;
-        if back.w >= 0.0 {
-            holds = min(u32(ceil(max(log2(max(back.w / first, 1e-6)) * 0.5, 0.0))), top);
-        }
-        for (var n = 0u; n <= holds; n = n + 1u) {
-            let slot = find_slot(n, key_of(cell >> vec3<u32>(n), lit, spot.body), split.clock.y);
-            if slot != SPLIT_NONE {
-                records[record + l * SPLIT_CASCADES + n] = deposit(n, slot, dir, light, n < holds);
-            }
-        }
+    let back = ray_light_to(origin, turned(split.bodies[spot.body].turn, dir), surfels.hardware.y);
+    if back.w >= 0.0 {
+        hit_store(kept, lit_spot);
+    }
+    if spot.lod.coarse < 1.0 {
+        deposit_ray(spot, spot.lod.level, dir, back, record);
+    }
+    if spot.lod.coarse > 0.0 {
+        deposit_ray(spot, spot.lod.level + 1, dir, back, record + SPLIT_CASCADES);
     }
 }

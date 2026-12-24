@@ -110,6 +110,10 @@ impl MeshletRenderStage {
                 .unwrap_or_default(),
             sky: sky.as_ref(),
             sun: self.light_frame.as_ref().and_then(|(_, f)| sun_of(f)),
+            lamps: self.light_frame.as_ref().map_or(&[], |(_, f)| {
+                let l = f.lights();
+                l.lights.get(l.directional_count as usize..).unwrap_or(&[])
+            }),
             exposure,
             scene: RayScene {
                 instances: self.scene.instance_buffer(),

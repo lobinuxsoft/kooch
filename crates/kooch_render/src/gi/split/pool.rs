@@ -12,8 +12,8 @@ const FREED: usize = 8;
 const LOST: usize = 12;
 const TICK: usize = 13;
 const RAYS: usize = 14;
-/// Words of each ray's list of the bins it touched, `SPLIT_RECORD`.
-const RECORD: u64 = 8;
+/// Words of each tile: the bins its rays touched, `SPLIT_RECORD`, and its hit, `HIT_WORDS`.
+const RECORD: u64 = 12 + 4;
 /// Words of a point of the screen's grid, `POINT_WORDS`.
 const POINT: u64 = 4;
 /// Bytes of a bin's summed rays, the wider of its two halves.
@@ -82,7 +82,7 @@ pub struct SplitPool {
     /// Deposits, bins, the rays' words, their offsets, the probes' quality and the merged light: 11,
     /// 12, 14, 17, 18, 30.
     pub(super) light: [wgpu::Buffer; 6],
-    /// The bins each tile's ray touched, then the screen's points; regrown with the render size.
+    /// The bins each tile's rays touched and its hit, then the screen's points; regrown with the render size.
     pub(super) records: wgpu::Buffer,
     pub(super) screen: Screen,
     /// What the shading's ambient reads: the light, and 1 where there is any.
@@ -290,6 +290,7 @@ impl SplitPool {
         }
         self.screen = screen;
         let area = |(x, y): (u32, u32)| u64::from(x) * u64::from(y);
+        // Fresh and zeroed, so no tile bounces from a hit of the old size.
         self.records = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi_split_records"),
             size: (area(screen.tiles) * RECORD + area(screen.points) * POINT) * 4,

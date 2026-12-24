@@ -360,6 +360,10 @@ pub struct RenderSettings {
     #[serde(default = "default_gi_probe_grid")]
     #[reflect(group = "Global illumination", choices = GI_PROBE_GRID_CHOICES)]
     pub gi_probe_grid: u32,
+    /// Rays that bring the split probes every further bounce, on top of one a tile.
+    #[serde(default = "default_gi_probe_bounce")]
+    #[reflect(group = "Global illumination", choices = GI_PROBE_BOUNCE_CHOICES)]
+    pub gi_probe_bounce: u32,
     /// How much of its old light a split probe keeps a frame: higher is smoother, slower to change.
     #[serde(default = "default_gi_probe_decay")]
     #[reflect(group = "Global illumination", range = GI_PROBE_DECAY_RANGE)]

@@ -316,6 +316,30 @@ pub(super) const GI_PROBE_GRID_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
     },
 ];
 
+pub(super) fn default_gi_probe_bounce() -> u32 {
+    crate::gi::GiSettings::default().probe_bounce
+}
+
+/// 🔴 Serialised into user projects, so append-only.
+pub(super) const GI_PROBE_BOUNCE_CHOICES: &[kooch_ecs::reflect::FieldChoice] = &[
+    kooch_ecs::reflect::FieldChoice {
+        label: "Off — light bounces once",
+        value: 0,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "A ray from every hit",
+        value: 1,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "A ray from one hit in 2",
+        value: 2,
+    },
+    kooch_ecs::reflect::FieldChoice {
+        label: "A ray from one hit in 4",
+        value: 4,
+    },
+];
+
 pub(super) fn default_gi_probe_decay() -> f32 {
     crate::gi::GiSettings::default().probe_decay
 }
@@ -354,6 +378,7 @@ impl super::RenderSettings {
             probe_cascades: self.gi_probe_cascades,
             probe_tile: self.gi_probe_tile,
             probe_grid: self.gi_probe_grid,
+            probe_bounce: self.gi_probe_bounce,
             probe_decay: self.gi_probe_decay,
         }
     }

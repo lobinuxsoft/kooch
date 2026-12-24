@@ -3,8 +3,9 @@
 use glam::Vec3;
 
 use super::bodies::SLOTS;
+use super::lamps::Lamp;
 use super::pass::SplitView;
-use super::{CASCADES, SplitPool};
+use super::{CASCADES, LAMPS, SplitPool};
 use crate::gi::scene::{Blank, buffer, scene_entries, scene_layout};
 
 /// One body's space, as `SplitBody` in `gi_split.wgsl`.
@@ -54,6 +55,8 @@ pub(super) struct RayFrame {
     pub(super) sun_color: [f32; 4],
     pub(super) hardware: [f32; 4],
     pub(super) body: [f32; 4],
+    pub(super) lamps_at: [u32; 4],
+    pub(super) lamps: [Lamp; LAMPS],
 }
 
 /// Bindings of [`SplitPool`]'s `light`, in its order; the records take 13.

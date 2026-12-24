@@ -11,7 +11,13 @@ fn ray_light_to(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec4<f32> {
         return vec4<f32>(sky_radiance(dir), -1.0);
     }
     let p = origin + dir * hit.t;
-    return vec4<f32>(hit_light(p, hit.n, dir, terrain_albedo(hit.planet), terrain_lit(hit, p)), hit.t);
+    let ground = RayHit(p, hit.n, terrain_material(hit.planet), hit.voxel, terrain_lit(hit, p));
+    return vec4<f32>(hit_light(ground, dir), hit.t);
+}
+
+// Whether no terrain stands between a surface and a lamp.
+fn lamp_visible(p: vec3<f32>, toward: vec3<f32>, reach: f32) -> bool {
+    return terrain_trace(p, toward, reach, TERRAIN_SHADOW_STEPS).t < 0.0;
 }
 
 // Where a ray ends, for the "GI rays" view: 3 the sunlit terrain, 4 the terrain in shadow, 5 the

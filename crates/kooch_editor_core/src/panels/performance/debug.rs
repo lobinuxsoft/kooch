@@ -185,8 +185,8 @@ pub(super) fn debug_controls(
         )
         .on_hover_text(
             "The sun off what the probes' rays hit, and the sky, merged and through the exposure, \
-             whichever gi_method lights the frame. Lamps, glowing materials and second bounces are not in it yet, so a \
-             closed room reads black. Look for light where there should be none.",
+             whichever gi_method lights the frame. Lamps, glowing materials and every bounce are in \
+             it. Look for light where there should be none.",
         );
     }
     if *meshlet_debug_mode == MeshletDebugMode::GiProbeAge {

@@ -1986,9 +1986,12 @@ same provider as the surfels'. Its direction comes from its probe's run of a sha
 sequence, so neighbours do not repeat each other. The ray leaves its light in the cascade whose
 interval holds the hit (4 spacings for the finest, four times longer each) and tells the finer ones it
 went past. A probe has 32 directions in the finest cascade and four times more in each coarser one.
-Only the bins a ray touched are updated, so the cost follows the rays and not the bins. A hit gives
-back the sun alone: lamps, glowing materials and second bounces are still to come, so a closed room
-reads black.
+Only the bins a ray touched are updated, so the cost follows the rays and not the bins. 
+**What a hit gives back.** Its material's glow, plus its flat base colour times the sun, the lamps and
+the bounce. Of the 64 point and spot lights nearest the camera one is picked in proportion to its light
+there, with one shadow ray; a lamp's layers are not checked. For the bounce, the hit asks for a probe
+two levels coarser, and the next frame shoots a ray from it (`gi_probe_bounce`: off, or one ray for
+every hit, every 2 or every 4). Those probes read each other, so light keeps bouncing.
 
 **Merge and gather.** From the coarsest cascade down, each bin adds the light past its interval, read
 from the 8 coarser probes around and weighted by how many rays each has had. A finest probe's 32
@@ -2011,7 +2014,7 @@ ground first; the rest use the world's.
 In `.rendersettings`: `gi_probes` (finest probes; the three coarser cascades add about 60 % more),
 `gi_probe_spacing` (metres between probes at the eye) and `gi_probe_density` (probes from the eye to
 the end of each level, 48 at most, what a key can tell apart), `gi_probe_cascades` (2 to 4),
-`gi_probe_tile`, `gi_probe_grid` and `gi_probe_decay` (how much old light a bin keeps a frame). With
+`gi_probe_tile`, `gi_probe_grid`, `gi_probe_bounce` and `gi_probe_decay` (how much old light a bin keeps a frame). With
 the defaults the bins take 72 MB and the merged light 13 MB; they grow in proportion to `gi_probes`, and a fourth cascade adds 60 %. When a cascade passes 85 % the levels
 move coarser on their own, and back slowly under 70 %.
 
