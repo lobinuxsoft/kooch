@@ -27,6 +27,9 @@ pub struct MeshRenderer {
     pub cast_shadows: bool,
     /// Whether this renderer receives shadows.
     pub receive_shadows: bool,
+    /// Whether a material with `emissive` lights the scene as a lamp of the mesh's area would, with
+    /// a soft shadow (#2208). Costs a shadow-casting point light; off, the glow only reaches the GI.
+    pub emits_light: bool,
     /// The layers this renderer is in. A camera, a light or a shadow view keeps whatever its own
     /// mask meets, so being in several is how one mesh answers to more than one of them. "Default"
     /// is where everything starts; ticking none hides it from every view.
@@ -79,6 +82,7 @@ impl Default for MeshRenderer {
             visible: true,
             cast_shadows: true,
             receive_shadows: true,
+            emits_light: false,
             layer: 0,
             layers: kooch_core::layers::DEFAULT_LAYER,
         }

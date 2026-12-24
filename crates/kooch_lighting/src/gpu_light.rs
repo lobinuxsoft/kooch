@@ -18,6 +18,9 @@ pub const LIGHT_KIND_SPOT: u32 = 2;
 /// Inspector passes through that state on the way to the intended one.
 const MIN_CONE_COS_DELTA: f32 = 1e-4;
 
+/// Where an emitter's range ends: the share of full brightness it still gives a white surface.
+const EMITTER_FLOOR: f32 = 0.01;
+
 /// [`GpuLight::shadow_slot`] when the light casts no shadow. Every spot
 /// light past [`MAX_SPOT_SHADOWS`](crate::MAX_SPOT_SHADOWS) carries it
 /// too: such a light still lights the scene, it just has no map.
@@ -54,10 +57,9 @@ pub struct GpuLight {
     /// Emitting sphere radius, scaled like `range`; `0` is a point. It grew the record 64 → 80 B
     /// (#776) — `position.w` already holds `range`.
     pub radius: f32,
-    /// Padding to `std430`'s 16-byte vec3 alignment. 🔴 Already fetched per light per fragment, so a
-    /// field fitting here is free and the next costs 16 B per light.
-    /// ⚠️ Three scalars, never `[f32; 3]`, or WGSL realigns.
-    pub _pad0: f32,
+    /// The `tint` of the instance the light comes out of, with [`Self::FLAG_EMITTER`]: the lamp cull
+    /// leaves it out of this light's shadow.
+    pub source: u32,
     /// Layers this light lights (#1220). A surface sharing no bit with it takes nothing from this
     /// light — the test is per pixel, in the light loop, and the padding made it free.
     pub layers: u32,
@@ -83,7 +85,7 @@ impl Default for GpuLight {
             flags: 0,
             shadow_slot: NO_SHADOW_SLOT,
             radius: 0.0,
-            _pad0: 0.0,
+            source: 0,
             layers: u32::MAX,
             shadow_layers: u32::MAX,
         }
@@ -94,6 +96,30 @@ impl GpuLight {
     /// Marches the depth buffer for contact shadows (#735). Per light, since the march scales with
     /// light count. Mirrors `INTI_LIGHT_CONTACT_SHADOWS`.
     pub const FLAG_CONTACT_SHADOWS: u32 = 1;
+
+    /// A mesh's own light (#2208): `source` names the mesh. Mirrors `LIGHT_EMITTER` in
+    /// `lamp_cull.wgsl`.
+    pub const FLAG_EMITTER: u32 = 2;
+
+    /// The light of a glowing surface, as the sphere of `radius` that has its area. `glow` is in
+    /// display units, what the material adds before `exposure`.
+    pub fn emitter(centre: Vec3, radius: f32, glow: Vec3, exposure: f32, source: u32) -> Self {
+        let peak = glow.max_element();
+        let radius = radius.clamp(0.0, kooch_ecs::point_light::MAX_RADIUS);
+        // A sphere of radiance L gives π r² L candela.
+        let candela = std::f32::consts::PI * radius * radius * peak / exposure;
+        Self {
+            color: (glow / peak).to_array(),
+            intensity: candela * 4.0 * std::f32::consts::PI,
+            position: centre.to_array(),
+            range: radius * (peak / EMITTER_FLOOR).sqrt(),
+            kind: LIGHT_KIND_POINT,
+            flags: Self::FLAG_EMITTER,
+            radius,
+            source,
+            ..Self::default()
+        }
+    }
 
     /// `FLAG_CONTACT_SHADOWS` when `enabled`, nothing otherwise.
     fn flags(enabled: bool) -> u32 {
@@ -122,7 +148,7 @@ impl GpuLight {
             // A sun's size shapes its penumbra (#477); the representative point corrects distance
             // to a nearby sphere, which a sun lacks.
             radius: 0.0,
-            _pad0: 0.0,
+            source: 0,
             layers: light.layers,
             shadow_layers: light.shadow_layers,
         }
@@ -142,7 +168,7 @@ impl GpuLight {
             flags: Self::flags(light.contact_shadows),
             shadow_slot: NO_SHADOW_SLOT,
             radius: (light.radius * scale).clamp(0.0, kooch_ecs::point_light::MAX_RADIUS),
-            _pad0: 0.0,
+            source: 0,
             layers: light.layers,
             shadow_layers: light.shadow_layers,
         }
@@ -163,7 +189,7 @@ impl GpuLight {
             flags: Self::flags(light.contact_shadows),
             shadow_slot: NO_SHADOW_SLOT,
             radius: (light.radius * scale).clamp(0.0, kooch_ecs::point_light::MAX_RADIUS),
-            _pad0: 0.0,
+            source: 0,
             layers: light.layers,
             shadow_layers: light.shadow_layers,
         }

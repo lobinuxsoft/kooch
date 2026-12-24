@@ -295,7 +295,7 @@ impl SplitPass {
             world_from_clip: view.clip_from_world.inverse().to_cols_array_2d(),
             eye: view.eye.extend(0.0).to_array(),
             size: [width, height, pool.entries, pool.slots],
-            bodies: pool.bodies.fit(view.bodies, view.eye, pool.tick),
+            bodies: pool.bodies.fit(view.bodies, view.eye, spacing, pool.tick),
             clock: [pool.tick, pool.tick & 1, LIFETIME, pool.bodies.world()],
             tune: [spacing, reach, BLEND.log2(), pool.bias],
             paint: [

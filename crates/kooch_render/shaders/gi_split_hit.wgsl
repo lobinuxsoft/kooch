@@ -111,7 +111,8 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
         let window = far_sq / max(lamp.place.w * lamp.place.w, 1e-4);
         let fade = saturate(1.0 - window * window);
         let cone = saturate(dot(lamp.axis.xyz, -toward) + lamp.color.w);
-        let falls = fade * fade * cone * cone / max(far_sq, 1e-4);
+        let falls = fade * fade * cone * cone
+            / max(max(far_sq, lamp.axis.w * lamp.axis.w), 1e-4);
         let light = lamp.color.rgb * (falls * max(dot(n, toward), 0.0) / 3.14159265);
         let weight = light_sum(light);
         if !(weight > 0.0) {
@@ -150,7 +151,7 @@ fn hit_light(hit: RayHit, dir: vec3<f32>) -> vec3<f32> {
     if hit.material < arrayLength(&materials) {
         // x metallic, z emissive. A metal has no diffuse; the glow is authored after the exposure.
         let surface = materials[hit.material].rest[0];
-        glow = albedo * (max(surface.z, 0.0) / split.light.x);
+        glow = select(albedo * (max(surface.z, 0.0) / split.light.x), glow, hit.lamp);
         albedo = albedo * (1.0 - saturate(surface.x));
     }
     var light = bounce_at(lit_spot);
@@ -182,7 +183,7 @@ fn split_trace_hits(@builtin(global_invocation_id) id: vec3<u32>) {
     let dir = side_direction(vec2<f32>(unit_hash(seed), unit_hash(seed ^ 0x5bd1e995u)), spot.normal);
     let body = split.bodies[spot.body];
     let lift = spot.normal * (cell_spacing(spot.lod.level, 0u) * SPLIT_RAY_LIFT);
-    let origin = body.centre.xyz + turned(body.turn, spot.local + lift);
+    let origin = split.eye.xyz + turned(body.turn, spot.local + lift - body.eye.xyz);
     let back = ray_light_to(origin, turned(body.turn, dir), surfels.hardware.y);
     let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
     if slot != SPLIT_NONE {

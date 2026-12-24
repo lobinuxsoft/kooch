@@ -96,6 +96,8 @@ struct RayHit {
     // How far off the surface a ray from it starts.
     lift: f32,
     sunlit: bool,
+    // Its glow lights the scene as a lamp already (#2208).
+    lamp: bool,
 }
 
 struct TerrainHit {

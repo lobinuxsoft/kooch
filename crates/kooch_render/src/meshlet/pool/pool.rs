@@ -359,6 +359,35 @@ impl GlobalMeshPool {
         MeshHandle { mesh_id }
     }
 
+    /// A mesh's surface in world space, off its coarsest level. Zero for one only the GPU holds.
+    pub fn world_area(&self, mesh_id: u32, transform: Mat4) -> f32 {
+        let Some(mesh) = self.mesh_descriptors.get(mesh_id as usize) else {
+            return 0.0;
+        };
+        let first = mesh.first_meshlet as usize;
+        let meshlets = self
+            .meshlets
+            .get(first..first + mesh.meshlet_count as usize)
+            .unwrap_or_default();
+        let corner = |meshlet: &MeshletDescriptor, at: u32| {
+            let local = *self
+                .meshlet_triangles
+                .get((meshlet.triangle_offset + at) as usize)?;
+            let id = *self
+                .meshlet_vertices
+                .get(meshlet.vertex_offset as usize + local as usize)?;
+            let vertex = self.vertices.get(id as usize)?;
+            Some(transform.transform_point3(vertex.position.into()))
+        };
+        meshlets
+            .iter()
+            .filter(|m| m.parent_meshlet_index == MESHLET_ROOT_PARENT)
+            .flat_map(|m| (0..m.triangle_count).map(move |t| (m, t * 3)))
+            .filter_map(|(m, t)| Some([corner(m, t)?, corner(m, t + 1)?, corner(m, t + 2)?]))
+            .map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5)
+            .sum()
+    }
+
     /// A released id, or a new one at the end of the parallel arrays.
     pub(super) fn next_id(&mut self) -> u32 {
         self.free_ids.pop().unwrap_or_else(|| {

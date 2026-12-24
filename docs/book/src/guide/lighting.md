@@ -20,7 +20,22 @@ Hover `intensity` in the Inspector and the tooltip says which unit it is. They d
 magnitude, and they used to look the same.
 
 `radius` on a point or spot light is the size of the bulb. It widens and softens the highlight on
-shiny surfaces; it does not soften the shadow.
+shiny surfaces, and with the virtual shadow pages it softens the shadow too.
+
+### A glowing mesh as a light
+
+Tick **`emits_light`** on a `MeshRenderer` whose material has `emissive`, and the mesh lights the
+scene and casts soft shadows, with no light to place by hand. Colour, power and size come from the
+material and the mesh.
+
+- It costs what a shadow-casting point light costs. Tick it on the lamp of the room, not on every LED;
+  an unticked one still glows, and still lights its surroundings softly through the GI.
+- It lights as a **sphere** of the mesh's area. Bulbs, boxes and short panels look right; use a row of
+  short meshes for a long tube.
+- Keep the mesh's **centre** out of floors and walls, or they shadow all of its light.
+- The colour is `base_color × emissive`. Texture maps and custom shaders are not read.
+- Its shadows need the virtual shadow pages, which are on by default. Without them it lights through
+  walls.
 
 ### Why the defaults are big
 

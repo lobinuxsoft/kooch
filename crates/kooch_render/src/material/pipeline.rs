@@ -86,6 +86,8 @@ pub struct MaterialPipeline {
     /// Per slot, a hash of what it was last registered with. The geometry trim (#452) cuts against
     /// values, so it has to know when they move.
     slot_stamps: Vec<u64>,
+    /// Per slot, the glow its scalars ask for, in display units (#2208).
+    slot_glows: Vec<glam::Vec3>,
     /// Every shader a registered material names, as last loaded.
     surfaces: HashMap<Guid, SurfaceSource>,
     /// Index of the next free slot to hand out. Starts at 1 because
@@ -123,6 +125,7 @@ impl MaterialPipeline {
             slot_textures,
             slot_shaders: vec![None],
             slot_stamps: vec![0],
+            slot_glows: vec![glam::Vec3::ZERO],
             surfaces: HashMap::new(),
             next_slot: 1,
             capacity,
@@ -197,6 +200,7 @@ impl MaterialPipeline {
             self.slot_textures[slot as usize] = refs;
             self.slot_shaders[slot as usize] = material.shader;
             self.slot_stamps[slot as usize] = stamp;
+            self.slot_glows[slot as usize] = params.glow();
             tracing::debug!(
                 target: "kooch_render::material::sync",
                 guid = %guid,
@@ -227,6 +231,7 @@ impl MaterialPipeline {
         self.slot_textures.push(refs);
         self.slot_shaders.push(material.shader);
         self.slot_stamps.push(stamp);
+        self.slot_glows.push(params.glow());
         tracing::debug!(
             target: "kooch_render::material::sync",
             guid = %guid,
@@ -275,6 +280,14 @@ impl MaterialPipeline {
     /// and rebuilds when they move.
     pub fn slot_stamp(&self, slot: u32) -> u64 {
         self.slot_stamps.get(slot as usize).copied().unwrap_or(0)
+    }
+
+    /// The glow a slot's scalars ask for, in display units: no maps, no custom shader.
+    pub fn slot_glow(&self, slot: u32) -> glam::Vec3 {
+        self.slot_glows
+            .get(slot as usize)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The custom surface a slot shades with, or `None` for the default one — including a slot

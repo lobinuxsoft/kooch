@@ -26,7 +26,8 @@ struct ClusterLight {
     flags: u32,
     shadow_slot: u32,
     radius: f32,
-    _pad0: f32,
+    // `GpuLight::source`: the mesh an emitter's light comes out of (#2208).
+    source: u32,
     // Layers this light lights, and the layers that cast into its shadow (#1220).
     layers: u32,
     shadow_layers: u32,

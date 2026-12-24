@@ -84,6 +84,12 @@ impl MaterialParams {
         self.metallic_roughness_emissive_pad[1]
     }
 
+    /// The base colour times the emissive, in display units.
+    pub fn glow(&self) -> glam::Vec3 {
+        let [r, g, b, _] = self.base_color;
+        (glam::Vec3::new(r, g, b) * self.emissive()).max(glam::Vec3::ZERO)
+    }
+
     pub fn emissive(&self) -> f32 {
         self.metallic_roughness_emissive_pad[2]
     }

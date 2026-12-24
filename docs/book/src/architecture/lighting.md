@@ -272,6 +272,23 @@ reads the file itself: every frame the settings system derives `GiSettings`,
 `AoSettings` and the rest from the active asset and replaces them when a value
 moved, so a value written straight into those resources lasts one frame.
 
+### Emitters: a mesh as a light (#2208)
+
+`MeshRenderer::emits_light` adds a sphere light a frame (`frame/emitters.rs`), at the centre of the
+mesh and with its area, measured on the coarsest level: `r = √(A / 4π)`. A sphere of radiance `L`
+gives `4π² r² L` lumens, where `L` is the material's glow over the exposure, so the light matches what
+the surface shows at any exposure. Its range ends where it gives a white surface 1 % of full
+brightness.
+
+- **Its own mesh is left out of its shadow.** `GpuLight::source` holds the instance's `tint` and the
+  lamp cull skips that pair; every other light still sees the mesh. The classic cubes have no such
+  test, so without the pages an emitter casts nothing.
+- **The glow is counted once.** A probe's ray that hits the mesh takes no glow from it
+  (`INSTANCE_EMITS_LIGHT`): the hits take the light as a lamp. A ray toward a lamp passes through
+  every emitter, by the TLAS mask.
+- **The falloff stops at the sphere's surface.** A flat mesh is wider than it is thick, so a point can
+  stand inside its sphere, where `1/d²` would blow up. This holds for every light with a radius.
+
 ## The GPU record
 
 `GpuLight` is 80 bytes, `#[repr(C)]`, mirroring `IntiLight` in
@@ -1980,6 +1997,10 @@ Probes live in sparse world cells, found through a hash table a cascade, after t
 every **level** of distance, and each of the four cascades doubles it again. The tables are rebuilt
 every frame: a key that was there last frame keeps its slot, a new one takes a slot from the stack
 of free ones, and a probe no tile asks for goes after 8 frames.
+
+A body's space counts its cells from a place near the eye, never from the centre: 6371 km out an `f32`
+steps by half a metre, and half the 0.5 m cells looked for their probe a layer off and fell back to the
+sky's ambient. That place moves in steps every cell wraps to the same key at, so probes survive it.
 
 **Normals.** Tiles, points and pixels all read the interpolated vertex normal, rebuilt from the
 visibility buffer by a pass of its own, as the reference reads it from its G-buffer. The flat normal

@@ -40,7 +40,8 @@ struct IntiLight {
     radius: f32,
     // 🔴 THREE SCALARS, never a vec3: a vec3 aligns to 16 and would push the struct to 96 while
     // Rust still writes 80. Same trap the cascade descriptor documents above.
-    _pad0: f32,
+    // `GpuLight::source`: the mesh an emitter's light comes out of (#2208).
+    source: u32,
     // Layers this light lights (#1220): a surface sharing no bit with it takes nothing from it.
     layers: u32,
     // What casts into this light's shadow (#1220). Read by the lamp cull, never by the shade.
@@ -370,7 +371,9 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
     // Lumens → candela over the full sphere, spots included: narrowing a cone aims a light, it must
     // not brighten it (Unity and Bevy agree).
     let intensity = light.intensity / (4.0 * INTI_PI);
-    var attenuation = inti_distance_attenuation(distance_sq, light.range);
+    // Never nearer than the bulb's own surface: a flat emitter is wider than it is thick (#2208).
+    let bulb_sq = max(distance_sq, light.radius * light.radius);
+    var attenuation = inti_distance_attenuation(bulb_sq, light.range);
     if (light.kind == INTI_KIND_SPOT) {
         let cd = dot(-light.direction, out.to_light);
         let cone = saturate(cd * light.spot_scale + light.spot_offset);

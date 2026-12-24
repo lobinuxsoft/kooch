@@ -3,6 +3,7 @@
 
 mod ao;
 mod assets;
+mod emitters;
 pub(in crate::meshlet::render_stage) mod kept;
 mod pages;
 pub(in crate::meshlet::render_stage) mod region;

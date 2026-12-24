@@ -27,6 +27,8 @@ pub struct BodySpace {
     pub sphere: [f32; 4],
     /// Its rotation, a quaternion.
     pub turn: [f32; 4],
+    /// The eye in it: an `f32` that far from the centre steps by half a metre on an Earth.
+    pub eye: DVec3,
 }
 
 impl Bodies {
@@ -60,9 +62,16 @@ impl Bodies {
         let mut near: Vec<(f64, BodySpace)> = self
             .spheres(origin, eye)
             .zip(self.ids.iter().zip(&self.turns))
-            .map(|((gap, sphere), (&id, turn))| {
-                let turn = turn.to_array();
-                (gap, BodySpace { id, sphere, turn })
+            .zip(self.cells.iter().zip(&self.centres))
+            .map(|(((gap, sphere), (&id, turn)), (&cell, &centre))| {
+                let away = (origin - cell).as_dvec3() * CELL + eye.as_dvec3() - centre;
+                let space = BodySpace {
+                    id,
+                    sphere,
+                    turn: turn.to_array(),
+                    eye: turn.as_dquat().normalize().inverse() * away,
+                };
+                (gap, space)
             })
             .collect();
         near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));

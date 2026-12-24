@@ -285,7 +285,7 @@ impl MeshletRenderStage {
             .map(|t| t.frame_count());
         let mut lights = match self.light_frame.take() {
             Some((taken, frame)) if stamp.is_some() && Some(taken) == stamp => frame,
-            _ => kooch_lighting::LightFrame::extract(resources),
+            _ => self.frame_lights(resources),
         };
 
         // The sun's cascades (#476). Ahead of the encoder because it can

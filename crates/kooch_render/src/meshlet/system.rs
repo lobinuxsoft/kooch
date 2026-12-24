@@ -399,6 +399,9 @@ impl MeshletPipeline {
         instance.transform = matrix.to_cols_array_2d();
         instance.mesh_id = mesh_id;
         instance.tint = tint(key);
+        if renderer.emits_light {
+            instance.flags |= crate::meshlet::scene::INSTANCE_EMITS_LIGHT;
+        }
         Some(instance)
     }
 
@@ -455,7 +458,7 @@ pub fn instance_at_origin(mesh_id: u32) -> MeshInstance {
 }
 
 /// A [`super::DrawKey`] as one word for the Instance IDs view; the shader hashes it again.
-fn tint((entity, part): super::DrawKey) -> u32 {
+pub(crate) fn tint((entity, part): super::DrawKey) -> u32 {
     entity.index().wrapping_mul(0x9E37_79B1) ^ part.wrapping_mul(0x85EB_CA6B)
 }
 
