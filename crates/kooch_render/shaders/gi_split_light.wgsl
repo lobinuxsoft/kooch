@@ -6,27 +6,19 @@ struct Bin {
     // The interval's mean light, and the share of rays that went past it.
     light: vec3<f32>,
     past: f32,
-    // Rays behind the mean; 0 is a bin its probe never lit.
-    weight: f32,
 }
 
-// `probe` is the slot counted over every cascade.
-fn bin_at(bin: u32, probe: u32) -> Bin {
-    let a = bins[bin * 3u];
-    let b = bins[bin * 3u + 1u];
-    let c = bins[bin * 3u + 2u];
-    // The slot's last probe left its light behind: a bin written before this one's birth is empty.
-    // Its tick is 16 bits, so one left alone for 18 minutes can pass for a young one.
-    let waited = (split.clock.x - (c >> 16u)) & 0xffffu;
-    if waited > split.clock.x - born[probe] {
-        return Bin(vec3<f32>(0.0), 0.0, 0.0);
-    }
-    let bx = unpack2x16float(b & 0xffffu).x;
-    return Bin(
-        vec3<f32>(unpack2x16float(a), bx),
-        f32(b >> 16u) / 65535.0,
-        unpack2x16float(c & 0xffffu).x,
-    );
+fn bin_held(bin: u32) -> Bin {
+    let a = bins[bin * 2u];
+    let b = bins[bin * 2u + 1u];
+    return Bin(vec3<f32>(unpack2x16float(a), unpack2x16float(b).x), f32(b >> 16u) / 65535.0);
+}
+
+fn bin_keep(bin: u32, held: Bin) {
+    let light = min(held.light, vec3<f32>(65000.0));
+    bins[bin * 2u] = pack2x16float(light.rg);
+    bins[bin * 2u + 1u] = (pack2x16float(vec2<f32>(light.b, 0.0)) & 0xffffu)
+        | (u32(saturate(held.past) * 65535.0 + 0.5) << 16u);
 }
 
 // The decay stops at the least weight: a bin rarely hit keeps what it knows.
@@ -57,18 +49,19 @@ fn split_accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
             f32(atomicExchange(&deposits[bin * 4u + 1u], 0u)),
             f32(atomicExchange(&deposits[bin * 4u + 2u], 0u)),
         ) / (SPLIT_FIXED * split.light.x);
-        let n = i % SPLIT_CASCADES;
-        let slot = (bin - split.bins[n].y) / split.bins[n].x;
-        let old = bin_at(bin, split.cascades[n].w + slot);
-        let waited = (split.clock.x - (bins[bin * 3u + 2u] >> 16u)) & 0xffffu;
-        let kept = decayed(old.weight, f32(waited));
+        let bit = 1u << (bin & 31u);
+        let lit = atomicOr(&ray_words[split.parts.y + (bin >> 5u)], bit) & bit;
+        let stamp = bins[split.parts.x + bin];
+        let waited = f32((split.clock.x - (stamp >> 16u)) & 0xffffu);
+        // Rays behind the mean, none for a bin its probe never lit.
+        let kept = select(decayed(unpack2x16float(stamp).x, waited), 0.0, lit == 0u);
         let weight = kept + f32(rays);
-        let light = min((old.light * kept + sum) / weight, vec3<f32>(65000.0));
-        let share = saturate((old.past * kept + f32(past)) / weight);
-        bins[bin * 3u] = pack2x16float(light.rg);
-        bins[bin * 3u + 1u] = (pack2x16float(vec2<f32>(light.b, 0.0)) & 0xffffu)
-            | (u32(share * 65535.0 + 0.5) << 16u);
-        bins[bin * 3u + 2u] = (pack2x16float(vec2<f32>(weight, 0.0)) & 0xffffu)
+        let old = bin_held(bin);
+        bin_keep(bin, Bin(
+            (old.light * kept + sum) / weight,
+            (old.past * kept + f32(past)) / weight,
+        ));
+        bins[split.parts.x + bin] = (pack2x16float(vec2<f32>(weight, 0.0)) & 0xffffu)
             | ((split.clock.x & 0xffffu) << 16u);
     }
 }
@@ -82,12 +75,4 @@ fn split_quality(@builtin(global_invocation_id) id: vec3<u32>) {
     let rays = f32(atomicExchange(&ray_words[split.size.w + id.x], 0u));
     let before = select(quality[id.x], 0.0, born[id.x] == split.clock.x);
     quality[id.x] = before * split.light.y + rays;
-}
-
-fn bin_direction(bin: u32, n: u32) -> vec3<f32> {
-    let theta = split.bins[n].z;
-    let phi = (f32(bin % (2u * theta)) + 0.5) / f32(2u * theta) * 6.28318531;
-    let z = (f32(bin / (2u * theta)) + 0.5) / f32(theta) * 2.0 - 1.0;
-    let r = sqrt(max(1.0 - z * z, 0.0));
-    return vec3<f32>(r * cos(phi), r * sin(phi), z);
 }

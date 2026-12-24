@@ -185,12 +185,12 @@ impl MeshletRenderStage {
                 scopes.end(encoder, query);
             }
             let query = scopes.map(|s| s.begin("gi probe rays", encoder));
-            pass.record_rays(encoder, pool);
+            pass.record_rays(encoder, pool, scopes, query.as_ref());
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end(encoder, query);
             }
             let query = scopes.map(|s| s.begin("gi probe merge", encoder));
-            pass.record_merge(encoder, pool);
+            pass.record_merge(encoder, pool, scopes, query.as_ref());
             if let (Some(scopes), Some(query)) = (scopes, query) {
                 scopes.end(encoder, query);
             }

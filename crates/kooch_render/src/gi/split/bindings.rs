@@ -43,6 +43,7 @@ pub(super) struct SplitFrame {
     pub(super) light: [f32; 4],
     pub(super) cascades: [[u32; 4]; CASCADES],
     pub(super) bins: [[u32; 4]; CASCADES],
+    pub(super) parts: [u32; 4],
     pub(super) bodies: [SplitBody; SLOTS],
 }
 
@@ -109,6 +110,114 @@ pub(super) fn layout(device: &wgpu::Device, hardware: bool) -> wgpu::BindGroupLa
         label: Some("gi_split"),
         entries: &entries,
     })
+}
+
+/// Group 1: what a pass writes and a later one reads another way, which one group cannot hold.
+pub(super) struct Turns {
+    /// `live_args`, storage while it is written and then dispatched from.
+    pub(super) args: wgpu::BindGroupLayout,
+    /// The finest probes' maps, stored.
+    pub(super) store: wgpu::BindGroupLayout,
+    /// The same, filtered.
+    pub(super) sample: wgpu::BindGroupLayout,
+}
+
+impl Turns {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let layout = |label: &str, types: &[wgpu::BindingType]| {
+            let entries: Vec<_> = (0..)
+                .zip(types)
+                .map(|(binding, &ty)| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty,
+                    count: None,
+                })
+                .collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &entries,
+            })
+        };
+        let view_dimension = wgpu::TextureViewDimension::D2;
+        Self {
+            args: layout(
+                "gi_split_args",
+                &[wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }],
+            ),
+            store: layout(
+                "gi_split_store",
+                &[wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    view_dimension,
+                }],
+            ),
+            sample: layout(
+                "gi_split_sample",
+                &[
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension,
+                        multisampled: false,
+                    },
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ],
+            ),
+        }
+    }
+}
+
+/// [`Turns`]' groups for one pool, which never change while it lives.
+pub(super) struct Turned {
+    pub(super) args: wgpu::BindGroup,
+    pub(super) store: wgpu::BindGroup,
+    pub(super) sample: wgpu::BindGroup,
+}
+
+impl Turned {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        turns: &Turns,
+        args: &wgpu::Buffer,
+        maps: &wgpu::TextureView,
+    ) -> Self {
+        let group = |layout, resources: &[wgpu::BindingResource<'_>]| {
+            let entries: Vec<_> = (0..)
+                .zip(resources)
+                .map(|(binding, resource)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: resource.clone(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gi_split_turned"),
+                layout,
+                entries: &entries,
+            })
+        };
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gi_split_maps"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            args: group(&turns.args, &[args.as_entire_binding()]),
+            store: group(&turns.store, &[wgpu::BindingResource::TextureView(maps)]),
+            sample: group(
+                &turns.sample,
+                &[
+                    wgpu::BindingResource::TextureView(maps),
+                    wgpu::BindingResource::Sampler(&sampler),
+                ],
+            ),
+        }
+    }
 }
 
 pub(super) fn bind(

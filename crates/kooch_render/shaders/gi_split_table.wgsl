@@ -2,8 +2,45 @@
 // visible tiles and the probes still kept, each key takes its old slot or a free one, and the slots
 // left without a probe are listed for the next frame. Nothing here depends on the light.
 
-// Which cascade a pass runs for.
-override CASCADE: u32 = 0u;
+// Two halves of keys. Atomic only while it is built: `gi_split_find.wgsl` reads it plain, cached.
+@group(0) @binding(2) var<storage, read_write> table: array<atomic<u32>>;
+// A dispatch's three words and a pad for every cascade's live slots.
+@group(1) @binding(0) var<storage, read_write> live_args: array<vec4<u32>, 4>;
+
+// Lock-free: an insert that meets a larger key takes its entry and carries that key on.
+fn insert_key(n: u32, key: u32) {
+    let c = split.cascades[n];
+    let base = split.clock.y * split.size.z + c.z;
+    var item = key;
+    var at = mix_key(item) & (c.y - 1u);
+    for (var i = 0u; i < SPLIT_WALK; i = i + 1u) {
+        let seen = atomicMin(&table[base + at], item);
+        if seen == SPLIT_NONE || seen == item {
+            return;
+        }
+        item = max(item, seen);
+        at = (at + 1u) & (c.y - 1u);
+    }
+    atomicAdd(&counters[counter_at(COUNT_LOST)], 1u);
+}
+
+// The slot a key had in the last frame's half, counted from the cascade's first.
+fn old_slot(n: u32, key: u32) -> u32 {
+    let c = split.cascades[n];
+    let base = (1u - split.clock.y) * split.size.z + c.z;
+    var at = mix_key(key) & (c.y - 1u);
+    for (var i = 0u; i < SPLIT_WALK; i = i + 1u) {
+        let seen = atomicLoad(&table[base + at]);
+        if seen == key {
+            return slot_of[base + at];
+        }
+        if seen == SPLIT_NONE {
+            return SPLIT_NONE;
+        }
+        at = (at + 1u) & (c.y - 1u);
+    }
+    return SPLIT_NONE;
+}
 
 @compute @workgroup_size(64)
 fn split_reset(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -44,45 +81,6 @@ fn split_clear(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// A tile's surface this frame.
-struct TileSpot {
-    seen: bool,
-    world: vec3<f32>,
-    normal: vec3<f32>,
-    spot: Spot,
-}
-
-// Another pixel of the tile every frame, so what falls between tiles is seen within a few. The
-// insert, the count and the ray all ask here, and get the same one.
-fn tile_spot(tile: vec2<u32>) -> TileSpot {
-    var out: TileSpot;
-    let corner = tile * split.tiles.w;
-    if any(corner >= split.size.xy) {
-        return out;
-    }
-    let seed = mix_key(tile.y * split.tiles.x + tile.x);
-    let random = vec2<u32>(seed, mix_key(seed)) + split.clock.x * vec2<u32>(3242174889u, 2447445413u);
-    let within = ((random >> vec2<u32>(16u)) * split.tiles.w) >> vec2<u32>(16u);
-    let pixel = min(corner + within, split.size.xy - vec2<u32>(1u));
-    let depth = textureLoad(depth_tex, vec2<i32>(pixel), 0);
-    if depth <= 0.0 {
-        return out;
-    }
-    out.world = world_at(pixel, depth);
-    out.normal = surface_normal(pixel);
-    out.spot = spot_at(out.world, out.normal);
-    out.seen = out.spot.lod.level >= 0;
-    return out;
-}
-
-fn tile_keys(tile: vec2<u32>) -> vec2<u32> {
-    let own = tile_spot(tile);
-    if !own.seen {
-        return vec2<u32>(SPLIT_NONE);
-    }
-    return spot_keys(own.spot);
-}
-
 var<workgroup> group_keys: array<vec2<u32>, 64>;
 
 // A probe covers many tiles, so only the first of a run in the group inserts it.
@@ -111,6 +109,15 @@ fn split_insert(
     }
 }
 
+// The probes the last frame's hits read their bounce from.
+@compute @workgroup_size(8, 8)
+fn split_insert_hits(@builtin(global_invocation_id) id: vec3<u32>) {
+    let hit = tile_hit(id.xy);
+    if hit.seen {
+        insert_key(0u, spot_key(hit.spot, hit.spot.lod.level + HIT_COARSER));
+    }
+}
+
 // Last frame's finest probes still inside their lifetime. One whose body left, or that fell out of
 // the window its wrapped cell is unique in, ends here.
 @compute @workgroup_size(64)
@@ -131,6 +138,15 @@ fn split_keep(@builtin(global_invocation_id) id: vec3<u32>) {
     insert_key(0u, key_of(key.xyz, level, body));
 }
 
+// A newborn's bins, unlit: they still hold what the slot's last probe saw.
+fn darken(slot: u32) {
+    let words = split.bins[CASCADE].x / 32u;
+    let first = split.parts.y + split.bins[CASCADE].y / 32u + slot * words;
+    for (var i = 0u; i < words; i = i + 1u) {
+        atomicStore(&ray_words[first + i], 0u);
+    }
+}
+
 @compute @workgroup_size(64)
 fn split_assign(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = split.cascades[CASCADE];
@@ -142,12 +158,13 @@ fn split_assign(@builtin(global_invocation_id) id: vec3<u32>) {
     if key == SPLIT_NONE {
         return;
     }
-    var slot = find_slot(CASCADE, key, 1u - split.clock.y);
+    var slot = old_slot(CASCADE, key);
     if slot == SPLIT_NONE {
         let turn = atomicAdd(&counters[counter_at(COUNT_ASKED + CASCADE)], 1u);
         if turn < atomicLoad(&counters[last_counter(COUNT_FREED + CASCADE)]) {
             slot = free_slots[c.w + turn];
             born[c.w + slot] = split.clock.x;
+            darken(slot);
             atomicStore(&expiry[c.w + slot], 0u);
         }
     }
@@ -157,7 +174,8 @@ fn split_assign(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     keys[c.w + slot] = whole_key(key, CASCADE);
     alive[c.w + slot] = split.clock.x;
-    atomicAdd(&counters[counter_at(COUNT_PROBES + CASCADE)], 1u);
+    let nth = atomicAdd(&counters[counter_at(COUNT_PROBES + CASCADE)], 1u);
+    free_slots[split.size.w + c.w + nth] = slot;
 }
 
 // The cells of a cascade that hold the finer one's probes.
@@ -172,8 +190,22 @@ fn split_fill(@builtin(global_invocation_id) id: vec3<u32>) {
     insert_key(CASCADE, key_of(key.xyz >> vec3<u32>(1u), key.w & 15, u32(key.w >> 4u)));
 }
 
+// A workgroup a live slot, laid in rows.
+@compute @workgroup_size(1)
+fn split_args() {
+    for (var n = 0u; n < SPLIT_CASCADES; n = n + 1u) {
+        let live = atomicLoad(&counters[counter_at(COUNT_PROBES + n)]);
+        live_args[n] = vec4<u32>(min(live, SLOT_ROW), (live + SLOT_ROW - 1u) / SLOT_ROW, 1u, 0u);
+    }
+}
+
+// Every cascade starts at a whole workgroup (`GROUP` in `gi/split/pool.rs`), so a group's lanes share
+// one counter and the driver adds them up in one atomic.
 @compute @workgroup_size(64)
-fn split_free(@builtin(global_invocation_id) id: vec3<u32>) {
+fn split_free(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(workgroup_id) group: vec3<u32>,
+) {
     if id.x >= split.size.w {
         return;
     }
@@ -182,8 +214,8 @@ fn split_free(@builtin(global_invocation_id) id: vec3<u32>) {
     if alive[id.x] == split.clock.x {
         return;
     }
-    let n = cascade_of(id.x);
-    let c = split.cascades[n];
+    let n = cascade_of(group.x * 64u);
+    let first = split.cascades[n].w;
     let top = atomicAdd(&counters[counter_at(COUNT_FREED + n)], 1u);
-    free_slots[c.w + top] = id.x - c.w;
+    free_slots[first + top] = id.x - first;
 }

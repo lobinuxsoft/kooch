@@ -2,21 +2,13 @@
 // and the sun, one lamp and the bounce on its albedo. The bounce is the last frame's light of a
 // probe two levels coarser, which the frame's hits ask for and light with a ray each.
 
-// Words of a tile's hit, after the bins of every tile: where, in its body's space, then `hit_pack`.
-const HIT_WORDS: u32 = 4u;
-const HIT_COARSER: i32 = 2;
 // Frames such a probe outlives its last hit: another point is hit every frame.
 const HIT_LIFETIME: u32 = 10u;
-const HIT_SIDE: f32 = 8191.0;
 // Lamps that add less than this share of a hit's light trace their shadow ray only sometimes.
 const LAMP_SHARE: f32 = 0.1;
 
 // The last hit lit, for the trace to keep.
 var<private> lit_spot: Spot;
-
-fn hit_words(tile: vec2<u32>) -> u32 {
-    return split.tiles.x * split.tiles.y * SPLIT_RECORD + (tile.y * split.tiles.x + tile.x) * HIT_WORDS;
-}
 
 fn hit_store(at: u32, spot: Spot) {
     let q = vec2<u32>(octa_encode(spot.normal) * HIT_SIDE + vec2<f32>(0.5));
@@ -26,65 +18,18 @@ fn hit_store(at: u32, spot: Spot) {
     records[at + 3u] = q.x | (q.y << 13u) | (spot.body << 26u) | 0x80000000u;
 }
 
-struct TileHit {
-    seen: bool,
-    spot: Spot,
-}
-
-// The tile's hit of the last frame, on the frames it is its turn to bounce.
-fn tile_hit(tile: vec2<u32>) -> TileHit {
-    var out: TileHit;
-    let every = ray_frame.lamps_at.y;
-    if every == 0u || any(tile >= split.tiles.xy) {
-        return out;
-    }
-    // A workgroup's tiles take their turn together: a lane left out costs as much as one that traces.
-    if (mix_key((tile.y >> 3u) * split.tiles.x + (tile.x >> 3u)) + split.clock.x) % every != 0u {
-        return out;
-    }
-    let at = hit_words(tile);
-    let packed = records[at + 3u];
-    let body = (packed >> 26u) & 15u;
-    if (packed & 0x80000000u) == 0u || !body_stands(body) {
-        return out;
-    }
-    let local = vec3<f32>(
-        bitcast<f32>(records[at]),
-        bitcast<f32>(records[at + 1u]),
-        bitcast<f32>(records[at + 2u]),
-    );
-    let q = vec2<f32>(vec2<u32>(packed & 8191u, (packed >> 13u) & 8191u)) / HIT_SIDE;
-    out.spot = Spot(local, octa_decode(q), body, lod_at(local, body));
-    out.seen = out.spot.lod.level >= 0 && out.spot.lod.level + HIT_COARSER < SPLIT_LEVELS;
-    return out;
-}
-
-// The probes the last frame's hits read their bounce from.
-@compute @workgroup_size(8, 8)
-fn split_insert_hits(@builtin(global_invocation_id) id: vec3<u32>) {
-    let hit = tile_hit(id.xy);
-    if hit.seen {
-        insert_key(0u, spot_key(hit.spot, hit.spot.lod.level + HIT_COARSER));
-    }
-}
-
 fn bounce_at(spot: Spot) -> vec3<f32> {
     let level = spot.lod.level + HIT_COARSER;
     if ray_frame.lamps_at.y == 0u || spot.lod.level < 0 || level >= SPLIT_LEVELS {
         return vec3<f32>(0.0);
     }
-    let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
+    let slot = find_slot(0u, spot_key(spot, level));
     // One born this frame still holds the slot's last owner's light.
     if slot == SPLIT_NONE || born[slot] == split.clock.x {
         return vec3<f32>(0.0);
     }
-    let taps = map_taps(spot.normal);
-    var sum = vec4<f32>(0.0);
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let light = light_read(split.mode.z + slot * MAP_TEXELS + taps.at[k]);
-        sum = sum + vec4<f32>(light.rgb, 1.0) * (light.w * taps.part[k]);
-    }
-    return sum.rgb / max(sum.w, 1e-5);
+    let light = map_light(slot, map_place(spot.normal));
+    return light.rgb / max(light.w, 1e-5);
 }
 
 fn unit_hash(seed: u32) -> f32 {
@@ -248,7 +193,7 @@ fn split_trace_hits(@builtin(global_invocation_id) id: vec3<u32>) {
     let lift = spot.normal * (cell_spacing(spot.lod.level, 0u) * SPLIT_RAY_LIFT);
     let origin = split.eye.xyz + turned(body.turn, spot.local + lift - body.eye.xyz);
     let back = ray_light_to(origin, turned(body.turn, dir), ray_frame.hardware.y);
-    let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
+    let slot = find_slot(0u, spot_key(spot, level));
     if slot != SPLIT_NONE {
         atomicMax(&expiry[slot], split.clock.x + HIT_LIFETIME);
     }

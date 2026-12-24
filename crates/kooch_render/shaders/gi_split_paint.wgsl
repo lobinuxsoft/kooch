@@ -72,7 +72,7 @@ fn probe_color(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
         return vec3<f32>(0.35);
     }
     let level = spot.lod.level + i32(main_level(spot.lod));
-    let slot = find_slot(0u, spot_key(spot, level), split.clock.y);
+    let slot = find_slot(0u, spot_key(spot, level));
     if slot == SPLIT_NONE {
         return vec3<f32>(1.0, 0.0, 1.0);
     }
