@@ -44,16 +44,6 @@ pub struct RenderSettings {
     #[serde(default = "default_ambient_intensity")]
     #[reflect(group = "Ambient light")]
     pub ambient_intensity: f32,
-    /// Colour of the shade no light reaches, as linear RGB: a cave, the inside of a shadow, a
-    /// planet's night side.
-    #[serde(default = "default_sky")]
-    #[reflect(group = "Ambient light")]
-    pub ambient_shade_color: glam::Vec3,
-    /// The least indirect light, in LUX. It fills only what is darker than it, so lit ground looks
-    /// the same. 0 leaves the shade black.
-    #[serde(default)]
-    #[reflect(group = "Ambient light")]
-    pub ambient_shade_intensity: f32,
 
     /// Whether the sun's shadow comes from the VIRTUAL page pool instead of the four cascades
     /// (#866).
@@ -373,7 +363,6 @@ impl RenderSettings {
             sky_color: self.ambient_sky_color,
             ground_color: self.ambient_ground_color,
             intensity: self.ambient_intensity,
-            shade: self.ambient_shade_color * self.ambient_shade_intensity,
         }
     }
 

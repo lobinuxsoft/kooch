@@ -158,10 +158,9 @@ struct IntiFrame {
     // by `inti_debug.wgsl`; the production pipeline never touches it.
     debug_lights_hot: u32,
     body_count: u32,
-    // The least indirect light (#2220), in three words: a vec3 would start a row of its own.
-    shade_r: f32,
-    shade_g: f32,
-    shade_b: f32,
+    _pad_samples1: u32,
+    _pad_samples2: u32,
+    _pad_samples3: u32,
     // The bodies' cores from the origin (#2027): xyz the centre, w the radius.
     bodies: array<vec4<f32>, {{INTI_MAX_BODIES}}>,
 }

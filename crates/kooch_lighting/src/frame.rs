@@ -16,8 +16,6 @@ pub struct AmbientLight {
     pub ground_color: Vec3,
     /// Illuminance in lux, on the same scale as a `DirectionalLight`.
     pub intensity: f32,
-    /// The least indirect light, linear RGB in lux: what shade no light reaches takes (#2220).
-    pub shade: Vec3,
 }
 
 impl Default for AmbientLight {
@@ -29,7 +27,6 @@ impl Default for AmbientLight {
             sky_color: Vec3::new(0.4, 0.55, 0.75),
             ground_color: Vec3::new(0.2, 0.18, 0.15),
             intensity: 300.0,
-            shade: Vec3::ZERO,
         }
     }
 }
@@ -244,8 +241,7 @@ pub struct IntiFrame {
     pub debug_lights_hot: u32,
     /// How many of `bodies` the shading tests (#2027), in a pad word #826's `light_samples` left.
     pub body_count: u32,
-    /// [`AmbientLight::shade`].
-    pub shade: [f32; 3],
+    pub _pad_samples: [u32; 3],
     /// The bodies' cores from the origin: xyz the centre, w the radius ([`crate::Bodies`]).
     pub bodies: [[f32; 4]; MAX_BODIES],
 }
@@ -382,7 +378,7 @@ impl IntiFrame {
             clustered: 0,
             debug_lights_hot: LIGHTS_HOT_DEFAULT,
             body_count: 0,
-            shade: ambient.shade.max(Vec3::ZERO).to_array(),
+            _pad_samples: [0; 3],
             bodies: [[0.0; 4]; MAX_BODIES],
         }
     }

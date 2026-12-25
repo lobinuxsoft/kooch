@@ -52,19 +52,22 @@ fn inti_sky_frame(p: vec3<f32>) -> vec3<f32> {
 // trusted, the sky's for the rest. What the "GI" debug view shows.
 fn inti_ambient_diffuse(p: vec3<f32>, n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
     let gi = inti_gi_at(frag_coord);
-    return inti_shade_floor(mix(inti_sky_ambient(p, n), gi.rgb, gi.a));
+    let sky = inti_sky_ambient(p, n);
+    return mix(sky, inti_gi_floor(gi.rgb, sky), gi.a);
 }
 
-// The authored least light (#2220): it fills what `light` lacks of its luminance, so lit ground
-// keeps its colour and shade takes the authored one. The probes never read it, or it would bounce.
-fn inti_shade_floor(light: vec3<f32>) -> vec3<f32> {
-    let shade = vec3<f32>(inti.shade_r, inti.shade_g, inti.shade_b);
+// The GI never falls under the authored ambient (#2220): in the dark both sides of its edge read the
+// same light. Under the ambient's luminance the result has exactly that one, and the GI's own light
+// counts by the square of its share, so its last traces do not stain the night. The probes never
+// read this, or it would bounce.
+fn inti_gi_floor(light: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
     let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let least = dot(shade, weights);
+    let least = dot(sky, weights);
     if (!(least > 0.0)) {
         return light;
     }
-    return light + shade * saturate(1.0 - dot(light, weights) / least);
+    let share = saturate(dot(light, weights) / least);
+    return light * share + sky * (1.0 - share * share);
 }
 
 fn inti_gi_at(frag_coord: vec2<f32>) -> vec4<f32> {

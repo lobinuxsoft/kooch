@@ -159,16 +159,16 @@ interior, a space station, a stylised game that wants flat fill. They
 just stop being the default answer.
 
 Up is the planet's (#2162): the lerp runs on the direction away from the nearest body's centre,
-world up only in a scene without bodies. The GI's missed rays read the same sky, up taken at the
-eye, so a surface no probe reaches takes the ambient's colour (#2166). A real sky, the atmosphere
-sampled, replaces both colours (#248).
+world up only in a scene without bodies. The night side keeps the authored ambient: shade is never
+black, with GI or without. The GI's missed rays read the same sky, up taken at the eye, so a surface no probe reaches
+takes the ambient's colour rather than black (#2166). A real sky, the atmosphere sampled, replaces
+both colours (#248).
 
-Where the probes do reach, they are the whole indirect light, and a cave, the inside of a shadow or
-the night side of a planet gets none. `ambient_shade_color` and `ambient_shade_intensity` (#2220) are
-the least it may be, with or without GI. `inti_shade_floor` adds what a pixel's indirect light lacks
-of that luminance: black takes the authored colour, anything brighter is untouched, and there is no
-edge between the two. The occlusion darkens it like the rest. The probes' rays never read it, so it
-does not bounce. It is 0 by default.
+The probes give a cave or the night side nothing, so the authored ambient is the least the GI may be
+(#2220). Under the ambient's luminance, `inti_gi_floor` keeps that luminance and lets the GI tint it
+by the square of its share, so dark ground looks the same on both sides of the GI's edge and its last
+traces leave no stains. What the GI lights brighter is untouched. The probes' rays never read it, so
+it does not bounce. An `ambient_intensity` of 0 leaves shade black.
 
 ## Units, and why the defaults are not physical
 
@@ -241,8 +241,7 @@ change them**: #441 built the control and left it out of reach, which is
 this engine's recurring failure committed knowingly. They are now fields
 of a **project settings asset** — `aperture_f_stops`, `shutter_speed_s`,
 `sensitivity_iso`, `ambient_sky_color`, `ambient_ground_color`,
-`ambient_intensity`, `ambient_shade_color`, `ambient_shade_intensity` —
-edited in the Inspector like any other asset.
+`ambient_intensity` — edited in the Inspector like any other asset.
 
 It is an asset rather than a panel because the machinery already existed:
 a RON loader that registers itself, reflection for the generic editor,
