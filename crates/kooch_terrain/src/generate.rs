@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use bytemuck::{Pod, Zeroable};
 use glam::IVec3;
 
-use super::atlas::{BlockAtlas, MATERIAL_FORMAT};
+use super::atlas::BlockAtlas;
 use super::lod::voxel_size;
 use super::{BLOCK_SAMPLES, TILE_SAMPLES};
 use super::{BlockKey, Shape};
@@ -56,19 +56,15 @@ fn bare_material() -> String {
 
 const GENERATE_WGSL: &str = include_str!("../shaders/generate.wgsl");
 
-/// Whether `generator` defines its own `fn planet_material`.
-pub(crate) fn paints(generator: &str) -> bool {
-    generator.contains("fn planet_material(")
-}
-
-/// Whether `generator` compiles into the generation pass, and if not, why.
+/// Whether `generator` compiles into the passes that generate and paint with it, and if not, why.
 pub fn validate_generator(generator: &str) -> Result<(), String> {
-    validate(&compose(generator, glam::UVec3::new(32, 1, 1)))
+    validate(&crate::paint::source(generator, glam::UVec3::new(32, 1, 1)))
 }
 
-/// The generate shader for `generator`, over an atlas of `tiles`.
+/// The generate shader for `generator`, over an atlas of `tiles`, with every function `paint.wgsl`
+/// asks a generator for.
 pub(crate) fn compose(generator: &str, tiles: glam::UVec3) -> String {
-    let mut material = if paints(generator) {
+    let mut material = if generator.contains("fn planet_material(") {
         String::new()
     } else {
         bare_material()
@@ -111,7 +107,7 @@ pub struct Job {
     pub plane: u32,
     /// Per [`anchors`] of the tile, `|anchor|² − radius²`.
     pub excess: [f32; 8],
-    /// The finest level's voxel, which the material pass measures slope over at every level.
+    /// The finest level's voxel, which the paint passes measure slope over at every level.
     pub fine: f32,
     /// Its terrain's range of the stamp buffer (#1954); see [`crate::StampBuffer::range`].
     pub stamps: [u32; 2],
@@ -259,12 +255,10 @@ impl Backlog {
     }
 }
 
-/// The pipelines for one generator, its distance and its material, and room for a batch of jobs.
+/// The pipeline that fills tiles with one generator's distance, and room for a batch of jobs.
 pub struct GeneratePass {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
-    material: wgpu::ComputePipeline,
-    material_layout: wgpu::BindGroupLayout,
     jobs: wgpu::Buffer,
     /// `[0, jobs]` for a CPU batch: the shader reads its jobs through a slice (#2076).
     slice: wgpu::Buffer,
@@ -305,12 +299,12 @@ impl GeneratePass {
             binding: 6,
             ..jobs_entry
         };
-        let written = |binding, format| wgpu::BindGroupLayoutEntry {
-            binding,
+        let atlas_entry = wgpu::BindGroupLayoutEntry {
+            binding: 1,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::StorageTexture {
                 access: wgpu::StorageTextureAccess::WriteOnly,
-                format,
+                format: POOL_TEXTURE_FORMAT,
                 view_dimension: wgpu::TextureViewDimension::D3,
             },
             count: None,
@@ -319,27 +313,7 @@ impl GeneratePass {
             label: Some("kooch_terrain::generate"),
             entries: &[
                 jobs_entry,
-                written(1, POOL_TEXTURE_FORMAT),
-                stamps_entry,
-                fields_entry,
-                slice_entry,
-            ],
-        });
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("kooch_terrain::generate::material"),
-            entries: &[
-                jobs_entry,
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                written(3, MATERIAL_FORMAT),
+                atlas_entry,
                 stamps_entry,
                 fields_entry,
                 slice_entry,
@@ -350,7 +324,6 @@ impl GeneratePass {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline = compute(device, &module, &layout, "generate_main");
-        let material = compute(device, &module, &material_layout, "material_main");
         let batch = batch.max(1);
         let jobs = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kooch_terrain::generate::jobs"),
@@ -367,85 +340,37 @@ impl GeneratePass {
         Ok(Self {
             pipeline,
             layout,
-            material,
-            material_layout,
             jobs,
             slice,
             batch,
         })
     }
 
-    /// The generate and material pipelines, in the order [`groups`](Self::groups) binds them.
-    pub(crate) fn pipelines(&self) -> [&wgpu::ComputePipeline; 2] {
-        [&self.pipeline, &self.material]
+    pub(crate) fn pipeline(&self) -> &wgpu::ComputePipeline {
+        &self.pipeline
     }
 
-    /// Bind groups over `jobs`, of which `slice` names the ones a dispatch runs.
-    pub(crate) fn groups(
+    /// A bind group over `jobs`, of which `slice` names the ones a dispatch runs.
+    pub(crate) fn group(
         &self,
         device: &wgpu::Device,
         jobs: wgpu::BindingResource<'_>,
         slice: wgpu::BindingResource<'_>,
         atlas: &BlockAtlas,
         stamps: &crate::StampBuffer,
-    ) -> [wgpu::BindGroup; 2] {
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    ) -> wgpu::BindGroup {
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("kooch_terrain::generate"),
             layout: &self.layout,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: jobs.clone(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(atlas.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: stamps.buffer().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: stamps.fields().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: slice.clone(),
-                },
+                entry(0, jobs),
+                entry(1, wgpu::BindingResource::TextureView(atlas.view())),
+                entry(4, stamps.buffer().as_entire_binding()),
+                entry(5, stamps.fields().as_entire_binding()),
+                entry(6, slice),
             ],
-        });
-        let painted = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kooch_terrain::generate::material"),
-            layout: &self.material_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: jobs,
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(atlas.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(atlas.material_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: stamps.buffer().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: stamps.fields().as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: slice,
-                },
-            ],
-        });
-        [group, painted]
+        })
     }
 
     /// The most jobs one record takes.
@@ -494,7 +419,7 @@ impl GeneratePass {
         queue.write_buffer(&self.jobs, 0, bytemuck::cast_slice(jobs));
         let n = jobs.len() as u32;
         queue.write_buffer(&self.slice, 0, bytemuck::cast_slice(&[0, n, 0, 0]));
-        let [group, painted] = self.groups(
+        let group = self.group(
             device,
             self.jobs.as_entire_binding(),
             self.slice.as_entire_binding(),
@@ -507,10 +432,6 @@ impl GeneratePass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_counted(jobs.len() as u32, 1, 1);
-        // Usage is tracked per dispatch, so this one reads what the last one wrote.
-        pass.set_pipeline(&self.material);
-        pass.set_bind_group(0, &painted, &[]);
         pass.dispatch_counted(jobs.len() as u32, 1, 1);
     }
 }

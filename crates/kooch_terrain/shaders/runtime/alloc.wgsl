@@ -1,11 +1,12 @@
 // After the last count (#2076): each job's node learns what its count answers, then its mesh takes
 // an id, its descriptors, vertex pages and meshlet slots, all or none, and its write job is laid
 // out. A job that gets no room keeps zero sizes, so the write skips it and the commit drops it.
-// Appended to common.wgsl and heap.wgsl.
+// Appended to common.wgsl, int64.wgsl, block.wgsl and heap.wgsl.
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read_write> control: Control;
 @group(0) @binding(3) var<storage, read_write> nodes: array<Node>;
+@group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(8) var<storage, read> levels: array<Level>;
 @group(0) @binding(12) var<storage, read> count_jobs: array<CountJob>;
 @group(0) @binding(13) var<storage, read> counts: array<u32>;
@@ -14,6 +15,9 @@
 @group(0) @binding(17) var<storage, read_write> meshes: array<Mesh>;
 @group(0) @binding(18) var<storage, read_write> descriptors: array<Descriptor>;
 @group(0) @binding(19) var<storage, read_write> bounds: array<vec4<f32>>;
+// Each job's block, its slot the generator that paints it, and the tiles' work (#2067).
+@group(0) @binding(36) var<storage, read_write> paint_jobs: array<GenJob>;
+@group(0) @binding(37) var<storage, read_write> tile_units: array<u32>;
 
 const INTERIOR: u32 = 0u;
 // A count's words: sizes, then each region's cuts, then what may hold surface.
@@ -46,6 +50,35 @@ fn pop_id() -> u32 {
         return NONE;
     }
     return id;
+}
+
+// Points a texel of a tile takes, as a power of two: a texel is a third of a voxel, and past the
+// second level it is wider than the ground's own detail.
+fn point_shift(level: u32) -> u32 {
+    return min(max(level, 2u) - 2u, 2u);
+}
+
+// Queues the work of tiling `faces`, all or none. A unit is the job, then the page, the points'
+// power and the part of the page it covers, as `tile_main` in paint.wgsl reads them.
+fn queue_tiles(j: u32, level: u32, faces: u32) -> bool {
+    let shift = point_shift(level);
+    let n = ((faces + PAGE - 1u) / PAGE) << shift;
+    let at = atomicAdd(&control.units, n);
+    let whole = at + n <= frame.units;
+    for (var i = 0u; i < n && at + i < frame.units; i++) {
+        let part = i & ((1u << shift) - 1u);
+        let unit = j | ((i >> shift) << 16u) | (shift << 22u) | (part << 25u);
+        tile_units[at + i] = select(NONE, unit, whole);
+    }
+    return whole;
+}
+
+// Whether `x`'s faces get tiles; a seam made again alone goes by what its block has.
+fn wants_tiles(x: u32) -> bool {
+    if ((nodes[x].op & (S_ENTER | S_REGEN)) == 0u) {
+        return (nodes[x].flags & TILED) != 0u;
+    }
+    return level_of(nodes[x].tag) >= control.detail && (nodes[x].op & S_PLAIN) == 0u;
 }
 
 @compute @workgroup_size(64)
@@ -121,6 +154,19 @@ fn alloc_main(
     job.meshlet_vertices = n.y;
     job.bytes = counts[base + 3u];
     job.meshlets = n.w;
+    // Two triangles a face, three bytes a triangle, padded to a word a meshlet; no more tiles than
+    // the pages hold.
+    let faces = min(job.bytes / 6u, pages * PAGE);
+    if (wants_tiles(x)) {
+        if (queue_tiles(j, level_of(tag), faces)) {
+            job.detail = 1u;
+        } else {
+            // It shows its vertices' layers until a later generation has room.
+            atomicOr(&nodes[x].need, NEED_RETRY);
+        }
+    }
+    let painter = min(planets[planet_of(tag)].pass_index, MAX_PASSES - 1u);
+    paint_jobs[j] = job_of(x, painter);
     write_jobs[j] = job;
     descriptors[m] = Descriptor(held.held.w | TERRAIN_MESHLET, n.w, 0u, 0u, 0u, 0u, 0u, 0u);
     bounds[m] = sphere(job.voxel, job.near);

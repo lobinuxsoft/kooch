@@ -4,13 +4,16 @@
 
 use super::gpu::USAGE;
 
-/// The four buffers, handed over by their producer each frame.
+/// Its buffers, handed over by their producer each frame.
 #[derive(Clone, Debug)]
 pub struct TerrainPayload {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub triangles: wgpu::Buffer,
     pub meshlets: wgpu::Buffer,
+    /// A distant face's 4 × 4 texels of layers and normal (#2067), 16 words each; see
+    /// `terrain_tiles.wgsl`.
+    pub tiles: wgpu::Buffer,
 }
 
 impl TerrainPayload {
@@ -27,12 +30,22 @@ impl TerrainPayload {
             vertices: buffer.clone(),
             indices: buffer.clone(),
             triangles: buffer.clone(),
-            meshlets: buffer,
+            meshlets: buffer.clone(),
+            tiles: buffer,
         }
     }
 
     pub(super) fn bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size() + self.triangles.size() + self.meshlets.size()
+        [
+            &self.vertices,
+            &self.indices,
+            &self.triangles,
+            &self.meshlets,
+            &self.tiles,
+        ]
+        .iter()
+        .map(|buffer| buffer.size())
+        .sum()
     }
 }
 

@@ -37,7 +37,7 @@ pub(super) const COUNT_WORDS: u64 = 39;
 
 /// Workgroup memory the write pass declares, summed by hand from `write.wgsl` + `nets.wgsl`. wgpu
 /// does not check a shader against the device's limit, so the terrain does (#1938).
-pub(super) const WRITE_SHARED_BYTES: u32 = 29_676;
+pub(super) const WRITE_SHARED_BYTES: u32 = 29_680;
 
 /// Per inner region, the bricks its meshlets start at: what the count pass packed, so the write
 /// pass does not pack again (#1938).
@@ -110,6 +110,8 @@ pub struct WriteJob {
     near: Near,
     cuts: Cuts,
     part: u32,
+    /// Whether each face gets a tile (#2067).
+    detail: u32,
     pages: [u32; PAGES],
 }
 
@@ -140,6 +142,7 @@ impl WriteJob {
             near,
             cuts,
             part: part as u32,
+            detail: 0,
             pages: std::array::from_fn(|i| first[1] + i as u32),
         }
     }
@@ -160,6 +163,8 @@ pub struct MeshPass {
     /// `[0, jobs]` per pass: the shaders read their jobs through a slice.
     count_slice: wgpu::Buffer,
     write_slice: wgpu::Buffer,
+    /// Bound and never written: these jobs ask for no tiles.
+    tiles: wgpu::Buffer,
     /// Grown to the largest frame of writes seen, with a word per job the write reports into.
     jobs: Option<(wgpu::Buffer, wgpu::Buffer)>,
     pub(super) batch: u32,
@@ -235,6 +240,7 @@ impl MeshPass {
             table: table(device),
             count_slice: slice(),
             write_slice: slice(),
+            tiles: slice(),
             jobs: None,
             batch,
         })
@@ -328,7 +334,7 @@ impl MeshPass {
                 3 => pool.meshlet_vertices.as_entire_binding(),
                 4 => pool.meshlet_triangles.as_entire_binding(),
                 5 => pool.meshlets.as_entire_binding(),
-                6 => wgpu::BindingResource::TextureView(atlas.material_view()),
+                6 => self.tiles.as_entire_binding(),
                 7 => self.dropped.as_entire_binding(),
                 crate::dmc::BINDING => self.table.as_entire_binding(),
                 10 => self.write_slice.as_entire_binding(),

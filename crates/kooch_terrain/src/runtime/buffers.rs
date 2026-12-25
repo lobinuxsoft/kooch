@@ -23,7 +23,16 @@ pub(crate) struct Capacity {
     pub moved: u32,
 }
 
+/// Units of tiles a generation queues, per count job (#2067). A job's own are at most 256, and few
+/// take more than 12; one that finds no room is made again by the next generation.
+const UNITS_JOB: u32 = 32;
+
 impl Capacity {
+    /// Units of tiles one generation holds.
+    pub fn units(&self) -> u32 {
+        self.jobs * UNITS_JOB
+    }
+
     /// Where each list and stack starts, in words: (lists, stacks).
     pub fn offsets(&self) -> ([u32; 4], [u32; 4]) {
         let n = self.nodes;
@@ -59,6 +68,9 @@ pub(crate) struct Buffers {
     pub job_meta: wgpu::Buffer,
     pub write_jobs: wgpu::Buffer,
     pub gen_jobs: wgpu::Buffer,
+    /// Per count job, its block as the paint passes read it.
+    pub paint_jobs: wgpu::Buffer,
+    pub units: wgpu::Buffer,
     pub meshes: wgpu::Buffer,
     /// The free mesh ids, a stack counted in the heap (#2114).
     pub free_ids: wgpu::Buffer,
@@ -227,6 +239,18 @@ impl Buffers {
                     * size_of::<crate::generate::Job>() as u64,
                 STORAGE,
             ),
+            paint_jobs: make(
+                device,
+                "kooch_terrain::runtime::paint_jobs",
+                jobs * size_of::<crate::generate::Job>() as u64,
+                STORAGE,
+            ),
+            units: make(
+                device,
+                "kooch_terrain::runtime::units",
+                u64::from(c.units()) * 4,
+                STORAGE,
+            ),
             meshes: make(
                 device,
                 "kooch_terrain::runtime::meshes",
@@ -348,6 +372,8 @@ impl Buffers {
             &self.job_meta,
             &self.write_jobs,
             &self.gen_jobs,
+            &self.paint_jobs,
+            &self.units,
         ];
         let into = [
             &fresh.count_jobs,
@@ -355,6 +381,8 @@ impl Buffers {
             &fresh.job_meta,
             &fresh.write_jobs,
             &fresh.gen_jobs,
+            &fresh.paint_jobs,
+            &fresh.units,
         ];
         for (from, to) in jobs.into_iter().zip(into) {
             whole(encoder, from, to, from.size());

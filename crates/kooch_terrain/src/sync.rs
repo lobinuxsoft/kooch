@@ -260,6 +260,7 @@ pub fn sync_planets(resources: &mut Resources) {
         && let Some(mut meshes) = resources.remove::<GpuMeshes>()
     {
         profiling::scope!("planet: runtime");
+        runtime.set_tiles(resources.get().copied().unwrap_or_default());
         let inputs = Inputs {
             planets: &state.planets,
             placed: &placed,

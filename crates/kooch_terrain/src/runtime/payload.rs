@@ -4,7 +4,14 @@
 use kooch_render::meshlet::{GpuMeshSizes, TerrainPayload};
 
 /// Bytes per element of each array, in `GpuMeshSizes` units (triangles count bytes).
-pub(super) const STRIDES: [u64; 4] = [32, 4, 1, 112];
+const STRIDES: [u64; 4] = [32, 4, 1, 112];
+/// Bytes of a face's tile (#2067). There is one for every vertex, since a mesh has fewer faces than
+/// vertices, so a mesh's pages hold both. Mirrors `TILE_WORDS` in write.wgsl.
+const TILE: u64 = 64;
+/// Bytes one more element of each array costs over every buffer it grows.
+pub(super) const COSTS: [u64; 4] = [32 + TILE, 4, 1, 112];
+/// Bytes it takes in the largest of them, which is what a binding limits.
+pub(super) const WIDEST: [u64; 4] = [TILE, 4, 1, 112];
 
 const USAGE: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE
     .union(wgpu::BufferUsages::COPY_SRC)
@@ -16,6 +23,8 @@ pub(super) struct Payload {
     pub sizes: GpuMeshSizes,
     /// The free vertex pages and meshlet slots, a stack of indices each (#2114).
     pub free: [wgpu::Buffer; 2],
+    /// Whether `buffers.tiles` has room for them.
+    pub tiled: bool,
 }
 
 fn arrays(s: GpuMeshSizes) -> [u32; 4] {
@@ -48,6 +57,8 @@ fn buffer(device: &wgpu::Device, label: &str, elements: u32, stride: u64) -> wgp
     })
 }
 
+const TILES_LABEL: &str = "kooch_terrain::payload::tiles";
+
 const LABELS: [&str; 4] = [
     "kooch_terrain::payload::vertices",
     "kooch_terrain::payload::indices",
@@ -66,9 +77,20 @@ impl Payload {
                 indices,
                 triangles,
                 meshlets,
+                tiles: buffer(device, TILES_LABEL, sizes.vertices, TILE),
             },
             sizes,
             free,
+            tiled: true,
+        }
+    }
+
+    /// Takes room for tiles, or gives it back once no mesh has any.
+    pub fn hold_tiles(&mut self, device: &wgpu::Device, tiled: bool) {
+        if tiled != self.tiled {
+            let elements = if tiled { self.sizes.vertices } else { 0 };
+            self.buffers.tiles = buffer(device, TILES_LABEL, elements, TILE);
+            self.tiled = tiled;
         }
     }
 
@@ -97,6 +119,11 @@ impl Payload {
             encoder.copy_buffer_to_buffer(slot, 0, &grown, 0, slot.size());
             *slot = grown;
             grew = true;
+        }
+        if self.tiled && new[0] > old[0] {
+            let grown = buffer(device, TILES_LABEL, new[0], TILE);
+            encoder.copy_buffer_to_buffer(&b.tiles, 0, &grown, 0, b.tiles.size());
+            b.tiles = grown;
         }
         let before = units(self.sizes);
         self.sizes = GpuMeshSizes {

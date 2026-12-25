@@ -51,8 +51,9 @@ pub const MESHLET_GROUP_NONE: u32 = u32::MAX;
 ///                                       MESHLET_GROUP_NONE for LOD 0 meshlets.
 /// 100  lod_level (u32)              #467 — chain depth, 0 = LOD 0,
 ///                                      incremented per simplification step
-/// 104  _pad4 (u32)
-/// 108  _pad5 (u32)
+/// 104  _pad4 (u32)              a terrain meshlet's: its first face's tile
+///                                       plus one (#2067), 0 without tiles
+/// 108  _pad5 (u32)              the page its tiles carry on in
 /// ```
 ///
 /// `bounds_center` and `cone_apex` are deliberately separate: meshopt

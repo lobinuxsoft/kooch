@@ -200,4 +200,6 @@ fn mirrors_agree_by_type() {
     let generate =
         crate::generate::compose(crate::generate::BARE_SPHERE, glam::UVec3::new(32, 1, 1));
     same(&generate, "Stamp", "GpuStamp");
+    let paint = crate::paint::source(crate::generate::BARE_SPHERE, glam::UVec3::new(32, 1, 1));
+    same(&paint, "WriteJob", "WriteJob");
 }

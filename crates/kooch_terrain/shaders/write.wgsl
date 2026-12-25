@@ -14,6 +14,8 @@ struct Job {
     // Per region, the bricks its meshlets start at, as the count pass packed them.
     cuts: array<u32, CUT_WORDS>,
     part: u32,
+    // Whether each face gets a tile (#2067).
+    detail: u32,
     // The block's vertex `n` is vertex `n % PAGE` of page `pages[n / PAGE]`.
     pages: array<u32, PAGES>,
 }
@@ -28,18 +30,20 @@ const PAGE: u32 = 64u;
 const PAGES: u32 = 64u;
 const MV_SLOT: u32 = 256u;
 const TRI_WORDS: u32 = 93u;
+// Words of a face's tile (#2067), one for every vertex of the pool: a mesh has fewer faces than
+// vertices, so its pages hold both. Mirrors paint.wgsl and terrain_tiles.wgsl.
+const TILE_WORDS: u32 = 16u;
 
 @group(0) @binding(1) var<storage, read> jobs: array<Job>;
 @group(0) @binding(2) var<storage, read_write> pool_vertices: array<f32>;
 @group(0) @binding(3) var<storage, read_write> pool_meshlet_vertices: array<u32>;
 @group(0) @binding(4) var<storage, read_write> pool_triangles: array<u32>;
 @group(0) @binding(5) var<storage, read_write> pool_meshlets: array<u32>;
-// Each sample's two layers and blend, packed by the generate pass (#1951).
-@group(0) @binding(6) var materials: texture_3d<u32>;
+@group(0) @binding(6) var<storage, read_write> pool_tiles: array<u32>;
 // Blocks whose write found other sizes than their count; each one is a hole on screen.
 @group(0) @binding(7) var<storage, read_write> dropped: atomic<u32>;
 @group(0) @binding(10) var<storage, read> slice: Slice;
-// Per job four words, the third set when it was written: the runtime's `JobMeta.ok`.
+// Per job four words, the third its tiled faces plus one once written: the runtime's `JobMeta.ok`.
 @group(0) @binding(11) var<storage, read_write> written: array<u32>;
 
 // Cell → its first vertex + 1 (15 bits) and whether it is multi (bit 15), two entries per word; 0
@@ -48,6 +52,8 @@ var<workgroup> map: array<atomic<u32>, MAP_WORDS>;
 // Per meshlet, its widest cell's sheets − 1, two bits each (#2073).
 var<workgroup> wide: array<atomic<u32>, 20>;
 var<workgroup> counter: atomic<u32>;
+// Faces the mesh's meshlets have taken tiles for.
+var<workgroup> tiled: atomic<u32>;
 var<workgroup> fits: u32;
 var<workgroup> job: Job;
 
@@ -85,14 +91,6 @@ fn pack_info(q: u32, first: u32, next: u32, quads: u32, cells: u32) -> u32 {
     return q | (first << 6u) | (next << 12u) | (quads << 19u) | (cells << 25u);
 }
 
-// The material of the sample nearest a vertex, as its uv: the four ids (20 bits), then the weights
-// (12). A terrain's uv is free for it, the ground being projected, and both halves are exact in f32.
-fn material_near(at: vec3<f32>) -> vec2<f32> {
-    let s = clamp(vec3<i32>(round(at)), vec3<i32>(0), vec3<i32>(i32(TILE) - 1));
-    let packed = textureLoad(materials, corner + s, 0).x;
-    return vec2<f32>(f32(packed & 0xfffffu), f32(packed >> 20u));
-}
-
 fn vertex_of(i: u32) -> u32 {
     let word = atomicLoad(&map[i >> 1u]);
     return (word >> ((i & 1u) * 16u)) & 0x7fffu;
@@ -122,20 +120,49 @@ fn position(v: u32) -> vec3<f32> {
     return vec3<f32>(pool_vertices[o], pool_vertices[o + 1u], pool_vertices[o + 2u]);
 }
 
+// Faces the mesh's pages have tiles for.
+fn tile_room() -> u32 {
+    return (job.vertices + PAGE - 1u) / PAGE * PAGE;
+}
+
+// Tiles for a meshlet's `quads`: its first face's number in the mesh, NONE when it takes none.
+fn take_tiles(quads: u32) -> u32 {
+    if (job.detail == 0u) {
+        return NONE;
+    }
+    return atomicAdd(&tiled, quads);
+}
+
 // A meshlet's triangles as bytes, packed four to a word from `first_byte`.
 struct Strip {
     first: u32,
+    // Its first face, as `take_tiles` numbers it.
+    face: u32,
     word: u32,
     packed: u32,
     written: u32,
 }
 
-fn put_quad(t: ptr<function, Strip>, q: array<u32, 4>, inside: bool) {
-    // Starting inside, the surface faces +axis; outside, the other way.
-    var corners6 = array<u32, 6>(q[0], q[1], q[2], q[0], q[2], q[3]);
+fn start_strip(first_mv: u32, quads: u32) -> Strip {
+    return Strip(first_mv / MV_SLOT * TRI_WORDS * 4u, take_tiles(quads), 0u, 0u, 0u);
+}
+
+fn put_quad(t: ptr<function, Strip>, first_mv: u32, q: array<u32, 4>, inside: bool) {
+    // Starting inside, the surface faces +axis; outside, the other way. Always split from corner 0
+    // to 2, corner 1's half first: a tile finds its texel by it.
+    var c = q;
     if (!inside) {
-        corners6 = array<u32, 6>(q[0], q[2], q[1], q[0], q[3], q[2]);
+        c = array<u32, 4>(q[0], q[3], q[2], q[1]);
     }
+    let face = (*t).face + (*t).written / 6u;
+    if ((*t).face != NONE && face < tile_room()) {
+        // What the paint pass lays the tile over.
+        let o = paged(face) * TILE_WORDS;
+        for (var k = 0u; k < 4u; k++) {
+            pool_tiles[o + k] = pool_meshlet_vertices[first_mv + c[k]];
+        }
+    }
+    let corners6 = array<u32, 6>(c[0], c[1], c[2], c[0], c[2], c[3]);
     for (var k = 0u; k < 6u; k++) {
         (*t).packed |= corners6[k] << (8u * ((*t).written & 3u));
         (*t).written += 1u;
@@ -187,7 +214,7 @@ fn emit(cut: Region, t: u32) {
             }
         }
     }
-    var strip = Strip(first_mv / MV_SLOT * TRI_WORDS * 4u, 0u, 0u, 0u);
+    var strip = start_strip(first_mv, quads);
     for (var i = 0u; i < cut.size.x * cut.size.y * cut.size.z; i++) {
         let s = start_of(i, cut);
         for (var axis = 0u; axis < 3u; axis++) {
@@ -200,11 +227,11 @@ fn emit(cut: Region, t: u32) {
             for (var k = 0u; k < 4u; k++) {
                 q[k] = rank(&mask, cell_bit(cells[k], cut)) + sheet_at(cells[k], s, axis) * count;
             }
-            put_quad(&strip, q, found.y != 0u);
+            put_quad(&strip, first_mv, q, found.y != 0u);
         }
     }
     end_strip(&strip);
-    describe(t, first_mv, strip.first, count * width, quads, lo, hi);
+    describe(t, first_mv, strip, count * width, quads, lo, hi);
 }
 
 // Meshlet `t`: bricks `first..next` of region `q`, its cells in mask `slot` and their ranks in
@@ -231,7 +258,7 @@ fn emit_pack(q: u32, first: u32, next: u32, quads: u32, t: u32, slot: u32, width
             count = r;
         }
     }
-    var strip = Strip(first_mv / MV_SLOT * TRI_WORDS * 4u, 0u, 0u, 0u);
+    var strip = start_strip(first_mv, quads);
     for (var m = first; m < next; m++) {
         let b = brick_base(origin, m);
         var word = brick_edges(b);
@@ -248,11 +275,11 @@ fn emit_pack(q: u32, first: u32, next: u32, quads: u32, t: u32, slot: u32, width
                 let sheet = sheet_at(cells[k], e.xyz, e.w);
                 corners[k] = before[slot][cell >> 5u] + countOneBits(low) + sheet * count;
             }
-            put_quad(&strip, corners, ((inside >> (bit & 7u)) & 1u) != 0u);
+            put_quad(&strip, first_mv, corners, ((inside >> (bit & 7u)) & 1u) != 0u);
         }
     }
     end_strip(&strip);
-    describe(t, first_mv, strip.first, count * width, quads, lo, hi);
+    describe(t, first_mv, strip, count * width, quads, lo, hi);
 }
 
 // The block's inner meshlets: those its cuts start.
@@ -287,11 +314,21 @@ fn list_region(q: u32) {
     }
 }
 
-fn describe(index: u32, first_mv: u32, first_byte: u32, r: u32, quads: u32, lo: vec3<f32>, hi: vec3<f32>) {
+// Where the shading finds `quads` tiles from face `first` on: the first one's index plus one, 0
+// for none, then the page the run carries on in. A run of at most 62 crosses one page border.
+fn tiles_of(first: u32, quads: u32) -> vec2<u32> {
+    if (first == NONE || quads == 0u || first + quads > tile_room()) {
+        return vec2<u32>(0u);
+    }
+    return vec2<u32>(paged(first) + 1u, job.pages[(first + quads - 1u) / PAGE] * PAGE);
+}
+
+fn describe(index: u32, first_mv: u32, strip: Strip, r: u32, quads: u32, lo: vec3<f32>, hi: vec3<f32>) {
     let center = (lo + hi) * 0.5;
+    let tiles = tiles_of(strip.face, quads);
     let o = (job.first_meshlet + index) * MESHLET_WORDS;
     pool_meshlets[o] = first_mv;
-    pool_meshlets[o + 1u] = first_byte;
+    pool_meshlets[o + 1u] = strip.first;
     pool_meshlets[o + 2u] = r;
     pool_meshlets[o + 3u] = quads * 2u;
     pool_meshlets[o + 4u] = bitcast<u32>(lo.x);
@@ -317,8 +354,8 @@ fn describe(index: u32, first_mv: u32, first_byte: u32, r: u32, quads: u32, lo: 
     pool_meshlets[o + 23u] = NONE;
     pool_meshlets[o + 24u] = NONE;
     pool_meshlets[o + 25u] = 0u;
-    pool_meshlets[o + 26u] = 0u;
-    pool_meshlets[o + 27u] = 0u;
+    pool_meshlets[o + 26u] = tiles.x;
+    pool_meshlets[o + 27u] = tiles.y;
 }
 
 @compute @workgroup_size(256)
@@ -338,6 +375,7 @@ fn write_main(
         load_near(job.near);
         part = job.part;
         atomicStore(&counter, 0u);
+        atomicStore(&tiled, 0u);
         fits = 0u;
     }
     for (var i = lid; i < MAP_WORDS; i += WORKGROUP) {
@@ -413,11 +451,9 @@ fn write_main(
     }
     // Writing past what was counted would land in another mesh's ranges.
     let ok = workgroupUniformLoad(&fits);
-    if (lid == 0u) {
-        written[block * 4u + 2u] = ok;
-    }
     if (ok == 0u) {
         if (lid == 0u) {
+            written[block * 4u + 2u] = 0u;
             atomicAdd(&dropped, 1u);
         }
         return;
@@ -446,9 +482,6 @@ fn write_main(
             pool_vertices[o + 3u] = placed[1].x;
             pool_vertices[o + 4u] = placed[1].y;
             pool_vertices[o + 5u] = placed[1].z;
-            let layers = material_near(placed[0]);
-            pool_vertices[o + 6u] = layers.x;
-            pool_vertices[o + 7u] = layers.y;
         }
     }
     storageBarrier();
@@ -465,5 +498,9 @@ fn write_main(
             build_pack(t, lid);
         }
         emit_pack(q, (info >> 6u) & 63u, (info >> 12u) & 127u, (info >> 19u) & 63u, t, lid, width_of(t));
+    }
+    workgroupBarrier();
+    if (lid == 0u) {
+        written[block * 4u + 2u] = min(atomicLoad(&tiled), tile_room()) + 1u;
     }
 }

@@ -1,12 +1,12 @@
 // Planet generation (#313 step 3): one workgroup per block, each sample evaluated by the
 // generator's `fn planet(input: PlanetInput) -> f32`, the terrain's stamps applied over it (#1954),
 // and stored in voxels of the block's level.
-// Then `material_main` gives each sample its layers from `fn planet_material` (#1951).
+// The layers `fn planet_material` gives the ground are laid on its meshes by paint.wgsl.
 //
 // Concatenation order (built by `GeneratePass::new`):
 //   PLANET_INPUT_WGSL (the struct the generator reads)
 // + generator fragment (defines `fn planet`)
-// + this file
+// + this file, + paint.wgsl
 // after the atlas sizes `TILES_X`, `TILES_Y` and `TILE_DIM` as consts. Not overrides: naga's override
 // pass drops a generator's composed call argument out of scope ("Function 'planet' is invalid").
 
@@ -61,9 +61,6 @@ struct Stamp {
 
 @group(0) @binding(0) var<storage, read> jobs: array<Job>;
 @group(0) @binding(1) var atlas: texture_storage_3d<r16float, write>;
-// The material pass reads what the distance pass wrote, and writes each sample's layers (#1951).
-@group(0) @binding(2) var samples: texture_3d<f32>;
-@group(0) @binding(3) var materials: texture_storage_3d<r32uint, write>;
 @group(0) @binding(4) var<storage, read> stamps: array<Stamp>;
 // Every terrain's fields (#709): eight-word descriptors, then the texels they point into.
 @group(0) @binding(5) var<storage, read> fields: array<u32>;
@@ -72,15 +69,13 @@ struct Stamp {
 struct Slice {
     first: u32,
     count: u32,
+    // The generator that paints: it skips a job of another's (#2067).
+    generator: u32,
 }
 @group(0) @binding(6) var<storage, read> slice: Slice;
 
-// Job `w`'s sample `v` as the generator reads it.
-fn input_at(w: u32, v: vec3<u32>) -> PlanetInput {
-    return input_near(w, v, vec3<f32>(0.0));
-}
-
-// The same, `delta` metres away: through the sample's anchor, so it stays exact far out.
+// Job `w`'s sample `v`, `delta` metres away, as the generator reads it: through the sample's anchor,
+// so it stays exact far out.
 fn input_near(w: u32, v: vec3<u32>, delta: vec3<f32>) -> PlanetInput {
     let job = jobs[w];
     let base = job.index & vec3<i32>(-ANCHOR);
@@ -260,26 +255,6 @@ fn stamped(w: u32, v: vec3<u32>, delta: vec3<f32>) -> f32 {
     return d;
 }
 
-// The layers `weights` with each painting stamp's layer laid over the surface it made.
-fn stamp_paint(w: u32, v: vec3<u32>, delta: vec3<f32>, weights: array<f32, LAYERS>) -> array<f32, LAYERS> {
-    var out = weights;
-    let job = jobs[w];
-    for (var i = 0u; i < job.count; i++) {
-        let s = stamps[job.first + i];
-        if (!(s.paint > 0.0)) {
-            continue;
-        }
-        let at = abs(stamp_distance(s, stamp_local(w, v, delta, s), job.planet));
-        let edge = max(s.smooth_radius, 2.0 * job.fine);
-        let cover = (1.0 - smoothstep(0.0, edge, at)) * s.paint * s.opacity;
-        for (var l = 0u; l < LAYERS; l++) {
-            out[l] = out[l] * (1.0 - cover);
-        }
-        out[s.layer] = out[s.layer] + cover;
-    }
-    return out;
-}
-
 fn tile_corner(slot: u32) -> vec3<i32> {
     let tile = vec3<u32>(slot % TILES_X, (slot / TILES_X) % TILES_Y, slot / (TILES_X * TILES_Y));
     return vec3<i32>(tile * TILE_DIM);
@@ -306,96 +281,5 @@ fn generate_main(
         let v = voxel_of(i);
         let sdf = clamp(stamped(j, v, vec3<f32>(0.0)) / job.voxel, -BAND, BAND);
         textureStore(atlas, corner + vec3<i32>(v), vec4<f32>(sdf, 0.0, 0.0, 0.0));
-    }
-}
-
-// Samples further from the surface than this, in voxels, give no vertex its material.
-const NEAR: f32 = 2.0;
-
-// The generator's gradient `delta` from sample `v`, over the finest voxel: the slope a level shows
-// would smooth with its voxel, and the ground would change rock for grass as the camera moves.
-fn gradient(w: u32, v: vec3<u32>, delta: vec3<f32>) -> vec3<f32> {
-    let h = jobs[w].fine;
-    var out = vec3<f32>(0.0);
-    for (var axis = 0u; axis < 3u; axis++) {
-        var e = vec3<f32>(0.0);
-        e[axis] = h;
-        out[axis] = stamped(w, v, delta + e) - stamped(w, v, delta - e);
-    }
-    return out;
-}
-
-// The four heaviest of a sample's layer weights, packed as `MATERIAL_FORMAT` in atlas.rs says:
-// ids 5 bits each, then the first three weights over their sum in 4 bits each. None weighs: layer 0.
-fn strongest(weights: array<f32, LAYERS>) -> u32 {
-    var all = weights;
-    var ids = vec4<u32>(0u);
-    var top = vec4<f32>(0.0);
-    for (var l = 0u; l < LAYERS; l++) {
-        let w = all[l];
-        if (w <= top.w) {
-            continue;
-        }
-        // Insertion into a sorted four: each place takes the one above it until `w` fits.
-        top.w = top.z;
-        ids.w = ids.z;
-        if (w <= top.z) {
-            top.z = w;
-            ids.z = l;
-            continue;
-        }
-        top.z = top.y;
-        ids.z = ids.y;
-        if (w <= top.y) {
-            top.y = w;
-            ids.y = l;
-            continue;
-        }
-        top.y = top.x;
-        ids.y = ids.x;
-        top.x = w;
-        ids.x = l;
-    }
-    let sum = top.x + top.y + top.z + top.w;
-    if (sum <= 0.0) {
-        return 15u << 20u;
-    }
-    let share = vec3<u32>(round(top.xyz / sum * 15.0));
-    return ids.x | (ids.y << 5u) | (ids.z << 10u) | (ids.w << 15u)
-        | (share.x << 20u) | (share.y << 24u) | (share.z << 28u);
-}
-
-@compute @workgroup_size(256)
-fn material_main(
-    @builtin(workgroup_id) wid: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let k = wid.x + wid.y * groups.x;
-    if (k >= slice.count) {
-        return;
-    }
-    let j = slice.first + k;
-    let corner = tile_corner(jobs[j].slot);
-    for (var i = lid.x; i < TILE_DIM * TILE_DIM * TILE_DIM; i += WORKGROUP) {
-        let v = voxel_of(i);
-        var packed = 0u;
-        if (abs(textureLoad(samples, corner + vec3<i32>(v), 0).x) < NEAR) {
-            // Measured on the surface the sample stands for, not at the sample: on a coarse level
-            // that is metres off, and a height rule would paint it as a peak.
-            let toward = gradient(j, v, vec3<f32>(0.0));
-            let size = length(toward);
-            var input = input_at(j, v);
-            var delta = vec3<f32>(0.0);
-            if (size > 1e-6) {
-                let normal = toward / size;
-                let up = input.direction;
-                delta = -normal * stamped(j, v, delta);
-                input = input_near(j, v, delta);
-                input.slope = 1.0 - dot(normal, up);
-            }
-            packed = strongest(stamp_paint(j, v, delta, planet_material(input)));
-        }
-        textureStore(materials, corner + vec3<i32>(v), vec4<u32>(packed));
     }
 }

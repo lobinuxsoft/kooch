@@ -45,9 +45,14 @@ fn split_normals(@builtin(global_invocation_id) id: vec3<u32>) {
     let at = frag_coord_to_ndc(vec2<f32>(id.xy) + vec2<f32>(0.5));
     let step = 2.0 / vec2<f32>(screen.size);
     let part = compute_partial_derivatives(array<vec4<f32>, 3>(p0, p1, p2), at, step).barycentrics;
-    let smooth_normal = corner_world_normal(inst, g0) * part.x
+    var smooth_normal = corner_world_normal(inst, g0) * part.x
         + corner_world_normal(inst, g1) * part.y
         + corner_world_normal(inst, g2) * part.z;
+    // A distant terrain face is lit by its tile's (#2067), and gathers with the same.
+    let tiled = face_point(visible.y, desc, tri, part);
+    if tiled.tile != NO_TILE {
+        smooth_normal = (inst.transform * vec4<f32>(face_normal(tiled), 0.0)).xyz;
+    }
 
     var normal = toward;
     if dot(facing, facing) > 0.0 {

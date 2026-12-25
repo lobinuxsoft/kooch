@@ -32,6 +32,14 @@ fn set_slice(i: u32, first: u32, count: u32) {
     slices[i * SLICE_STRIDE + 1u] = count;
 }
 
+// The chunk for every generator, from slice `i` on.
+fn set_slices(i: u32, first: u32, count: u32) {
+    for (var k = 0u; k < min(frame.passes, MAX_PASSES); k++) {
+        set_slice(i + k, first, count);
+        slices[(i + k) * SLICE_STRIDE + 2u] = k;
+    }
+}
+
 fn listed() -> u32 {
     return min(atomicLoad(&control.listed), frame.nodes);
 }
@@ -91,7 +99,8 @@ fn seed() {
 // Undoes the generation in flight: its staged ops by the abort passes, its roots here.
 fn abort() {
     control.aborted += 1u;
-    let jobs = select(0u, job_total(), control.phase == WRITING);
+    let sized = control.phase == WRITING || control.phase == PAINTING;
+    let jobs = select(0u, job_total(), sized);
     open(A_ABORT, listed(), 64u);
     open(A_ABORT_JOBS, max(jobs, min(atomicLoad(&control.spills), SPILLS)), 64u);
     for (var p = 0u; p < frame.planets; p++) {
@@ -167,6 +176,9 @@ fn begin_main() {
     control.count_now = 0u;
     control.write_done = 0u;
     control.write_now = 0u;
+    atomicStore(&control.units, 0u);
+    control.unit_done = 0u;
+    control.detail = frame.detail;
     for (var b = 0u; b < HIST_BINS; b++) {
         atomicStore(&control.hist[b], 0u);
         atomicStore(&control.slot_hist[b], 0u);
@@ -347,13 +359,31 @@ fn write_step_main() {
         let first = min(control.write_done, total);
         n = min(total - first, frame.writes_frame);
         set_slice(SLICE_WRITE, first, n);
+        set_slices(SLICE_PAINT, first, n);
         control.write_done = first + n;
         if (first + n >= total) {
-            control.phase = COMMITTING;
+            control.phase = PAINTING;
         }
     }
     control.write_now = n;
     open(A_WRITE, n, 1u);
+}
+
+// The faces' tiles, a bounded cost a frame. The meshes land once the last is painted.
+@compute @workgroup_size(1)
+fn tile_step_main() {
+    var n = 0u;
+    if (control.phase == PAINTING) {
+        let total = min(atomicLoad(&control.units), frame.units);
+        let first = min(control.unit_done, total);
+        n = min(total - first, frame.units_frame);
+        set_slices(SLICE_TILE, first, n);
+        control.unit_done = first + n;
+        if (first + n >= total) {
+            control.phase = COMMITTING;
+        }
+    }
+    open(A_TILE, n, 1u);
 }
 
 // The generation lands whole: frees, then entries and rows, then the seams' borders.

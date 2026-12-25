@@ -5,9 +5,10 @@
 use kooch_render::meshlet::{GpuRegion, TerrainPayload};
 
 use super::buffers::Buffers;
-use super::layout::{SLICE_COUNT, SLICE_GEN, SLICE_STRIDE, SLICE_WRITE};
+use super::layout::{SLICE_COUNT, SLICE_GEN, SLICE_PAINT, SLICE_STRIDE, SLICE_TILE, SLICE_WRITE};
 use super::passes::{Pass, group};
-use crate::{BlockAtlas, GeneratePass, StampBuffer};
+use super::run::Source;
+use crate::{BlockAtlas, StampBuffer};
 
 /// What a frame binds, borrowed.
 pub(crate) struct Bound<'a> {
@@ -34,6 +35,7 @@ impl Bound<'_> {
             self.payload.indices.clone(),
             self.payload.triangles.clone(),
             self.payload.meshlets.clone(),
+            self.payload.tiles.clone(),
             self.free[0].clone(),
             self.free[1].clone(),
             self.templates.clone(),
@@ -81,6 +83,8 @@ impl Bound<'_> {
             33 => &b.free_ids,
             34 => &self.free[0],
             35 => &self.free[1],
+            36 => &b.paint_jobs,
+            37 => &b.units,
             _ => return None,
         };
         Some(buffer.as_entire_binding())
@@ -113,13 +117,31 @@ impl Bound<'_> {
             3 => self.payload.indices.as_entire_binding(),
             4 => self.payload.triangles.as_entire_binding(),
             5 => self.payload.meshlets.as_entire_binding(),
-            6 => wgpu::BindingResource::TextureView(self.atlas.material_view()),
+            6 => self.payload.tiles.as_entire_binding(),
             7 => self.buffers.scratch.as_entire_binding(),
             crate::dmc::BINDING => self.table.as_entire_binding(),
             10 => self.slice(SLICE_WRITE),
             11 => self.buffers.job_meta.as_entire_binding(),
             _ => return None,
         })
+    }
+
+    /// What the paint passes bind, over the chunk slice `at` names.
+    fn paint(&self, binding: u32, at: u64) -> Option<wgpu::BindingResource<'_>> {
+        let b = self.buffers;
+        let buffer = match binding {
+            0 => &b.paint_jobs,
+            4 => self.stamps.buffer(),
+            5 => self.stamps.fields(),
+            6 => return Some(self.slice(at)),
+            7 => &b.write_jobs,
+            8 => &b.job_meta,
+            9 => &self.payload.vertices,
+            10 => &self.payload.tiles,
+            11 => &b.units,
+            _ => return None,
+        };
+        Some(buffer.as_entire_binding())
     }
 }
 
@@ -133,25 +155,26 @@ pub(crate) struct Groups {
     pub runtime: Vec<wgpu::BindGroup>,
     pub count: Option<wgpu::BindGroup>,
     pub write: Option<wgpu::BindGroup>,
-    pub generate: Vec<[wgpu::BindGroup; 2]>,
+    /// Per source, as its passes.
+    pub generate: Vec<wgpu::BindGroup>,
+    pub paint: Vec<[wgpu::BindGroup; 2]>,
 }
 
 impl Groups {
     /// Makes them again if anything they bind changed.
-    #[allow(clippy::too_many_arguments)]
     pub fn refresh(
         &mut self,
         device: &wgpu::Device,
         bound: &Bound,
         runtime: &[Pass],
         [count, write]: [&Pass; 2],
-        generators: &[GeneratePass],
+        sources: &[Source],
     ) -> Result<(), String> {
         let key = bound.key();
         let same = self.key == key
             && self.version == bound.buffers.version
             && self.atlas == bound.atlas.capacity()
-            && self.passes == generators.len()
+            && self.passes == sources.len()
             && !self.runtime.is_empty();
         if same {
             return Ok(());
@@ -162,23 +185,26 @@ impl Groups {
             .collect::<Result<_, _>>()?;
         self.count = Some(group(device, count, |b| bound.count(b))?);
         self.write = Some(group(device, write, |b| bound.write(b))?);
-        self.generate = generators
-            .iter()
-            .enumerate()
-            .map(|(k, pass)| {
-                pass.groups(
-                    device,
-                    bound.buffers.gen_jobs.as_entire_binding(),
-                    bound.slice(SLICE_GEN + k as u64),
-                    bound.atlas,
-                    bound.stamps,
-                )
-            })
-            .collect();
+        self.generate.clear();
+        self.paint.clear();
+        for (source, k) in sources.iter().zip(0u64..) {
+            self.generate.push(source.generate.group(
+                device,
+                bound.buffers.gen_jobs.as_entire_binding(),
+                bound.slice(SLICE_GEN + k),
+                bound.atlas,
+                bound.stamps,
+            ));
+            let [vertices, tiles] = &source.paint;
+            self.paint.push([
+                group(device, vertices, |b| bound.paint(b, SLICE_PAINT + k))?,
+                group(device, tiles, |b| bound.paint(b, SLICE_TILE + k))?,
+            ]);
+        }
         self.key = key;
         self.version = bound.buffers.version;
         self.atlas = bound.atlas.capacity();
-        self.passes = generators.len();
+        self.passes = sources.len();
         Ok(())
     }
 }

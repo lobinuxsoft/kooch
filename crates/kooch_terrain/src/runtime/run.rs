@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use kooch_render::meshlet::{GpuMeshSizes, MeshInstance};
+use kooch_render::settings::TerrainTiles;
 
 use super::buffers::{Buffers, Capacity};
 use super::groups::Groups;
@@ -26,11 +27,28 @@ pub(super) const MESHES_FRAME: u32 = 256;
 /// Meshlets one mesh may hold: the cull's arena per mesh.
 pub(super) const MAX_MPM: u32 = 312;
 
+/// A distinct generator: its WGSL, what fills tiles with its distance, and what paints meshes with
+/// its layers.
+pub(crate) struct Source {
+    wgsl: String,
+    pub generate: GeneratePass,
+    pub paint: [Pass; 2],
+}
+
+impl Source {
+    fn new(device: &wgpu::Device, wgsl: &str, atlas: &BlockAtlas) -> Result<Self, String> {
+        Ok(Self {
+            generate: GeneratePass::new(device, wgsl, atlas, 1)?,
+            paint: crate::paint::passes(device, wgsl, atlas.tiles())?,
+            wgsl: wgsl.to_owned(),
+        })
+    }
+}
+
 pub(crate) struct Runtime {
     pub(super) atlas: BlockAtlas,
-    /// One generate pass per distinct generator; the first is the bare sphere and always stays.
-    sources: Vec<String>,
-    pub(super) generators: Vec<GeneratePass>,
+    /// The first is the bare sphere and always stays.
+    pub(super) sources: Vec<Source>,
     pub(super) planet_pass: Vec<u32>,
     pub(super) revision: Vec<u32>,
     pub(super) stamps: StampBuffer,
@@ -69,6 +87,8 @@ pub(crate) struct Runtime {
     pub(super) limit: u64,
     /// What the planets' LOD distance is scaled by: below 1 while memory is short (#2114).
     pub(super) lod_scale: f32,
+    /// Which faces get tiles, and how much of them a frame paints (#2067).
+    pub(super) tiles: TerrainTiles,
 }
 
 fn first(passes: Vec<Pass>) -> Result<Pass, String> {
@@ -97,7 +117,7 @@ impl Runtime {
             ));
         }
         let atlas = BlockAtlas::new(device, DEFAULT_CAPACITY);
-        let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, 1)?;
+        let bare = Source::new(device, BARE_SPHERE, &atlas)?;
         let tiles = atlas.tiles();
         let constants = [
             ("TILES_X", f64::from(tiles.x)),
@@ -143,8 +163,7 @@ impl Runtime {
         };
         Ok(Self {
             atlas,
-            sources: vec![BARE_SPHERE.to_owned()],
-            generators: vec![bare],
+            sources: vec![bare],
             planet_pass: Vec::new(),
             revision: Vec::new(),
             stamps: StampBuffer::new(device),
@@ -181,6 +200,7 @@ impl Runtime {
             cap: super::budget::CAP,
             limit: u64::MAX,
             lod_scale: 1.0,
+            tiles: TerrainTiles::default(),
         })
     }
 
@@ -200,20 +220,19 @@ impl Runtime {
         }
         self.revision[p] = self.revision[p].wrapping_add(1);
         self.abort = true;
-        let result = match self.sources.iter().position(|known| known == source) {
+        let result = match self.sources.iter().position(|known| known.wgsl == source) {
             Some(pass) => {
                 self.planet_pass[p] = pass as u32;
                 Ok(())
             }
-            None if self.generators.len() >= MAX_PASSES => {
+            None if self.sources.len() >= MAX_PASSES => {
                 self.planet_pass[p] = 0;
                 Err(format!("more than {MAX_PASSES} distinct planet generators"))
             }
-            None => match GeneratePass::new(device, source, &self.atlas, 1) {
-                Ok(pass) => {
-                    self.sources.push(source.to_owned());
-                    self.generators.push(pass);
-                    self.planet_pass[p] = (self.generators.len() - 1) as u32;
+            None => match Source::new(device, source, &self.atlas) {
+                Ok(made) => {
+                    self.sources.push(made);
+                    self.planet_pass[p] = (self.sources.len() - 1) as u32;
                     Ok(())
                 }
                 Err(why) => {
@@ -226,9 +245,17 @@ impl Runtime {
         result
     }
 
+    /// Blocks that already stand are meshed again where `tiles` asks otherwise.
+    pub fn set_tiles(&mut self, tiles: TerrainTiles) {
+        if tiles != self.tiles {
+            self.tiles = tiles;
+            self.quiet = 0;
+        }
+    }
+
     /// Drops the generators no planet uses, so editing one does not pile them up.
     fn prune(&mut self) {
-        let mut kept = vec![false; self.generators.len()];
+        let mut kept = vec![false; self.sources.len()];
         kept[0] = true;
         for &pass in &self.planet_pass {
             if let Some(keep) = kept.get_mut(pass as usize) {
@@ -241,14 +268,8 @@ impl Runtime {
             remap[old] = next;
             next += u32::from(*keep);
         }
-        let sources = std::mem::take(&mut self.sources);
-        let generators = std::mem::take(&mut self.generators);
-        for ((source, pass), keep) in sources.into_iter().zip(generators).zip(&kept) {
-            if *keep {
-                self.sources.push(source);
-                self.generators.push(pass);
-            }
-        }
+        let mut keep = kept.into_iter();
+        self.sources.retain(|_| keep.next().unwrap_or(false));
         for pass in &mut self.planet_pass {
             *pass = remap.get(*pass as usize).copied().unwrap_or(0);
         }

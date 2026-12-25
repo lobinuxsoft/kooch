@@ -1,7 +1,6 @@
 //! The block atlas: one `R16Float` 3D texture whose tiles are the pool's slots, shared by every
-//! planet, and an `R32Uint` twin of it holding each sample's material (#1951). A slot's tile never
-//! moves, so a resident block is written once: the atlas grows along Z, the last axis a slot
-//! decodes, so a bigger one keeps every tile where it was (#2073).
+//! planet. A slot's tile never moves, so a resident block is written once: the atlas grows along Z,
+//! the last axis a slot decodes, so a bigger one keeps every tile where it was (#2073).
 
 use glam::UVec3;
 
@@ -11,15 +10,9 @@ use kooch_world::voxel::POOL_TEXTURE_FORMAT;
 /// Tiles along X and Y; Z grows with the capacity.
 const TILES_ACROSS: u32 = 32;
 
-/// A sample's four strongest layers, packed: four ids of 5 bits, then three weights of 4 bits; the
-/// fourth weight is what the others leave of 1.
-pub const MATERIAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
-
 pub struct BlockAtlas {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    material: wgpu::Texture,
-    material_view: wgpu::TextureView,
     tiles: UVec3,
 }
 
@@ -28,34 +21,27 @@ impl BlockAtlas {
     pub fn new(device: &wgpu::Device, capacity: u32) -> Self {
         let tiles = tiles_for(capacity.min(max_blocks(device)));
         let size = tiles * TILE_SAMPLES;
-        let create = |label, format| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: size.z,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D3,
-                format,
-                usage: wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let texture = create("kooch_terrain::atlas", POOL_TEXTURE_FORMAT);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kooch_terrain::atlas"),
+            size: wgpu::Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: size.z,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: POOL_TEXTURE_FORMAT,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let material = create("kooch_terrain::atlas::material", MATERIAL_FORMAT);
-        let material_view = material.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             texture,
             view,
-            material,
-            material_view,
             tiles,
         }
     }
@@ -78,12 +64,8 @@ impl BlockAtlas {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("kooch_terrain::atlas::grow"),
         });
-        for (from, to) in [
-            (&self.texture, &grown.texture),
-            (&self.material, &grown.material),
-        ] {
-            encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), extent);
-        }
+        let (from, to) = (&self.texture, &grown.texture);
+        encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), extent);
         queue.submit([encoder.finish()]);
         *self = grown;
         true
@@ -94,10 +76,8 @@ impl BlockAtlas {
         max_blocks(device)
     }
 
-    /// Bytes both textures hold.
     pub fn bytes(&self) -> u64 {
         kooch_core::gpu::texture_bytes(&self.texture)
-            + kooch_core::gpu::texture_bytes(&self.material)
     }
 
     /// Bytes one slot costs.
@@ -131,14 +111,6 @@ impl BlockAtlas {
 
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
-    }
-
-    pub fn material(&self) -> &wgpu::Texture {
-        &self.material
-    }
-
-    pub fn material_view(&self) -> &wgpu::TextureView {
-        &self.material_view
     }
 }
 

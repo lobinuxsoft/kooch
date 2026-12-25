@@ -1,7 +1,7 @@
 // Entries of a generation (#2076): each listed node that needs a tile takes its slot and queues
 // its generate job in its planet's pass. Slots were reserved by the plan, so a pop only fails if
 // the reservation lied; the node then stays out and the plan retries it.
-// Appended to common.wgsl and int64.wgsl.
+// Appended to common.wgsl, int64.wgsl and block.wgsl.
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read_write> control: Control;
@@ -11,9 +11,6 @@
 @group(0) @binding(7) var<storage, read> planets: array<Planet>;
 @group(0) @binding(8) var<storage, read> levels: array<Level>;
 @group(0) @binding(16) var<storage, read_write> gen_jobs: array<GenJob>;
-
-// Grid period of the altitude anchors. Mirrors `ANCHOR` in generate.wgsl.
-const ANCHOR: i32 = 32;
 
 fn pop_slot() -> u32 {
     let top = atomicSub(&control.slot_top, 1u);
@@ -27,34 +24,6 @@ fn pop_slot() -> u32 {
         return NONE;
     }
     return s;
-}
-
-// Mirrors `Job::new` in generate.rs, with the excess exact in integers.
-fn job_of(x: u32, slot: u32) -> GenJob {
-    let tag = nodes[x].tag;
-    let p = planet_of(tag);
-    let level = level_of(tag);
-    let planet = planets[p];
-    let row = levels[p * LEVELS + level];
-    let index = nodes[x].cell * i32(BLOCK_SAMPLES) - vec3<i32>(1);
-    let base = index & vec3<i32>(-ANCHOR);
-    var excess: array<f32, 8>;
-    for (var k = 0u; k < 8u; k++) {
-        excess[k] = excess_at(base + octant(k) * ANCHOR, row.k_hi, row.k_lo, row.k_frac, row.voxel);
-    }
-    var job: GenJob;
-    job.index = index;
-    job.voxel = row.voxel;
-    job.radius = planet.radius;
-    job.slot = slot;
-    job.planet = p;
-    job.plane = select(0u, 1u, (planet.flags & P_PLANE) != 0u);
-    job.excess = excess;
-    job.fine = planet.voxel;
-    job.first = planet.stamps_first;
-    job.count = planet.stamps_count;
-    job.level = level;
-    return job;
 }
 
 @compute @workgroup_size(64)

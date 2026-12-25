@@ -47,6 +47,8 @@ impl Default for RenderSettings {
             anisotropy: default_anisotropy(),
             vsync: default_vsync(),
             window_mode: default_window_mode(),
+            terrain_tiles: default_terrain_tiles(),
+            terrain_tile_work: default_terrain_tile_work(),
             gi_enabled: false,
             gi_ray_provider: default_gi_ray_provider(),
             gi_hardware_reach: default_gi_hardware_reach(),
