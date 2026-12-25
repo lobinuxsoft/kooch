@@ -38,6 +38,7 @@ fn sphere(voxel: f64, level: u8) -> (Planets, Vec<BlockKey>) {
         radius: RADIUS,
         relief: 1.0,
         depth: 1.0,
+        core: RADIUS - 1.0,
         voxel,
         lod_distance: 32.0,
         reach: 0.0,

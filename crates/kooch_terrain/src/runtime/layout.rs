@@ -151,7 +151,8 @@ pub struct Eye {
     pub axis: [f32; 3],
     pub cos: f32,
     pub sin: f32,
-    pub _pad: [u32; 3],
+    pub core: f32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C)]

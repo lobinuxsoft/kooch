@@ -11,6 +11,8 @@ const ANSWER_WORDS: u32 = 20u;
 const BLOCK_SAMPLES: f32 = 16.0;
 const COUNT_WORDS: u32 = 39u;
 const HIST_BINS: u32 = 64u;
+// Over every priority out of view and under those in it: `priority` puts five decades between.
+const IN_VIEW: f32 = 0.015625;
 const MAX_PASSES: u32 = 8u;
 
 // `Near` sides, as `seam.rs`.
@@ -232,9 +234,10 @@ struct Eye {
     axis: vec3<f32>,
     cos: f32,
     sin: f32,
+    // Radius of the ball neither a cave nor a stamp opens.
+    core: f32,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
 }
 
 // A stamp's box, or an edit's, in planet space; only an edit names its planet.
@@ -496,9 +499,10 @@ fn hist_bin(priority: f32) -> u32 {
     return u32(clamp(b, 0, i32(HIST_BINS) - 1));
 }
 
-// The lowest priority in bin `b`.
+// The lowest priority in bin `b`; the first also holds all under it, or work out of view would
+// wait for the camera to turn (#2119).
 fn bin_floor(b: u32) -> f32 {
-    return exp2((f32(b) - 32.0) * 0.5);
+    return select(exp2((f32(b) - 32.0) * 0.5), 0.0, b == 0u);
 }
 
 // On a mesh's `first_meshlet`: its meshlets live in the terrain's own buffers, not the shared

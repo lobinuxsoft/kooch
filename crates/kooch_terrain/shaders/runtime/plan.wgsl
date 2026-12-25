@@ -401,6 +401,8 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     let was = (flags & PRESENT) != 0u && !fresh;
     let prio = rank(p, level, nodes[x].cell, error);
     let ready = prio >= control.tau;
+    // Ground bare or stale in view waits for no tier: it is a hole, whatever detail is due.
+    let urgent = prio >= min(control.tau, IN_VIEW);
     nodes[x].prio = prio;
     // A fresh present child holds the slot and the tile its parent claimed for it.
     let credit = select(0u, 1u, fresh && present);
@@ -408,10 +410,11 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     if (present) {
         let small = (planets[p].flags & P_SMALL) != 0u && nodes[x].parent == NONE;
         if (level > 0u && !small && (error > 1.0 || need)) {
-            tally(prio, 8u);
             // About half of eight children hold surface; `try_split` counts them only when it runs.
             tally_slots(prio, 3u);
             let fits = !(prio < control.sigma);
+            // A split the atlas has no room for makes no tile: tallied, it would hold the tier up.
+            tally(prio, select(0u, 8u, need || fits));
             if ((need || (ready && fits)) && try_split(x, error, held, credit)) {
                 if (was) {
                     free_slot(x);
@@ -432,14 +435,15 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
             nodes[x].op = S_PRESENT;
             if (stale) {
                 tally(prio, 1u);
+                if (!urgent) {
+                    return;
+                }
                 let slot = select(0u, 1u, (flags & TILELESS) != 0u);
-                // Out of the tier: splits a full atlas refuses still raise it, so an edited tile
-                // waited for the camera to move.
                 let denied = claim(kept(p), slot, 1u);
                 if (denied == NONE) {
                     nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u);
                     list(x);
-                } else if (ready) {
+                } else {
                     refused(error, denied);
                 }
             }
@@ -447,7 +451,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
         }
         tally(prio, 1u);
         nodes[x].op = 0u;
-        if (ready) {
+        if (urgent) {
             let denied = claim(kept(p), 1u, 1u);
             if (denied == NONE) {
                 nodes[x].op = S_PRESENT | S_ENTER | S_SLOT;
@@ -471,7 +475,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     // Absent, its answer outdated: counted on its own, as the CPU would after merging its parent.
     if (state == UNKNOWN && visible) {
         tally(prio, 1u);
-        if (ready && claim(kept(p), 1u, 1u) == NONE) {
+        if (urgent && claim(kept(p), 1u, 1u) == NONE) {
             nodes[x].op = S_PRESENT | S_ENTER | S_PROBE | S_SLOT;
             list(x);
         }

@@ -14,7 +14,7 @@ shape is a sphere or a plane, and the generator picks it: see [Flat terrain](#fl
 | `radius` | Sea level of a sphere: where the ground is with no generator |
 | `extent` | Half the side of a plane: the ground spans this far either side of the centre on X and Z. A sphere ignores it |
 | `relief` | The highest the generator may raise the ground above `radius` |
-| `depth` | The deepest a cave may reach below it; under it the core is solid |
+| `depth` | The deepest the generator may dig below it; under it the core is solid, except where a stamp digs deeper |
 | `voxel` | The finest detail the ground can have, next to the camera |
 | `lod_distance` | How far from the camera the finest voxels reach; each coarser level reaches twice as far. The levels are chosen again only when the camera crosses into another finest block (16 voxels across), or something else they depend on changes |
 | `generator` | A `terrain` shader — usually a graph — that shapes the ground. Empty is the bare sphere |
@@ -237,7 +237,8 @@ voxel.
 
 A stamp is data the generate pass reads, not code: moving one recompiles nothing, and only the
 blocks inside its old and new reach generate again, the rest of the planet as it was. A stamp
-that reaches past `relief` or `depth` adds blocks only inside its own box: the planet's band stays
+that reaches past `relief` or `depth` (a Subtract trench 50 m deep on a planet whose `depth` is 12)
+adds blocks only inside its own box: the planet's band stays
 as authored, so a wide stamp on a large planet costs its own area, not a shell around the world
 (#2055). The CPU twin applies
 the same stack, so collision and the ground raycast follow every stamp; a volume is bounded by the

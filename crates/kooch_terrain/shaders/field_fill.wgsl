@@ -73,10 +73,8 @@ fn planet_distance(p: u32, w: vec3<f32>) -> f32 {
     let row0 = levels[p * LEVELS];
     let at = rel + row0.origin_frac + vec3<f32>(row0.origin_cell) * row0.side;
     let gap = stamp_gap(p, at);
-    var outside = shell(planet, at);
-    if (outside > 0.0) {
-        outside = min(outside, gap);
-    }
+    // A stamp also digs under the shell: no bound reaches past the nearest one, either way.
+    let outside = clamp(shell(planet, at), -gap, gap);
     // Well clear of the band and of every stamp, or no tree: the bound is the answer.
     let h = held[p];
     if (min(abs(outside), gap) > row0.side * 16.0 || h.roots == NONE) {
