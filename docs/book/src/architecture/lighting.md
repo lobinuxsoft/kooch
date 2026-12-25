@@ -1731,6 +1731,11 @@ light.
 - **LUT cache.** Transmittance and multiscattering depend only on the radii and the albedo, so
   each atmosphere keeps its own and rebuilds them when those change. Per frame only the primary's
   sky-view and aerial-view run.
+- **The haze reaches the ground.** Bevy's froxels stop at a fixed depth, 12.8 km for a 40 km
+  atmosphere, and from any higher the ground lost its haze until the camera left the air and the
+  shell took over: 86 to 100 % of it missing at 20 to 40 km up (calculated). Here each ray's 32
+  slices go down to the ground when that is farther (`aerial_view_reach`), at no more cost: from
+  8 km up, 0.2 % off on average the same haze integrated in 8000 steps, and 7 % at worst.
 - **Medium per planet.** `sky_color` recolours the Rayleigh term of Bevy's Earth medium (blue
   at Earth's strength), so each atmosphere owns its medium LUTs, cached with its LUTs.
 - **Blend.** Premultiplied over, as the present blit composes: each layer writes its inscattering

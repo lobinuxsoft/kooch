@@ -11,6 +11,7 @@ pub const RESOLVE_MATERIAL_DEPTH_SHADER: &str =
 pub const SURFACE_RECONSTRUCT_SHADER: &str = concat!(
     include_str!("../../shaders/surface_reconstruct.wgsl"),
     include_str!("../../shaders/meshlet_terrain.wgsl"),
+    include_str!("../../shaders/terrain_tiles.wgsl"),
 );
 
 /// The R64 path's visibility-buffer read: the 64-bit storage binding, the frame uniforms, and

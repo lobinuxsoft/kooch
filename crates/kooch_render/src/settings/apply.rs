@@ -41,6 +41,7 @@ pub fn apply_render_settings_system(resources: &mut Resources) {
         || resources.get::<crate::quality::ShadingSettings>() != Some(&shading)
         || resources.get::<crate::quality::TemporalSettings>() != Some(&temporal)
         || resources.get::<crate::meshlet::MeshletLodSettings>() != Some(&meshlet_lod)
+        || resources.get::<TerrainTiles>() != Some(&settings.terrain())
         || resources.get::<crate::gi::GiSettings>() != Some(&settings.gi())
         || resources.get::<crate::ao::AoSettings>() != Some(&settings.ao());
     if stale {

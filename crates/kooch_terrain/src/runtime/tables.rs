@@ -217,17 +217,15 @@ fn level_row(shape: &Shape, level: u32, origin: DVec3) -> Level {
     let voxel = voxel_size(shape, level as u8);
     let side = voxel * BLOCK_SAMPLES as f64;
     let cell = (origin / side).floor();
-    let k = (shape.radius / voxel).powi(2);
-    let whole = k.floor();
-    let bits = whole.min(u64::MAX as f64) as u64;
+    let ([k_lo, k_hi], k_frac) = crate::generate::square_of(shape.radius / voxel);
     Level {
         origin_cell: cell.as_ivec3().to_array(),
         side: side as f32,
         origin_frac: (origin - cell * side).as_vec3().to_array(),
         voxel: voxel as f32,
-        k_hi: (bits >> 32) as u32,
-        k_lo: bits as u32,
-        k_frac: (k - whole) as f32,
+        k_hi,
+        k_lo,
+        k_frac,
         _pad: 0,
     }
 }

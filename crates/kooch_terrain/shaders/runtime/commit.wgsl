@@ -248,9 +248,12 @@ fn take_retry(x: u32) -> bool {
 
 fn enter(x: u32) {
     let retry = take_fresh(x);
-    var flags = (nodes[x].flags | LIVE | PRESENT) & ~(TILELESS | STALE_TILE);
+    var flags = (nodes[x].flags | LIVE | PRESENT) & ~(TILELESS | STALE_TILE | TILED);
     if (retry) {
         flags |= STALE_TILE;
+    }
+    if (level_of(nodes[x].tag) >= control.detail && (nodes[x].op & S_PLAIN) == 0u) {
+        flags |= TILED;
     }
     nodes[x].tile_rev = nodes[x].next_rev;
     var d = nodes[x].draw;

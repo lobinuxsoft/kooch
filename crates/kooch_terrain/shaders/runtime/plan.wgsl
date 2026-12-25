@@ -409,10 +409,15 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
     let held = select(credit, 1u, was && (flags & TILELESS) == 0u);
     if (present) {
         let small = (planets[p].flags & P_SMALL) != 0u && nodes[x].parent == NONE;
-        if (level > 0u && !small && (error > 1.0 || need)) {
+        let due = level > 0u && !small && (error > 1.0 || need);
+        let fits = !(prio < control.sigma);
+        // Tiles for a mesh the next plans replace would hold up the ones that stay (#2067).
+        let passing = due && (need || fits);
+        let tiled = level >= control.detail && !passing;
+        let plain = select(S_PLAIN, 0u, tiled);
+        if (due) {
             // About half of eight children hold surface; `try_split` counts them only when it runs.
             tally_slots(prio, 3u);
-            let fits = !(prio < control.sigma);
             var denied = select(R_SLOTS, R_TILES, fits);
             if (need || (ready && fits)) {
                 denied = try_split(x, error, held, credit);
@@ -429,13 +434,14 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
             }
         }
         if (fresh) {
-            nodes[x].op = S_NEW | S_PRESENT | S_ENTER | S_SLOT;
+            nodes[x].op = S_NEW | S_PRESENT | S_ENTER | S_SLOT | plain;
             list(x);
             return;
         }
         if (was) {
             let revision = planets[p].revision & 0x7fffffffu;
             let stale = (flags & (STALE_TILE | TILELESS)) != 0u
+                || (!passing && tiled != ((flags & TILED) != 0u))
                 || (nodes[x].tile_rev & 0x7fffffffu) != revision;
             nodes[x].op = S_PRESENT;
             if (stale) {
@@ -446,7 +452,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
                 let slot = select(0u, 1u, (flags & TILELESS) != 0u);
                 let denied = claim(kept(p), slot, 1u);
                 if (denied == NONE) {
-                    nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u);
+                    nodes[x].op = S_PRESENT | S_REGEN | select(0u, S_SLOT, slot == 1u) | plain;
                     list(x);
                 } else {
                     refused(error, denied);
@@ -459,7 +465,7 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
         if (urgent) {
             let denied = claim(kept(p), 1u, 1u);
             if (denied == NONE) {
-                nodes[x].op = S_PRESENT | S_ENTER | S_SLOT;
+                nodes[x].op = S_PRESENT | S_ENTER | S_SLOT | plain;
                 list(x);
                 return;
             }

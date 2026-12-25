@@ -151,6 +151,16 @@ pub struct RenderSettings {
     #[serde(default = "default_mesh_shaders")]
     #[reflect(group = "Geometry")]
     pub mesh_shaders: bool,
+    /// From what level a face of far ground is drawn three times finer than its mesh (#2067), by the
+    /// planet's `lod_distance`: its materials and its bumps stay as they were up close.
+    #[serde(default = "default_terrain_tiles")]
+    #[reflect(group = "Terrain", choices = TERRAIN_TILES_CHOICES)]
+    pub terrain_tiles: u32,
+    /// How much of that a frame prepares, in batches of 1024 points of ground. Less costs a moving
+    /// camera less; more has the far ground ready sooner.
+    #[serde(default = "default_terrain_tile_work")]
+    #[reflect(group = "Terrain", choices = TERRAIN_TILE_WORK_CHOICES)]
+    pub terrain_tile_work: u32,
     /// How far a local light may cast shadow pages from, in multiples of its OWN range. The light
     /// still SHADES past it; only its shadow stops being paid for.
     #[serde(default = "default_shadow_light_reach")]
@@ -356,6 +366,10 @@ impl RenderSettings {
         }
     }
 
+    pub fn terrain(&self) -> TerrainTiles {
+        TerrainTiles::from_asset(self.terrain_tiles, self.terrain_tile_work)
+    }
+
     /// The camera cull's LOD target, as the frame wants it.
     pub fn meshlet_lod(&self) -> crate::meshlet::MeshletLodSettings {
         crate::meshlet::MeshletLodSettings {
@@ -483,6 +497,7 @@ impl RenderSettings {
         resources.insert(shading);
         resources.insert(self.temporal());
         resources.insert(self.meshlet_lod());
+        resources.insert(self.terrain());
         resources.insert(self.gi());
         resources.insert(self.ao());
     }
@@ -519,6 +534,7 @@ mod choices;
 mod defaults;
 mod environment;
 mod gi_choices;
+mod terrain;
 
 use ao_choices::*;
 pub(crate) use apply::manifest_settings;
@@ -527,6 +543,8 @@ pub use choices::shadow_density_choices;
 use choices::*;
 use environment::*;
 use gi_choices::*;
+pub use terrain::TerrainTiles;
+use terrain::*;
 
 #[cfg(test)]
 mod tests;

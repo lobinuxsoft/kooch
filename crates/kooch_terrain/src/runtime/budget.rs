@@ -36,15 +36,15 @@ pub(super) fn affordable(cap: u64, per_block: u64) -> u32 {
     (cap / per_block.max(1)).min(u64::from(u32::MAX)) as u32
 }
 
-/// Bytes of one element per payload array as the heap counts it: vertices, meshlet vertices,
-/// triangle words, meshlets. Mirrors `VERTEX_FLOATS` and `MESHLET_WORDS` in heap.wgsl.
-pub(super) const ELEMENT_BYTES: [u64; 4] = [32, 4, 4, 112];
+/// Bytes of one element per payload array as the heap counts it: a vertex with its tile, meshlet
+/// vertices, triangle words, meshlets.
+pub(super) const ELEMENT_BYTES: [u64; 4] = [96, 4, 4, 112];
 
 /// Per payload array, the most it may hold under a binding of `limit` bytes, in the units of
 /// `GpuMeshSizes` (triangles in bytes).
 pub(super) fn ceiling(limit: u64) -> [u32; 4] {
     let room = (limit as f64 * FILL) as u64;
-    super::payload::STRIDES.map(|bytes| (room / bytes).min(u64::from(u32::MAX)) as u32)
+    super::payload::WIDEST.map(|bytes| (room / bytes).min(u64::from(u32::MAX)) as u32)
 }
 
 /// Blocks whose meshes fit `ceiling` at what the `resident` ones hold now (`live`, in elements).

@@ -12,13 +12,16 @@ pub const LEVELS: usize = 64;
 /// Generate passes, one per distinct generator.
 pub const MAX_PASSES: usize = 8;
 /// Indirect args slots, four words each.
-pub const ARGS_SLOTS: u64 = 20;
+pub const ARGS_SLOTS: u64 = 21;
 /// Chunk slices, 256 bytes apart.
-pub const SLICES: u64 = 10;
+pub const SLICES: u64 = 26;
 pub const SLICE_STRIDE: u64 = 256;
 pub const SLICE_GEN: u64 = 0;
 pub const SLICE_COUNT: u64 = 8;
 pub const SLICE_WRITE: u64 = 9;
+/// One a generator, as `SLICE_GEN`.
+pub const SLICE_PAINT: u64 = 10;
+pub const SLICE_TILE: u64 = 18;
 /// Indirect args slots the CPU dispatches from.
 pub const A_PLAN: u64 = 0;
 pub const A_TOUCH: u64 = 1;
@@ -33,6 +36,7 @@ pub const A_COMMIT: u64 = 16;
 pub const A_NEAR: u64 = 17;
 pub const A_ABORT: u64 = 18;
 pub const A_ABORT_JOBS: u64 = 19;
+pub const A_TILE: u64 = 20;
 
 /// Planet flags.
 pub const P_ALIVE: u32 = 1;
@@ -51,7 +55,7 @@ pub const IDLE: u32 = 0;
 /// Bytes of the GPU-only records the CPU only sizes.
 pub const NODE_BYTES: u64 = 160;
 pub const DRAW_BYTES: u64 = 112;
-pub const CONTROL_BYTES: u64 = 195 * 4;
+pub const CONTROL_BYTES: u64 = 198 * 4;
 pub const HEAP_WORDS: usize = 512 + 4 + 4 + 4 + 768 + 1;
 pub const JOB_META_BYTES: u64 = 16;
 /// Two words of four, then the vertex page table. Mirrors `Mesh` in common.wgsl.
@@ -91,7 +95,10 @@ pub struct Frame {
     pub edits: u32,
     pub moved: u32,
     pub frame: u32,
-    pub _pad: u32,
+    pub units: u32,
+    pub units_frame: u32,
+    pub detail: u32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C)]

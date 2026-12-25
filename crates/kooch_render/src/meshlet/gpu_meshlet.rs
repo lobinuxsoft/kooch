@@ -91,6 +91,8 @@ pub mod binding {
     pub const TERRAIN_INDICES: u32 = 5;
     pub const TERRAIN_TRIANGLES: u32 = 6;
     pub const TERRAIN_MESHLETS: u32 = 7;
+    /// Its distant faces' layers and normals (#2067). `terrain_tiles.wgsl`.
+    pub const TERRAIN_TILES: u32 = 8;
 }
 
 /// The mesh stage where the device has one (#2134). A layout naming `MESH` without the feature is
@@ -108,7 +110,7 @@ pub fn mesh_stage(device: &wgpu::Device) -> wgpu::ShaderStages {
 
 /// The layout the cull, the raster stages and the shadow pages' mesh shader all read.
 pub fn meshlet_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let entries: [wgpu::BindGroupLayoutEntry; 8] =
+    let entries: [wgpu::BindGroupLayoutEntry; 9] =
         std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
             binding: binding as u32,
             visibility: wgpu::ShaderStages::COMPUTE
@@ -128,12 +130,12 @@ pub fn meshlet_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout
     })
 }
 
-/// The group over eight buffers in binding order.
+/// The group over its buffers in binding order.
 fn geometry_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     label: &str,
-    buffers: [&wgpu::Buffer; 8],
+    buffers: [&wgpu::Buffer; 9],
 ) -> wgpu::BindGroup {
     let entries: Vec<wgpu::BindGroupEntry> = buffers
         .iter()
@@ -193,6 +195,7 @@ pub fn pool_meshlet_bind_group(
             &terrain.indices,
             &terrain.triangles,
             &terrain.meshlets,
+            &terrain.tiles,
         ],
     )
 }
@@ -208,7 +211,7 @@ pub struct PoolKeys {
     meshlet_triangles: wgpu::Buffer,
     meshlets: wgpu::Buffer,
     /// The terrain's, which its producer replaces as it grows (#2078).
-    terrain: [wgpu::Buffer; 4],
+    terrain: [wgpu::Buffer; 5],
 }
 
 impl PoolKeys {
@@ -224,6 +227,7 @@ impl PoolKeys {
                 t.indices.clone(),
                 t.triangles.clone(),
                 t.meshlets.clone(),
+                t.tiles.clone(),
             ],
         }
     }

@@ -1,4 +1,5 @@
-// 64-bit integers as (low, high) words: WGSL has none, and an anchor's |A|² needs 58 bits.
+// 64-bit integers as (low, high) words: WGSL has none, and a point's |A|² needs 58 bits. A generator
+// shares the module, so the names say 64.
 
 fn mul32(a: u32, b: u32) -> vec2<u32> {
     let a0 = a & 0xffffu;
@@ -25,7 +26,7 @@ fn sub64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
 }
 
 // A two's complement value, rounded once per word.
-fn to_f32(a: vec2<u32>) -> f32 {
+fn round64(a: vec2<u32>) -> f32 {
     let negative = (a.y >> 31u) != 0u;
     var m = a;
     if (negative) {
@@ -35,15 +36,15 @@ fn to_f32(a: vec2<u32>) -> f32 {
     return select(v, -v, negative);
 }
 
-fn square(v: i32) -> vec2<u32> {
+fn square64(v: i32) -> vec2<u32> {
     let m = u32(abs(v));
     return mul32(m, m);
 }
 
-// voxel² · (|A|² − (r / voxel)²) for an integer anchor `a`: exact until the last rounding, so two
-// tiles sharing the anchor agree bit for bit (#1933).
-fn excess_at(a: vec3<i32>, k_hi: u32, k_lo: u32, k_frac: f32, voxel: f32) -> f32 {
-    let s = add64(add64(square(a.x), square(a.y)), square(a.z));
-    let d = sub64(s, vec2<u32>(k_lo, k_hi));
-    return (to_f32(d) - k_frac) * voxel * voxel;
+// unit² · (|A|² − (r / unit)²) for an integer point `a`, `(r / unit)²` as low and high words and
+// what they leave: exact until the last rounding, so two tiles sharing the point agree bit for bit
+// (#1933).
+fn excess_at(a: vec3<i32>, square: vec2<u32>, rest: f32, unit: f32) -> f32 {
+    let s = add64(add64(square64(a.x), square64(a.y)), square64(a.z));
+    return (round64(sub64(s, square)) - rest) * unit * unit;
 }

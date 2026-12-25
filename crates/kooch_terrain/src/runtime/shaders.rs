@@ -1,7 +1,7 @@
 //! The runtime's WGSL (#2076): each module is its entry file appended to the includes it reads.
 
 const COMMON: &str = include_str!("../../shaders/runtime/common.wgsl");
-const INT64: &str = include_str!("../../shaders/runtime/int64.wgsl");
+const BLOCK: &str = include_str!("../../shaders/runtime/block.wgsl");
 const TREE: &str = include_str!("../../shaders/runtime/tree.wgsl");
 const RULES: &str = include_str!("../../shaders/runtime/rules.wgsl");
 const HEAP: &str = include_str!("../../shaders/runtime/heap.wgsl");
@@ -48,6 +48,7 @@ pub(crate) const CONTROL: Module = Module {
         "count_step_main",
         "learn_step_main",
         "write_step_main",
+        "tile_step_main",
         "commit_step_main",
     ],
 };
@@ -77,7 +78,7 @@ pub(crate) const ENTER: Module = Module {
     name: "terrain_enter",
     parts: &[
         COMMON,
-        INT64,
+        BLOCK,
         include_str!("../../shaders/runtime/enter.wgsl"),
     ],
     entries: &["enter_main"],
@@ -97,6 +98,7 @@ pub(crate) const ALLOC: Module = Module {
     name: "terrain_alloc",
     parts: &[
         COMMON,
+        BLOCK,
         HEAP,
         include_str!("../../shaders/runtime/alloc.wgsl"),
     ],

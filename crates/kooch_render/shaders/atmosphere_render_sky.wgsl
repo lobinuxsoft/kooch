@@ -74,7 +74,7 @@ fn main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return layer(inscattering * view.exposure, transmittance * (1.0 - veil));
     } else {
         let t = ndc_to_camera_dist(vec3(uv_to_ndc(in.uv), depth));
-        inscattering = sample_aerial_view_lut(in.uv, t);
+        inscattering = sample_aerial_view_lut(in.uv, t, aerial_view_reach(r, mu));
         transmittance = sample_transmittance_lut_segment(r, mu, t);
         if should_raymarch {
             let result = raymarch_atmosphere(world_pos, ray_dir_ws, t, max_samples, MIDPOINT_RATIO, false);

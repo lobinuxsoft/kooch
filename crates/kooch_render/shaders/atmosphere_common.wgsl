@@ -262,15 +262,21 @@ fn sample_sky_view_lut(r: f32, ray_dir_as: vec3<f32>) -> vec3<f32> {
 
 fn ndc_to_camera_dist(ndc: vec3<f32>) -> f32 {
     let view_pos = view.view_from_clip * vec4(ndc, 1.0);
-    let p_view = view_pos.xyz / view_pos.w;
-    let p_world = (view.world_from_view * vec4(p_view, 1.0)).xyz;
-    let p_atmo = (atmosphere.world_to_atmosphere * vec4(p_world, 1.0)).xyz;
-    let cam_atmo = (atmosphere.world_to_atmosphere * vec4(view.world_position, 1.0)).xyz;
-    return length(p_atmo - cam_atmo);
+    // Kóoch: view space sits at the camera and an atmosphere's matrix only moves, so Bevy's trip
+    // through both would only round.
+    return length(view_pos.xyz / view_pos.w);
 }
 
-fn sample_aerial_view_lut(uv: vec2<f32>, t: f32) -> vec3<f32> {
-    let t_max = settings.aerial_view_lut_max_distance;
+// Kóoch: how far the froxels along a ray reach. Bevy's depth, or down to the ground when that is
+// farther: seen from high up, the haze is all in the last kilometres. Past the limb, the horizon.
+fn aerial_view_reach(r: f32, mu: f32) -> f32 {
+    let horizon = sqrt(max((r - atmosphere.inner_radius) * (r + atmosphere.inner_radius), 0.0));
+    let ground = select(horizon, distance_to_bottom_atmosphere_boundary(r, mu), ray_intersects_ground(r, mu));
+    return max(settings.aerial_view_lut_max_distance, ground);
+}
+
+// `t_max` is the ray's `aerial_view_reach`.
+fn sample_aerial_view_lut(uv: vec2<f32>, t: f32, t_max: f32) -> vec3<f32> {
     let num_slices = f32(settings.aerial_view_lut_size.z);
     let uvw = vec3(uv, saturate(t / t_max - 0.5 / num_slices));
     let sample = textureSampleLevel(aerial_view_lut, atmosphere_lut_sampler, uvw, 0.0);

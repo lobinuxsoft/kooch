@@ -23,8 +23,9 @@ struct MeshletDescriptor {
     group_index: u32,
     children_group_index: u32,
     lod_level: u32,
-    _pad4: u32,
-    _pad5: u32,
+    // A terrain's: its first face's tile plus one, and the page its tiles carry on in (#2067).
+    tile: u32,
+    tile_page: u32,
 }
 
 // Must mirror the cull-side struct (stride 96 B) so `instances[i]` reads
@@ -61,7 +62,8 @@ struct VertexOutput {
     ddx_uv: vec2<f32>,
     ddy_uv: vec2<f32>,
     // The triangle's three uvs as stored, and where the fragment sits between them: a terrain
-    // packs layer ids there, which must not be interpolated (#1951).
+    // packs layer ids there, which must not be interpolated (#1951). A distant face gives three
+    // texels of its tile instead (#2067).
     corner_uvs: array<vec2<f32>, 3>,
     barycentrics: vec3<f32>,
     world_tangent: vec4<f32>,
@@ -220,7 +222,7 @@ fn resolve_surface(visible_slot: u32, tri_idx: u32, frag_coord: vec2<f32>) -> Ve
     let n0 = corner_world_normal(inst, g0);
     let n1 = corner_world_normal(inst, g1);
     let n2 = corner_world_normal(inst, g2);
-    let world_normal = normalize(mat3x3<f32>(n0, n1, n2) * pd.barycentrics);
+    var world_normal = normalize(mat3x3<f32>(n0, n1, n2) * pd.barycentrics);
 
     let uv0 = corner_uv(g0);
     let uv1 = corner_uv(g1);
@@ -228,6 +230,15 @@ fn resolve_surface(visible_slot: u32, tri_idx: u32, frag_coord: vec2<f32>) -> Ve
     let uv = mat3x2<f32>(uv0, uv1, uv2) * pd.barycentrics;
     let ddx_uv = mat3x2<f32>(uv0, uv1, uv2) * pd.ddx;
     let ddy_uv = mat3x2<f32>(uv0, uv1, uv2) * pd.ddy;
+
+    var corner_uvs = array<vec2<f32>, 3>(uv0, uv1, uv2);
+    var barycentrics = pd.barycentrics;
+    let face = face_point(meshlet_id, desc, tri_idx, pd.barycentrics);
+    if (face.tile != NO_TILE) {
+        world_normal = normalize((inst.transform * vec4<f32>(face_normal(face), 0.0)).xyz);
+        corner_uvs = face_layers(face);
+        barycentrics = face.shares;
+    }
 
     let world_tangent = calculate_world_tangent(
         world_normal,
@@ -243,8 +254,8 @@ fn resolve_surface(visible_slot: u32, tri_idx: u32, frag_coord: vec2<f32>) -> Ve
     out.uv = uv;
     out.ddx_uv = ddx_uv;
     out.ddy_uv = ddy_uv;
-    out.corner_uvs = array<vec2<f32>, 3>(uv0, uv1, uv2);
-    out.barycentrics = pd.barycentrics;
+    out.corner_uvs = corner_uvs;
+    out.barycentrics = barycentrics;
     out.world_tangent = world_tangent;
     out.material_id = inst.material_id;
     out.flags = inst.flags;

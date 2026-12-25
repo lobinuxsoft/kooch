@@ -4,13 +4,14 @@
 use super::groups::Groups;
 use super::layout::{
     A_ABORT, A_ABORT_JOBS, A_ALLOC, A_COMMIT, A_COUNT, A_ENTER, A_FREE, A_GEN, A_JOBS, A_NEAR,
-    A_PLAN, A_TOUCH, A_WRITE, F_EDIT, F_PLACE, F_REPUBLISH, Frame,
+    A_PLAN, A_TILE, A_TOUCH, A_WRITE, F_EDIT, F_PLACE, F_REPUBLISH, Frame,
 };
 use super::passes::Pass;
+use super::run::Source;
 use kooch_core::gpu::count::CountedCompute as _;
 
 /// Every runtime entry point, in the order `Step` names them.
-pub(crate) const STEPS: [&str; 27] = [
+pub(crate) const STEPS: [&str; 28] = [
     "settle_main",
     "mark_main",
     "census_main",
@@ -29,6 +30,7 @@ pub(crate) const STEPS: [&str; 27] = [
     "learn_step_main",
     "alloc_main",
     "write_step_main",
+    "tile_step_main",
     "commit_step_main",
     "hold_main",
     "free_main",
@@ -60,6 +62,7 @@ enum Step {
     OpenAlloc,
     Alloc,
     OpenWrite,
+    OpenTile,
     OpenCommit,
     Hold,
     Free,
@@ -103,8 +106,7 @@ pub(crate) struct Recording<'a> {
     pub groups: &'a Groups,
     pub args: &'a wgpu::Buffer,
     pub census: &'a wgpu::Buffer,
-    /// Generate and material pipelines per generator, in pass order.
-    pub generators: Vec<[&'a wgpu::ComputePipeline; 2]>,
+    pub sources: &'a [Source],
     pub count: &'a Pass,
     pub write: &'a Pass,
     pub frame: &'a Frame,
@@ -166,12 +168,10 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
     step(&mut pass, Step::Enter, Run::From(A_ENTER));
     step(&mut pass, Step::Jobs, Run::From(A_JOBS));
     step(&mut pass, Step::OpenGen, Run::Once);
-    for (k, (pipelines, groups)) in r.generators.iter().zip(&r.groups.generate).enumerate() {
-        for (pipeline, group) in pipelines.iter().zip(groups) {
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, group, &[]);
-            dispatch(&mut pass, r.args, Run::From(A_GEN + k as u64));
-        }
+    for ((source, group), k) in r.sources.iter().zip(&r.groups.generate).zip(0u64..) {
+        pass.set_pipeline(source.generate.pipeline());
+        pass.set_bind_group(0, group, &[]);
+        dispatch(&mut pass, r.args, Run::From(A_GEN + k));
     }
     step(&mut pass, Step::OpenCount, Run::Once);
     pass.set_pipeline(&r.count.pipeline);
@@ -183,6 +183,17 @@ pub(crate) fn record(encoder: &mut wgpu::CommandEncoder, r: &Recording) {
     pass.set_pipeline(&r.write.pipeline);
     pass.set_bind_group(0, write, &[]);
     dispatch(&mut pass, r.args, Run::From(A_WRITE));
+    // Each generator over the same chunk: it skips the meshes of another's planets.
+    let paint = |pass: &mut wgpu::ComputePass, what: usize, args: u64| {
+        for (source, groups) in r.sources.iter().zip(&r.groups.paint) {
+            pass.set_pipeline(&source.paint[what].pipeline);
+            pass.set_bind_group(0, &groups[what], &[]);
+            dispatch(pass, r.args, Run::From(args));
+        }
+    };
+    paint(&mut pass, 0, A_WRITE);
+    step(&mut pass, Step::OpenTile, Run::Once);
+    paint(&mut pass, 1, A_TILE);
     step(&mut pass, Step::OpenCommit, Run::Once);
     step(&mut pass, Step::Hold, Run::From(A_FREE));
     step(&mut pass, Step::Free, Run::From(A_FREE));

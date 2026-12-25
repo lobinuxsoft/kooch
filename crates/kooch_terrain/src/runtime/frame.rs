@@ -120,8 +120,16 @@ impl Runtime {
             true => self.quiet.saturating_add(1),
             false => 0,
         };
+        let tiled = self.tiles.level != u32::MAX;
         if self.quiet > LINGER {
+            // Asleep, every block is as the settings ask: with tiles off, none has one.
+            if !tiled {
+                self.payload.hold_tiles(device, false);
+            }
             return false;
+        }
+        if tiled {
+            self.payload.hold_tiles(device, true);
         }
         self.upload(device, queue);
         self.uploaded = bytes;
@@ -144,7 +152,7 @@ impl Runtime {
             rows: size.rows,
             mpm: size.meshlets_per_mesh.min(MAX_MPM),
             planets: count,
-            passes: self.generators.len() as u32,
+            passes: self.sources.len() as u32,
             max_root: self.tables.max_root,
             gen_tiles: c.gen_tiles,
             tiles_frame: TILES_FRAME,
@@ -170,7 +178,10 @@ impl Runtime {
             edits: self.tables.edits,
             moved: c.moved,
             frame: self.frame,
-            _pad: 0,
+            units: c.units(),
+            units_frame: self.tiles.work.max(1),
+            detail: self.tiles.level,
+            _pad: [0; 2],
         };
         queue.write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let bound = Bound {
@@ -189,7 +200,7 @@ impl Runtime {
             &bound,
             &self.passes,
             [count_pass, write_pass],
-            &self.generators,
+            &self.sources,
         ) {
             tracing::error!(target: "kooch_terrain", "planet runtime cannot bind: {why}");
             return false;
@@ -201,7 +212,7 @@ impl Runtime {
                 groups: &self.groups,
                 args: &self.buffers.args,
                 census: &self.buffers.census,
-                generators: self.generators.iter().map(|g| g.pipelines()).collect(),
+                sources: &self.sources,
                 count: count_pass,
                 write: write_pass,
                 frame: &frame,
@@ -338,16 +349,16 @@ impl Runtime {
                 .zip(used)
                 .zip(live)
                 .zip(ceiling)
-                .zip(payload::STRIDES);
-            for ((((room, used), live), most), stride) in arrays {
+                .zip(payload::COSTS);
+            for ((((room, used), live), most), cost) in arrays {
                 if full(used, *room) {
-                    let afford = u64::from(*room) + spare / stride;
+                    let afford = u64::from(*room) + spare / cost;
                     let afford = afford.min(u64::from(u32::MAX)) as u32;
                     let grown = room.saturating_mul(2).min(most).min(afford).max(*room);
                     // The bump never falls, so only what is held says coarser LOD would free room:
                     // by the bump alone the scale sat on its floor with the free lists half empty.
                     short |= full(live, *room) && grown < room.saturating_mul(2).min(most);
-                    spare = spare.saturating_sub(u64::from(grown - *room) * stride);
+                    spare = spare.saturating_sub(u64::from(grown - *room) * cost);
                     *room = grown;
                 }
             }

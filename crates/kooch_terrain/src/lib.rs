@@ -18,6 +18,7 @@ mod generate;
 mod ground;
 mod lod;
 mod mesh;
+mod paint;
 mod plugin;
 #[cfg(test)]
 mod pool;

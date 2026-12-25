@@ -36,6 +36,8 @@ const TILELESS: u32 = 8u;
 const ROOT: u32 = 16u;
 // Its planet let go of this tree: retired by the next commit.
 const ORPHAN: u32 = 32u;
+// Its faces have tiles (#2067).
+const TILED: u32 = 64u;
 
 // Staged ops, valid while `op & S_SEEN`.
 const S_SEEN: u32 = 1u;
@@ -55,6 +57,8 @@ const S_EMPTY: u32 = 2048u;
 const S_SLOT: u32 = 4096u;
 // Its slot went back to the stack during the plan.
 const S_FREE_SLOT: u32 = 8192u;
+// Gets no tiles: its split only waits its turn, or its level asks for none.
+const S_PLAIN: u32 = 16384u;
 // The seam pass marked it, through `need`.
 const NEED_SEAM: u32 = 4u;
 // A job of it failed: its tile is generated again.
@@ -108,6 +112,8 @@ const COMMITTING: u32 = 5u;
 // Between the plan and its jobs, and between the last count and the allocation: one frame each.
 const PREPARING: u32 = 6u;
 const LEARNING: u32 = 7u;
+// Between the last write and the commit: the faces' tiles (#2067).
+const PAINTING: u32 = 8u;
 
 // A list entry taking its node out of the tree.
 const RETIRE_BIT: u32 = 0x80000000u;
@@ -130,14 +136,19 @@ const A_COMMIT: u32 = 16u;
 const A_NEAR: u32 = 17u;
 const A_ABORT: u32 = 18u;
 const A_ABORT_JOBS: u32 = 19u;
-const ARGS_SLOTS: u32 = 20u;
+const A_TILE: u32 = 20u;
+const ARGS_SLOTS: u32 = 21u;
 
-// A chunk's {first, count}, 256 bytes apart so each pass binds its own at an aligned offset.
+// A chunk's {first, count, generator}, 256 bytes apart so each pass binds its own at an aligned
+// offset.
 const SLICE_STRIDE: u32 = 64u;
 const SLICE_GEN: u32 = 0u;
 const SLICE_COUNT: u32 = 8u;
 const SLICE_WRITE: u32 = 9u;
-const SLICES: u32 = 10u;
+// One a generator, over the same chunk: each paints the meshes of its own planets.
+const SLICE_PAINT: u32 = 10u;
+const SLICE_TILE: u32 = 18u;
+const SLICES: u32 = 26u;
 
 // Answers.
 const UNKNOWN: u32 = 0u;
@@ -280,6 +291,11 @@ struct Frame {
     edits: u32,
     moved: u32,
     frame: u32,
+    // Entries `units` holds, and how many a frame paints.
+    units: u32,
+    units_frame: u32,
+    // The first level whose faces get a tile.
+    detail: u32,
 }
 
 // Per planet, what the GPU keeps of it: its roots, and the tree it is letting go of.
@@ -341,6 +357,11 @@ struct Control {
     // Slots the planets under their floor may still take, as the plan began.
     deficit: u32,
     held: atomic<u32>,
+    // Units of tiles the generation asked for, and those painted.
+    units: atomic<u32>,
+    unit_done: u32,
+    // The first level with tiles, as the plan began.
+    detail: u32,
 }
 
 // Size classes a payload array's free ranges are kept in: 1..16 exactly, then four a doubling.
@@ -383,7 +404,7 @@ struct CountJob {
 struct JobMeta {
     node: u32,
     part: u32,
-    // Set by the write pass; 0 when its count did not hold.
+    // Its tiled faces plus one, set by the write pass; 0 when its count did not hold.
     ok: u32,
     mesh: u32,
 }
@@ -400,6 +421,8 @@ struct WriteJob {
     near: Near,
     cuts: array<u32, 16>,
     part: u32,
+    // Whether each face gets a tile.
+    detail: u32,
     pages: array<u32, PAGES>,
 }
 
@@ -411,7 +434,9 @@ struct GenJob {
     slot: u32,
     planet: u32,
     plane: u32,
-    excess: array<f32, 8>,
+    square: vec2<u32>,
+    square_rest: f32,
+    unit: f32,
     fine: f32,
     first: u32,
     count: u32,
