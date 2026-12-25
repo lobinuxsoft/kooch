@@ -27,10 +27,29 @@ struct WriteJob {
     pages: array<u32, 64>,
 }
 
-// Its layers as `strongest` packs them.
+// Four layers' ids, heaviest first, 5 bits each, and their weights.
+struct Heaviest {
+    ids: u32,
+    weights: vec4<f32>,
+}
+
+// A texel until its tile is sealed, in the 8 KB that let most units run at once: `pack_normal`'s 16
+// bits, 8 of each of the first three weights and 20 of ids.
 struct Texel {
-    layers: u32,
     normal: u32,
+    ids: u32,
+}
+
+// What a face's 16 texels say together, among the four layers its tile keeps.
+struct Face {
+    ids: u32,
+    // How much of its texels' differences is the ground's.
+    keep: f32,
+    // The variance of a texel's layers that comes of its four points being few.
+    doubt: f32,
+    // The variance of its texels around `mean`: that one and the ground's own.
+    spread: f32,
+    mean: vec4<f32>,
 }
 
 @group(0) @binding(7) var<storage, read> meshes: array<WriteJob>;
@@ -51,8 +70,15 @@ const VERTEX_FLOATS: u32 = 8u;
 const TILE_WORDS: u32 = 16u;
 // Cosine and sine of how far a tile's normal may lean from its face's: 60°, as Godot Voxel's.
 const LEAN: vec2<f32> = vec2<f32>(0.5, 0.8660254);
+// Variances two faces' means stand apart before chance is ruled out: three deviations.
+const APART: f32 = 9.0;
 
 var<workgroup> texels: array<Texel, 1024>;
+// Faces of a unit whose texels take four points each.
+const CROWD: u32 = 16u;
+var<workgroup> faces: array<Face, CROWD>;
+// The sum of each one's texels' variances, in 4096ths.
+var<workgroup> doubts: array<atomic<u32>, CROWD>;
 
 fn unit_or(v: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
     let size = length(v);
@@ -62,6 +88,13 @@ fn unit_or(v: vec3<f32>, other: vec3<f32>) -> vec3<f32> {
     return v / size;
 }
 
+// Looks a point takes on its way to the ground, before the four that measure it: a face sinks
+// voxel² / 8 radii under a round planet, too far for one step.
+fn looks_of(j: u32) -> u32 {
+    let sunk = jobs[j].voxel * jobs[j].voxel / (8.0 * jobs[j].radius * jobs[j].fine);
+    return select(u32(sunk > 0.2) + u32(sunk > 2.0), 0u, jobs[j].plane == 1u);
+}
+
 // The ground nearest a point along `n`: `step` metres of it, there, and which way it faces.
 struct Ground {
     delta: vec3<f32>,
@@ -69,17 +102,41 @@ struct Ground {
     normal: vec3<f32>,
 }
 
-// Looks at the field from the corners of a tetrahedron around `start` (Quilez): their differences
-// are its gradient, over the finest voxel at every level, and their mean how far the ground is.
+// How far along `n` the ground is from `start`, by the secant through the last two looks. One step of
+// tens of metres does not find it: the field's noise is another there.
+fn walk(j: u32, v: vec3<u32>, start: vec3<f32>, n: vec3<f32>, looks: u32) -> f32 {
+    let reach = jobs[j].voxel;
+    var at = 0.0;
+    var rate = 1.0;
+    var last = 0.0;
+    var gone = 0.0;
+    for (var i = 0u; i < looks; i++) {
+        let d = stamped(j, v, start + n * at);
+        if (abs(gone) > 1e-3) {
+            rate = clamp((d - last) / gone, 0.5, 2.0);
+        }
+        let to = clamp(at - d / rate, -reach, reach);
+        gone = to - at;
+        last = d;
+        at = to;
+    }
+    return at;
+}
+
+// Walks to the ground, then looks at the field from the corners of a tetrahedron (Quilez): their
+// differences are its gradient, over the finest voxel at every level, and their mean how far the
+// ground still is.
 fn ground_at(j: u32, v: vec3<u32>, start: vec3<f32>, n: vec3<f32>) -> Ground {
     let h = jobs[j].fine;
     let reach = jobs[j].voxel;
+    let walked = walk(j, v, start, n, looks_of(j));
+    let near = start + n * walked;
     var far = 0.0;
     var rise = vec3<f32>(0.0);
     for (var i = 0u; i < 4u; i++) {
         let corner = vec3<u32>((i + 3u) >> 1u, i >> 1u, i) & vec3<u32>(1u);
         let e = 0.5773503 * (2.0 * vec3<f32>(corner) - 1.0);
-        let d = stamped(j, v, start + e * h);
+        let d = stamped(j, v, near + e * h);
         far += 0.25 * d;
         rise += e * d;
     }
@@ -87,7 +144,7 @@ fn ground_at(j: u32, v: vec3<u32>, start: vec3<f32>, n: vec3<f32>) -> Ground {
     // says nothing of it.
     let rate = max(dot(rise, n) * 0.75 / h, 0.5);
     var out: Ground;
-    out.step = clamp(-far / rate, -reach, reach);
+    out.step = clamp(walked - far / rate, -reach, reach);
     out.delta = start + n * out.step;
     out.normal = unit_or(rise, n);
     return out;
@@ -131,9 +188,8 @@ fn past_sample(j: u32, p: vec3<f32>, v: vec3<u32>) -> vec3<f32> {
     return p - (vec3<f32>(v) - 1.0) * jobs[j].voxel;
 }
 
-// The four heaviest layers: their ids, heaviest first, 5 bits each, then `fifteenths` of their
-// weights. None weighs: layer 0.
-fn strongest(weights: array<f32, LAYERS>) -> u32 {
+// None weighs: layer 0.
+fn heaviest(weights: array<f32, LAYERS>) -> Heaviest {
     var all = weights;
     var ids = vec4<u32>(0u);
     var top = vec4<f32>(0.0);
@@ -162,25 +218,24 @@ fn strongest(weights: array<f32, LAYERS>) -> u32 {
         top.x = w;
         ids.x = l;
     }
-    return ids.x | (ids.y << 5u) | (ids.z << 10u) | (ids.w << 15u) | (fifteenths(top) << 20u);
+    return Heaviest(ids.x | (ids.y << 5u) | (ids.z << 10u) | (ids.w << 15u), whole(top));
 }
 
-// Four weights as shares in 15ths, 4 bits each for the first three; the fourth is what they leave.
-// Rounded as running sums, so they add to 15 and a layer without weight gets none.
-fn fifteenths(weights: vec4<f32>) -> u32 {
-    let sum = weights.x + weights.y + weights.z + weights.w;
+// Weights that sum to one; the first alone when none weighs.
+fn whole(weights: vec4<f32>) -> vec4<f32> {
+    let sum = dot(weights, vec4<f32>(1.0));
     if (!(sum > 0.0)) {
-        return 15u;
+        return vec4<f32>(1.0, 0.0, 0.0, 0.0);
     }
-    let upto = vec3<f32>(weights.x, weights.x + weights.y, weights.x + weights.y + weights.z);
-    let edge = min(vec3<u32>(round(upto / sum * 15.0)), vec3<u32>(15u));
-    return edge.x | ((edge.y - edge.x) << 4u) | ((edge.z - edge.y) << 8u);
+    return weights / sum;
 }
 
-// The weights `fifteenths` packed at bit 20 of `packed`.
-fn weights_of(packed: u32) -> vec4<f32> {
-    let share = vec3<f32>(vec3<u32>(packed >> 20u, packed >> 24u, packed >> 28u) & vec3<u32>(15u));
-    return vec4<f32>(share, max(15.0 - share.x - share.y - share.z, 0.0));
+// Weights that sum to one as shares in 15ths, 4 bits each for the first three; the fourth is what
+// they leave. Cut as running sums `at` 0..1 into a 15th, so they add to 15.
+fn fifteenths(w: vec4<f32>, at: f32) -> u32 {
+    let upto = vec3<f32>(w.x, w.x + w.y, w.x + w.y + w.z);
+    let edge = min(vec3<u32>(floor(upto * 15.0 + at)), vec3<u32>(15u));
+    return edge.x | ((edge.y - edge.x) << 4u) | ((edge.z - edge.y) << 8u);
 }
 
 fn pool_vec3(at: u32) -> vec3<f32> {
@@ -193,10 +248,10 @@ fn paint_vertex(j: u32, vertex: u32) {
     let n = pool_vec3(o + 3u);
     let v = sample_near(j, p);
     let ground = ground_at(j, v, past_sample(j, p, v), n);
-    let packed = strongest(layers_at(j, v, ground.delta, ground.normal));
-    // Both halves are exact in f32, and a terrain's uv is free: its ground is projected.
-    pool_vertices[o + 6u] = f32(packed & 0xfffffu);
-    pool_vertices[o + 7u] = f32(packed >> 20u);
+    let found = heaviest(layers_at(j, v, ground.delta, ground.normal));
+    // Both are exact in f32, and a terrain's uv is free: its ground is projected.
+    pool_vertices[o + 6u] = f32(found.ids);
+    pool_vertices[o + 7u] = f32(fifteenths(found.weights, 0.5));
 }
 
 // How much each corner of a face weighs at texel `t`, over the face's own two triangles. The outer
@@ -258,7 +313,7 @@ fn spot_of(s: u32, points: u32) -> vec2<f32> {
 
 // Texel `t` of face tile `tile`, whose first words name its corners' vertices. What is finer than
 // a texel shows as the mean of `points` of it.
-fn texel_at(j: u32, tile: u32, t: u32, points: u32) -> Texel {
+fn texel_at(j: u32, tile: u32, f: u32, t: u32, points: u32) -> Texel {
     let weights = texel_weights(t);
     var at = vec3<f32>(0.0);
     var lean = vec3<f32>(0.0);
@@ -273,6 +328,8 @@ fn texel_at(j: u32, tile: u32, t: u32, points: u32) -> Texel {
     let start = past_sample(j, at, v);
     let width = jobs[j].voxel / 3.0;
     var layers = array<f32, LAYERS>();
+    // The first two points less the other two, which sit across: no slope of the ground's own moves it.
+    var cross = array<f32, LAYERS>();
     var normal = vec3<f32>(0.0);
     var slope = vec2<f32>(0.0);
     for (var s = 0u; s < points; s++) {
@@ -281,6 +338,7 @@ fn texel_at(j: u32, tile: u32, t: u32, points: u32) -> Texel {
         let found = layers_at(j, v, ground.delta, ground.normal);
         for (var l = 0u; l < LAYERS; l++) {
             layers[l] += found[l];
+            cross[l] += select(-found[l], found[l], s < 2u);
         }
         normal += ground.normal;
         slope += spot * ground.step;
@@ -290,15 +348,47 @@ fn texel_at(j: u32, tile: u32, t: u32, points: u32) -> Texel {
         // the sum of the spots' squares along either axis.
         normal = n - plane * (slope / (0.3125 * width));
     }
-    return Texel(strongest(layers), pack_normal(leaning(unit_or(normal, n), n)));
+    var sum = 0.0;
+    var odd = 0.0;
+    for (var l = 0u; l < LAYERS; l++) {
+        sum += layers[l];
+        odd += cross[l] * cross[l];
+    }
+    // The variance of the mean of four.
+    let doubt = select(0.0, odd / max(sum * sum, 1e-12), points == 4u);
+    if (points == 4u) {
+        atomicAdd(&doubts[f], u32(round(min(doubt, 1.0) * 4096.0)));
+    }
+    let found = heaviest(layers);
+    let shares = pack4x8unorm(found.weights);
+    let facing = pack_normal(leaning(unit_or(normal, n), n));
+    return Texel(facing | (shares << 16u), found.ids | (((shares >> 16u) & 0xffu) << 20u));
 }
 
-// The texel's shares among the four layers its tile keeps.
-fn shares_among(packed: u32, ids: u32) -> u32 {
-    let own = weights_of(packed);
+// 0..1 from what a texel holds, so two faces cut the ones they share alike. PCG2D (Jarzynski &
+// Olano 2020).
+fn dither(t: Texel) -> f32 {
+    var h = vec2<u32>(t.normal, t.ids) * 1664525u + 1013904223u;
+    h.x += h.y * 1664525u;
+    h.y += h.x * 1664525u;
+    h ^= h >> vec2<u32>(16u);
+    h.x += h.y * 1664525u;
+    return (f32(h.x >> 16u) + 0.5) / 65536.0;
+}
+
+fn weights_of(t: Texel) -> vec4<f32> {
+    let three = vec3<f32>(vec3<u32>(t.normal >> 16u, t.normal >> 24u, t.ids >> 20u) & vec3<u32>(255u)) / 255.0;
+    return vec4<f32>(three, max(1.0 - three.x - three.y - three.z, 0.0));
+}
+
+// Weights `own` of the layers `from`, as weights of the layers `ids`, not made whole.
+fn among(own: vec4<f32>, own_ids: u32, ids: u32) -> vec4<f32> {
+    if ((own_ids & 0xfffffu) == ids) {
+        return own;
+    }
     var kept = vec4<f32>(0.0);
     for (var k = 0u; k < 4u; k++) {
-        let id = (packed >> (5u * k)) & 31u;
+        let id = (own_ids >> (5u * k)) & 31u;
         for (var m = 0u; m < 4u; m++) {
             if (((ids >> (5u * m)) & 31u) == id) {
                 kept[m] += own[k];
@@ -306,26 +396,77 @@ fn shares_among(packed: u32, ids: u32) -> u32 {
             }
         }
     }
-    return fifteenths(kept);
+    return kept;
 }
 
-// Writes `tile` from its 16 texels, `texels[first]` on: each its normal (16 bits), its shares of the
-// tile's four layers (12) and, in the first five, 4 bits of those layers' ids.
-fn seal_tile(tile: u32, first: u32) {
+fn texel_weights_among(i: u32, ids: u32) -> vec4<f32> {
+    return whole(among(weights_of(texels[i]), texels[i].ids, ids));
+}
+
+// The four layers a tile keeps: the heaviest of its 16 texels, from `first`.
+fn tile_ids(first: u32) -> u32 {
     var totals = array<f32, LAYERS>();
     for (var t = 0u; t < TILE_WORDS; t++) {
-        let packed = texels[first + t].layers;
-        let own = weights_of(packed);
+        let own = weights_of(texels[first + t]);
         for (var k = 0u; k < 4u; k++) {
-            totals[(packed >> (5u * k)) & 31u] += own[k];
+            totals[(texels[first + t].ids >> (5u * k)) & 31u] += own[k];
         }
     }
-    let ids = strongest(totals) & 0xfffffu;
+    return heaviest(totals).ids;
+}
+
+fn face_of(f: u32) -> Face {
+    var out: Face;
+    out.ids = tile_ids(f * TILE_WORDS);
+    out.doubt = f32(atomicLoad(&doubts[f])) / (4096.0 * 16.0);
+    var squares = 0.0;
     for (var t = 0u; t < TILE_WORDS; t++) {
-        let texel = texels[first + t];
+        let own = texel_weights_among(f * TILE_WORDS + t, out.ids);
+        out.mean += own / 16.0;
+        squares += dot(own, own);
+    }
+    out.spread = max(squares - 16.0 * dot(out.mean, out.mean), 0.0) / 15.0;
+    return out;
+}
+
+// Face `f` and those of the unit's `live` that only chance tells from it, taken together. Four points
+// of a texel wider than the ground's pattern are a throw of dice; a stamp's edge is not.
+fn settled(f: u32, live: u32) -> Face {
+    let face = faces[f];
+    var out = face;
+    var squares = dot(face.mean, face.mean);
+    var alike = 1.0;
+    for (var i = 0u; i < live; i++) {
+        let mean = whole(among(faces[i].mean, faces[i].ids, face.ids));
+        let apart = mean - face.mean;
+        if (i == f || dot(apart, apart) > APART * (face.doubt + faces[i].doubt) / 16.0) {
+            continue;
+        }
+        out.mean += mean;
+        out.doubt += faces[i].doubt;
+        out.spread += faces[i].spread;
+        squares += dot(mean, mean);
+        alike += 1.0;
+    }
+    let mean = out.mean / alike;
+    let between = max(squares - alike * dot(mean, mean), 0.0) / max(alike - 1.0, 1.0);
+    // Means that differ by more than chance gives them are a slope of the ground's, which the texels
+    // of each go on with.
+    let slope = 1.0 - saturate(out.doubt / (16.0 * alike) / max(between, 1e-9));
+    out.mean = mix(mean, face.mean, slope);
+    out.keep = max(sqrt(1.0 - saturate(out.doubt / max(out.spread, 1e-9))), slope);
+    return out;
+}
+
+// Writes `tile` from the 16 texels from `first`: each its normal (16 bits), its shares of the four
+// layers `ids` (12) and, in the first five, 4 bits of those. Its weights are `keep` of its own, the
+// rest `mean`.
+fn seal_tile(tile: u32, first: u32, ids: u32, keep: f32, mean: vec4<f32>) {
+    for (var t = 0u; t < TILE_WORDS; t++) {
+        let own = mix(mean, texel_weights_among(first + t, ids), keep);
+        let shares = fifteenths(whole(own), dither(texels[first + t]));
         let some = select(0u, (ids >> (4u * min(t, 4u))) & 15u, t < 5u);
-        pool_tiles[tile * TILE_WORDS + t] =
-            texel.normal | (shares_among(texel.layers, ids) << 16u) | (some << 28u);
+        pool_tiles[tile * TILE_WORDS + t] = (texels[first + t].normal & 0xffffu) | (shares << 16u) | (some << 28u);
     }
 }
 
@@ -365,20 +506,33 @@ fn tile_main(
     }
     let page = (unit >> 16u) & 63u;
     let points = 1u << ((unit >> 22u) & 7u);
-    let faces = PAGE / points;
-    let first = page * PAGE + (unit >> 25u) * faces;
+    let part = PAGE / points;
+    let first = page * PAGE + (unit >> 25u) * part;
     let tile = meshes[j].pages[page] * PAGE + first % PAGE;
     // The mesh's last faces may leave the unit short.
     let tiled = max(metas[j].z, 1u) - 1u;
-    let live = min(max(tiled, first) - first, faces);
+    let live = min(max(tiled, first) - first, part);
     let each = POINTS / points;
     for (var i = lid * each; i < min((lid + 1u) * each, live * TILE_WORDS); i++) {
-        texels[i] = texel_at(j, tile + i / TILE_WORDS, i % TILE_WORDS, points);
+        texels[i] = texel_at(j, tile + i / TILE_WORDS, i / TILE_WORDS, i % TILE_WORDS, points);
     }
-    // The corners' names, read above, give way to the texels here.
+    // The corners' names, read above, give way to the texels below.
     storageBarrier();
     workgroupBarrier();
+    if (points < 4u) {
+        if (lid < live) {
+            seal_tile(tile + lid, lid * TILE_WORDS, tile_ids(lid * TILE_WORDS), 1.0, vec4<f32>(0.0));
+        }
+        return;
+    }
     if (lid < live) {
-        seal_tile(tile + lid, lid * TILE_WORDS);
+        faces[lid] = face_of(lid);
+    }
+    workgroupBarrier();
+    if (lid < live) {
+        let face = settled(lid, live);
+        // What its texels differ by beyond chance is the ground's, and worth showing. Mixing them
+        // with a mean, not moving theirs, leaves two faces the same edge.
+        seal_tile(tile + lid, lid * TILE_WORDS, face.ids, face.keep, face.mean);
     }
 }

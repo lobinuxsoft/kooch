@@ -151,25 +151,34 @@ with the materials in it as well, and the octree is its page table: a tile is ma
 dies with it. Your material sees no difference: **Layer Weight** and the normal arrive as always.
 
 How far the ground drawn is from the generator's, on the demo Earth (`voxel` 0.51, `lod_distance`
-64), first with the layers and normals of the mesh's vertices, then with tiles:
+64): its tiles' layers against the mean of what each texel covers, taken with 64 points, and its
+normals with the mesh's vertices alone, then with tiles:
 
-| Level | From | Layers off: vertices | tiles | Normal off: vertices | tiles |
-|---|---|---|---|---|---|
-| 2 | 128 m | 3 % | 1 % | 6.6° | 2.9° |
-| 3 | 256 m | 6 % | 3 % | 8.0° | 3.8° |
-| 4 | 512 m | 11 % | 6 % | 7.4° | 3.6° |
-| 5 | 1 km | 11 % | 8 % | 5.7° | 3.5° |
-| 6 | 2 km | 12 % | 12 % | 3.4° | 3.2° |
+| Level | From | Layers off | Normal off: vertices | tiles |
+|---|---|---|---|---|
+| 2 | 128 m | 0.6 % | 6.6° | 2.9° |
+| 3 | 256 m | 1.1 % | 8.0° | 3.8° |
+| 4 | 512 m | 1.7 % | 7.4° | 3.6° |
+| 5 | 1 km | 3.6 % | 5.7° | 3.5° |
+| 6 | 2 km | 5.9 % | 3.4° | 3.2° |
+| 7 to 13 | 4 to 262 km | 5 to 6 % | | |
 
-What is left far away is finer than a texel, 11 m wide at level 6: the tile holds the mean of it, as
-a texture's mip would, within 5 % of what the ground there is made of.
+The last is the whole planet in view. Two things keep the colour the same all the way there:
+
+- **A far face runs metres off its ground**, since it cuts straight under a round planet. Each point
+  walks to the ground before it asks what is there, or a band of snow half a metre tall would claim
+  points that belong to the grass.
+- **What is finer than a texel shows as its mean**, as in a texture's mip. A texel only looks at four
+  points, which are a throw of dice once it is wider than the ground's pattern, so a face keeps the
+  differences between its texels that chance does not explain and gives up the rest. The edge of a
+  stamp or a slope of the ground's stays; the speckle that grew with every level does not.
 
 Two settings in the project's `.rendersettings`, group *Terrain*:
 
 - **`terrain_tiles`**: from which multiple of the planet's `lod_distance` faces have a tile; 2x by
   default. *Off* draws far ground as its mesh is, and gives the tiles' memory back once the ground
   settles.
-- **`terrain_tile_work`**: batches of 1024 points a frame prepares; 512 by default, 0.3 ms on a
+- **`terrain_tile_work`**: batches of 1024 points a frame prepares; 512 by default, 0.35 ms on a
   RX 9070 XT while there is any to do and nothing once the ground is still. New ground is shown whole,
   never half painted, so with less work a fast camera sees its detail arrive later.
 
