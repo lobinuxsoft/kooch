@@ -345,16 +345,16 @@ fn plan_split(x: u32, present: bool, error: f32, need: bool) {
     }
 }
 
-// A present leaf that wants to split: true when it did. `held` is the slot it holds or was
-// reserved, `credit` the tile already admitted for it; both pass to a child.
-fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
+// A present leaf that wants to split: NONE when it did, else what refused it. `held` is the slot it
+// holds or was reserved, `credit` the tile already admitted for it; both pass to a child.
+fn try_split(x: u32, error: f32, held: u32, credit: u32) -> u32 {
     var present = 0u;
     var states = 0u;
     for (var i = 0u; i < 8u; i++) {
         let s = child_state(x, i);
         if (s == UNKNOWN) {
             refused(error, R_UNKNOWN);
-            return false;
+            return R_UNKNOWN;
         }
         if (s == SURFACE) {
             present += 1u;
@@ -363,21 +363,21 @@ fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
     }
     if (blocked(x)) {
         refused(error, R_BLOCKED);
-        return false;
+        return R_BLOCKED;
     }
     let slots = present - min(present, held);
     let tiles = present - min(present, credit);
     let denied = claim(kept(planet_of(nodes[x].tag)), slots, tiles);
     if (denied != NONE) {
         refused(error, denied);
-        return false;
+        return denied;
     }
     let b = pop_brood();
     if (b == NONE) {
         unreserve(slots);
         unadmit(tiles);
         refused(error, R_BROODS);
-        return false;
+        return R_BROODS;
     }
     unreserve(held - min(held, present));
     unadmit(credit - min(credit, present));
@@ -389,7 +389,7 @@ fn try_split(x: u32, error: f32, held: u32, credit: u32) -> bool {
     for (var i = 0u; i < 8u; i++) {
         push_next(b * 8u + i);
     }
-    return true;
+    return NONE;
 }
 
 fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state: u32) {
@@ -413,9 +413,14 @@ fn plan_leaf(x: u32, present: bool, visible: bool, error: f32, need: bool, state
             // About half of eight children hold surface; `try_split` counts them only when it runs.
             tally_slots(prio, 3u);
             let fits = !(prio < control.sigma);
-            // A split the atlas has no room for makes no tile: tallied, it would hold the tier up.
-            tally(prio, select(0u, 8u, need || fits));
-            if ((need || (ready && fits)) && try_split(x, error, held, credit)) {
+            var denied = select(R_SLOTS, R_TILES, fits);
+            if (need || (ready && fits)) {
+                denied = try_split(x, error, held, credit);
+            }
+            // Only a split a generation could make holds the tier up. One that waits for a slot, an
+            // answer or a neighbour would keep it over the very work it waits for.
+            tally(prio, select(0u, 8u, denied == NONE || denied == R_TILES));
+            if (denied == NONE) {
                 if (was) {
                     free_slot(x);
                 }
