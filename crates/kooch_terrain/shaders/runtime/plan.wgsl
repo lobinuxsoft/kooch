@@ -83,7 +83,7 @@ fn admit(n: u32) -> bool {
         return true;
     }
     let before = atomicAdd(&control.tiles, n);
-    if (before + n > frame.gen_tiles) {
+    if (before + n > frame.target_tiles) {
         atomicSub(&control.tiles, n);
         return false;
     }

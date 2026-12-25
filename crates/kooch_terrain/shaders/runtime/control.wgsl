@@ -389,16 +389,21 @@ fn tile_step_main() {
 // The generation lands whole: frees, then entries and rows, then the seams' borders.
 @compute @workgroup_size(1)
 fn commit_step_main() {
+    // Every id handed out, for the quarantine's release (#2114).
+    let ids = atomicLoad(&heap.id_bump);
     if (control.phase != COMMITTING) {
+        // With no work left no commit comes, and what the last ones replaced stayed held (#2118).
+        let resting = control.phase == IDLE && listed() == 0u && ids > 0u;
         close(A_FREE);
+        if (resting) {
+            open(A_FREE, ids, 64u);
+        }
         close(A_COMMIT);
         close(A_NEAR);
         return;
     }
     let n = listed();
     let jobs = job_total();
-    // Every id handed out, for the quarantine's release (#2114).
-    let ids = atomicLoad(&heap.id_bump);
     open(A_FREE, max(max(max(n, jobs), min(atomicLoad(&control.spills), SPILLS)), ids), 64u);
     open(A_COMMIT, max(n, jobs), 64u);
     open(A_NEAR, jobs, 64u);

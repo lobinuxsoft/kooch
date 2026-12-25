@@ -315,6 +315,11 @@ blocks go where they do the most good on screen, so the planet you stand on take
 ones do not need. A planet in view keeps 64 blocks before the others compete, so a near planet cannot
 starve a visible far one. A planet too small on screen to matter gets none.
 
+When memory runs short, two things keep the ground steady. A change of detail takes no more blocks
+at a time than the free memory holds, so it fills in over more frames. If the ground still does not
+fit, every planet's LOD distance shrinks until it does and stays there; it grows back when there is
+room (#2118).
+
 A scene without any planet frees the whole terrain runtime at once. **Blocks** and **Region** in the
 Performance tab show what is in use against what is reserved.
 
