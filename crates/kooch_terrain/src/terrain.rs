@@ -152,7 +152,7 @@ impl Pipeline {
             ));
         }
         let atlas = BlockAtlas::new(device, capacity);
-        let bare = GeneratePass::new(device, BARE_SPHERE, &atlas, MESH_BATCH)?;
+        let bare = GeneratePass::new(device, None, BARE_SPHERE, atlas.tiles(), MESH_BATCH)?;
         // A generated block counts all its meshes.
         let mesh = MeshPass::new(device, &atlas, MESH_BATCH * PARTS as u32)?;
         let size = stamps_at(mesh.batch) + u64::from(QUERIES) * 8;
@@ -238,7 +238,7 @@ impl Pipeline {
                 self.planet_pass[p] = pass as u32;
                 Ok(())
             }
-            None => match GeneratePass::new(device, source, &self.atlas, MESH_BATCH) {
+            None => match GeneratePass::new(device, None, source, self.atlas.tiles(), MESH_BATCH) {
                 Ok(pass) => {
                     self.sources.push(source.to_owned());
                     self.passes.push(pass);

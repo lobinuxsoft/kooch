@@ -8,6 +8,7 @@ mod buffers;
 mod field_fill;
 mod frame;
 mod groups;
+mod kit;
 mod layout;
 #[cfg(test)]
 mod mirror;
@@ -23,4 +24,7 @@ mod tables;
 pub(crate) use audit::Audit;
 pub(crate) use field_fill::FieldFill;
 pub(crate) use frame::Inputs;
+pub(crate) use kit::Code;
+#[cfg(test)]
+pub(crate) use kit::Kit;
 pub(crate) use run::Runtime;

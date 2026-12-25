@@ -51,11 +51,18 @@ pub(crate) struct FieldFill {
 }
 
 impl FieldFill {
-    pub fn new(device: &wgpu::Device) -> Result<Self, String> {
-        let pass = compile(device, FIELD.name, &FIELD.source(), FIELD.entries, &[])?
-            .into_iter()
-            .next()
-            .ok_or("terrain_field has no field_fill_main")?;
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Result<Self, String> {
+        let pass = compile(
+            device,
+            cache,
+            FIELD.name,
+            &FIELD.source(),
+            FIELD.entries,
+            &[],
+        )?
+        .into_iter()
+        .next()
+        .ok_or("terrain_field has no field_fill_main")?;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("terrain_field_atlas"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -75,6 +82,12 @@ impl FieldFill {
             windows: [None; FIELD_CASCADES],
             cursor: 0,
         })
+    }
+
+    /// Fills every window over: the field is a new one and holds nothing.
+    pub fn restart(&mut self) {
+        self.windows = [None; FIELD_CASCADES];
+        self.cursor = 0;
     }
 
     /// Refills what the camera at absolute `eye` brought into each window, plus one refresh slice,

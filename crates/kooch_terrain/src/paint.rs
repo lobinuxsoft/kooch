@@ -17,12 +17,13 @@ pub(crate) fn source(generator: &str, tiles: UVec3) -> String {
 /// What paints with `generator`: the vertices, then the tiles.
 pub(crate) fn passes(
     device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
     generator: &str,
     tiles: UVec3,
 ) -> Result<[Pass; 2], String> {
     let source = source(generator, tiles);
     let entries = &["paint_main", "tile_main"];
-    compile(device, "terrain_paint", &source, entries, &[])?
+    compile(device, cache, "terrain_paint", &source, entries, &[])?
         .try_into()
         .map_err(|_| "the paint passes compiled short".to_owned())
 }

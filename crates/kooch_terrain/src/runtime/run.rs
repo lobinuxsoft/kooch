@@ -3,20 +3,19 @@
 
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, UVec3};
 use kooch_render::meshlet::{GpuMeshSizes, MeshInstance};
 use kooch_render::settings::TerrainTiles;
 
 use super::buffers::{Buffers, Capacity};
 use super::groups::Groups;
+use super::kit::Kit;
 use super::layout::{MAX_PASSES, RuntimeStats};
-use super::passes::{Pass, compile};
-use super::record::sorted;
+use super::passes::Pass;
 use super::ring::Ring;
-use super::shaders::MODULES;
 use super::tables::Tables;
 use crate::stamp::GpuStamp;
-use crate::{BARE_SPHERE, BlockAtlas, DEFAULT_CAPACITY, Field, GeneratePass, StampBuffer};
+use crate::{BlockAtlas, DEFAULT_CAPACITY, Field, GeneratePass, StampBuffer};
 
 /// Frames recorded after the last sign of work, so stats that arrive late still find it.
 pub(super) const LINGER: u32 = 8;
@@ -30,16 +29,21 @@ pub(super) const MAX_MPM: u32 = 312;
 /// A distinct generator: its WGSL, what fills tiles with its distance, and what paints meshes with
 /// its layers.
 pub(crate) struct Source {
-    wgsl: String,
+    pub wgsl: String,
     pub generate: GeneratePass,
     pub paint: [Pass; 2],
 }
 
 impl Source {
-    fn new(device: &wgpu::Device, wgsl: &str, atlas: &BlockAtlas) -> Result<Self, String> {
+    pub fn new(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        wgsl: &str,
+        tiles: UVec3,
+    ) -> Result<Self, String> {
         Ok(Self {
-            generate: GeneratePass::new(device, wgsl, atlas, 1)?,
-            paint: crate::paint::passes(device, wgsl, atlas.tiles())?,
+            generate: GeneratePass::new(device, cache, wgsl, tiles, 1)?,
+            paint: crate::paint::passes(device, cache, wgsl, tiles)?,
             wgsl: wgsl.to_owned(),
         })
     }
@@ -49,6 +53,9 @@ pub(crate) struct Runtime {
     pub(super) atlas: BlockAtlas,
     /// The first is the bare sphere and always stays.
     pub(super) sources: Vec<Source>,
+    /// Compiled generators no planet uses yet.
+    spare: Vec<Source>,
+    cache: Option<wgpu::PipelineCache>,
     pub(super) planet_pass: Vec<u32>,
     pub(super) revision: Vec<u32>,
     pub(super) stamps: StampBuffer,
@@ -92,13 +99,6 @@ pub(crate) struct Runtime {
     pub(super) tiles: TerrainTiles,
 }
 
-fn first(passes: Vec<Pass>) -> Result<Pass, String> {
-    passes
-        .into_iter()
-        .next()
-        .ok_or_else(|| "a mesh pass compiled empty".to_owned())
-}
-
 pub(super) fn templates_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("kooch_terrain::runtime::templates"),
@@ -109,48 +109,10 @@ pub(super) fn templates_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buf
 }
 
 impl Runtime {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
-        let shared = device.limits().max_compute_workgroup_storage_size;
-        if shared < crate::mesh::WRITE_SHARED_BYTES {
-            return Err(format!(
-                "planet meshing needs {} bytes of workgroup memory, the device gives {shared}",
-                crate::mesh::WRITE_SHARED_BYTES
-            ));
-        }
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, kit: Kit) -> Self {
+        let mut sources = kit.sources;
+        let spare = sources.split_off(sources.len().min(1));
         let atlas = BlockAtlas::new(device, DEFAULT_CAPACITY);
-        let bare = Source::new(device, BARE_SPHERE, &atlas)?;
-        let tiles = atlas.tiles();
-        let constants = [
-            ("TILES_X", f64::from(tiles.x)),
-            ("TILES_Y", f64::from(tiles.y)),
-        ];
-        let [count, write] = crate::mesh::sources();
-        let mesh = [
-            first(compile(
-                device,
-                "terrain_count",
-                &count,
-                &["count_main"],
-                &constants,
-            )?)?,
-            first(compile(
-                device,
-                "terrain_write",
-                &write,
-                &["write_main"],
-                &constants,
-            )?)?,
-        ];
-        let mut passes = Vec::new();
-        for module in MODULES {
-            passes.extend(compile(
-                device,
-                module.name,
-                &module.source(),
-                module.entries,
-                &[],
-            )?);
-        }
         let slots = atlas.capacity();
         let jobs = 4 * GEN_TILES;
         let capacity = Capacity {
@@ -162,15 +124,17 @@ impl Runtime {
             jobs,
             moved: 1024,
         };
-        Ok(Self {
+        Self {
             atlas,
-            sources: vec![bare],
+            cache: kit.cache,
+            sources,
+            spare,
             planet_pass: Vec::new(),
             revision: Vec::new(),
             stamps: StampBuffer::new(device),
-            mesh,
+            mesh: kit.mesh,
             table: crate::mesh::table(device),
-            passes: sorted(passes)?,
+            passes: kit.passes,
             buffers: Buffers::new(device, queue, capacity),
             groups: Groups::default(),
             templates: templates_buffer(device, 1),
@@ -203,7 +167,15 @@ impl Runtime {
             detail: super::budget::Detail::default(),
             batch: u32::MAX,
             tiles: TerrainTiles::default(),
-        })
+        }
+    }
+
+    /// Gives the memory back and keeps the compiled code.
+    pub fn into_kit(self) -> Kit {
+        let mut sources = self.sources;
+        sources.extend(self.spare);
+        sources.truncate(1 + MAX_PASSES);
+        Kit::of(self.cache, self.mesh, self.passes, sources)
     }
 
     /// Generates `planet` with `source` from now on; call it too when the planet's shape changes.
@@ -231,7 +203,7 @@ impl Runtime {
                 self.planet_pass[p] = 0;
                 Err(format!("more than {MAX_PASSES} distinct planet generators"))
             }
-            None => match Source::new(device, source, &self.atlas) {
+            None => match self.compiled(device, source) {
                 Ok(made) => {
                     self.sources.push(made);
                     self.planet_pass[p] = (self.sources.len() - 1) as u32;
@@ -245,6 +217,13 @@ impl Runtime {
         };
         self.prune();
         result
+    }
+
+    fn compiled(&mut self, device: &wgpu::Device, wgsl: &str) -> Result<Source, String> {
+        match self.spare.iter().position(|spare| spare.wgsl == wgsl) {
+            Some(at) => Ok(self.spare.swap_remove(at)),
+            None => Source::new(device, self.cache.as_ref(), wgsl, self.atlas.tiles()),
+        }
     }
 
     /// Blocks that already stand are meshed again where `tiles` asks otherwise.
