@@ -111,10 +111,11 @@ impl Runtime {
         .concat();
         let still =
             bytes == self.uploaded && edits.is_empty() && !self.abort && !republish && !t.placed;
+        // A tier still up holds work back: asleep, that work would wait for the camera (#2119).
         let busy = self
             .ring
             .last
-            .is_some_and(|s| s.phase != IDLE || s.listed > 0);
+            .is_some_and(|s| s.phase != IDLE || s.listed > 0 || s.tau > 0.0);
         self.quiet = match still && !busy {
             true => self.quiet.saturating_add(1),
             false => 0,
