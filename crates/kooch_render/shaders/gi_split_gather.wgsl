@@ -13,6 +13,8 @@ const POINTS_SIDE: u32 = 6u;
 const POINTS: u32 = 36u;
 // How far off a pixel's plane a point may lie, as a share of its distance to the eye.
 const POINT_GAP: f32 = 0.02;
+// Where the GI starts giving way to the sky's ambient, as a share of the last level's reach.
+const GI_FADE: f32 = 0.5;
 
 // The light of four probes with those shares, no branch on a missing one so that their reads go out
 // together.
@@ -178,7 +180,9 @@ fn split_resolve(
     if !(sum.w > 0.0) {
         sum = plain_mean(nearest, share);
     }
-    let lit = select(0.0, 1.0, sum.w > 0.0);
+    // Gone before the last level ends, or its edge is a line across the ground (#2164).
+    let end = split.tune.y * exp2(f32(SPLIT_LEVELS - 1) - split.tune.w);
+    let lit = select(0.0, 1.0 - smoothstep(end * GI_FADE, end, length(place)), sum.w > 0.0);
     let light = min(sum.rgb / max(sum.w, 1e-5), vec3<f32>(65000.0));
     textureStore(light_out, vec2<i32>(pixel), vec4<f32>(light, lit));
 }

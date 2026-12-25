@@ -388,6 +388,7 @@ impl PageRasterizer {
             // settings could reach it, so a project with no settings
             // file renders exactly as it did.
             bias: [0.0005, 0.0, 0.0, 0.0],
+            blend: 0.0,
             march: false,
             geometry: false,
             pyramid: PagePyramid::new(device, config, clipmap),

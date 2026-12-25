@@ -122,6 +122,7 @@ impl MeshletRenderStage {
         marker.set_origin(settings.origin);
         marker.set_coverage(settings.min_pixels);
         marker.set_halo(settings.halo);
+        marker.set_blend(settings.blend);
         marker.set_reach(settings.reach);
         let sun = self.light_frame.as_ref().and_then(|(_, frame)| frame.sun());
         let sun_shadow_layers = self
@@ -270,6 +271,7 @@ impl MeshletRenderStage {
         raster.set_origin(settings.origin);
         raster.set_softness(settings.softness);
         raster.set_penumbra(settings.penumbra);
+        raster.set_blend(settings.blend);
         raster.set_march(settings.march);
         raster.set_mesh(settings.mesh);
         raster.set_geometry(settings.geometry);

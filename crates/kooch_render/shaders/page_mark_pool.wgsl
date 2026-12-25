@@ -240,6 +240,8 @@ fn adopt_view(
 fn bias_view() {
     let base = rank_base();
     let word = atomicLoad(&rank_state[base + RANK_BIAS]);
+    // The one this frame marked with, before it moves: the shading works its levels out again.
+    atomicStore(&table_read[view_base() * PAGE_READ + PAGE_LOD], word >> 8u);
     var local_bias = word & 0xffu;
     var sun_bias = word >> 8u;
     let cutoff = atomicLoad(&rank_state[base + RANK_CUTOFF]);

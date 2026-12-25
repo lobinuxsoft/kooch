@@ -59,6 +59,8 @@ pub struct ShadowSettings {
     /// How far, in pages, a receiver dilates its request (#1022). See
     /// `RenderSettings::shadow_page_halo`.
     pub page_halo: f32,
+    /// The share of an octave two sun levels mix over. See `RenderSettings::shadow_level_blend`.
+    pub page_blend: f32,
     /// Projected radius in screen pixels under which a local light becomes DISTANT: one page per
     /// cube face rather than a chain (#1009). 0 = every light gets a chain. See
     /// `RenderSettings::shadow_min_pixels`.
@@ -104,6 +106,7 @@ impl Default for ShadowSettings {
             // pairs either way, so nothing is lost by measuring first.
             page_geometry: false,
             page_halo: 0.5,
+            page_blend: 0.5,
             page_min_pixels: 8,
             // 🔴 Off, because it is a behaviour change and nothing has measured what it costs yet: a
             // light out of reach stops casting, and a threshold picked from a whiteboard is how

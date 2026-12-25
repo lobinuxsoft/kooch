@@ -1661,8 +1661,18 @@ which is never in doubt.
 | `mesh_shaders` (Geometry) | also rasterises the shadow pages, cascades, spots and points with mesh shaders (on, #2134). See *Mesh shaders* in the render pipeline chapter |
 | `shadow_page_halo` | how far, in pages, a receiver dilates its request — Epic's `PageDilationOffset` (0 = off) |
 | `shadow_light_reach` | how far a local light casts pages from, in multiples of its own range (2); it still shades past it |
+| `shadow_level_blend` | how much of a sun level fades into the next, and of the last into no shadow (0.5; 0 cuts, 1 is the whole level). See *Levels hand over without a line* |
 | `shadow_clipmap_levels` | the sun clipmap's levels (17, 1–24): each one doubles the reach, for almost no memory (#2026) |
 | `shadow_clipmap_base` | level 0's width in metres (1.28): **stretches** every level, twice the base is twice the reach at half the texel density. Changing either one rebuilds the pages |
+
+**Levels hand over without a line** (#2164). A point asks for a continuous level, `sun_octave`: its
+whole part is the level, its fraction how near the next one is. Marking and shading work it out with
+the same function, so the shading reads the level that was asked for and not a finer page a neighbour
+left there, whose border would show. Over the last `shadow_level_blend` of a level the marking asks
+for the next one too and the shading mixes both. When the pool pushes the sun coarser, the marking
+leaves that step in the page table for the shading to read. A shadow's edge stepped 3.5 pixels
+between levels and now 0.4; on the desktop at 1280 × 800 it costs about 0.2 ms with the camera moving.
+Lamps and `shadow_page_march` still cut between levels.
 
 How far the sun's shadow reaches: level L covers a radius of about
 `0.62 · 2^L · base / 1.28` metres around the camera. With the defaults that is about 40 km. On an

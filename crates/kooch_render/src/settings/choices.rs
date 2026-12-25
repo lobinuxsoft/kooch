@@ -156,6 +156,10 @@ pub(super) fn default_shadow_normal_offset() -> f32 {
     0.5
 }
 
+pub(super) fn default_level_blend() -> f32 {
+    0.5
+}
+
 /// Half a page each way, so a receiver in the outer half of its page already asks for the
 /// neighbour. Epic size their dilation from a border in texels; half a page is the coarsest version
 /// of the same idea and the one whose cost is easiest to read off the panel.
@@ -305,6 +309,13 @@ pub(super) const SHADOW_NORMAL_OFFSET_RANGE: kooch_ecs::reflect::FieldRange =
     kooch_ecs::reflect::FieldRange {
         min: 0.0,
         max: 4.0,
+        step: 0.05,
+    };
+
+pub(super) const SHADOW_LEVEL_BLEND_RANGE: kooch_ecs::reflect::FieldRange =
+    kooch_ecs::reflect::FieldRange {
+        min: 0.0,
+        max: 1.0,
         step: 0.05,
     };
 

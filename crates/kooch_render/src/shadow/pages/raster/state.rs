@@ -10,7 +10,11 @@ impl PageRasterizer {
         (self.bias[2], self.bias[3]) = (spread.max(0.0), reach.max(0.0));
     }
 
-    /// Threads the compaction needs: one per entry of one view's span.
+    /// The share of an octave two sun levels mix over. The marker needs the same (#2164).
+    pub fn set_blend(&mut self, band: f32) {
+        self.blend = band.clamp(0.0, 1.0);
+    }
+
     /// Threads the compaction walks: one per entry of this view's span.
     ///
     /// 🔴 Capped by the same `slots_that_fit` the TABLE was sized with. Sized from the raw light
@@ -284,7 +288,7 @@ impl PageRasterizer {
                     // this exact buffer — one write serves both.
                     self.softness.max(1) as f32,
                 ],
-                eye: [eye.x, eye.y, eye.z, 0.0],
+                eye: [eye.x, eye.y, eye.z, self.blend],
                 sun: [d.x, d.y, d.z, 1.0],
                 // Same reason as the softness above: the shading binds
                 // this exact buffer, so one write serves both.

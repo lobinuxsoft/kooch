@@ -32,6 +32,8 @@ const PAGE_STAMP: u32 = 1u;
 /// `read` word 2: levels up to the first readable page, or `PAGE_NO_LOD` — a jump instead of up to
 /// 17 misses (Unreal's `LODOffset`). 🔴 In the receiver bound's old word: per-level bounds lost
 /// casters to climbing readers.
+/// Only the sun's pages use it, so a view's first page, a lamp's, holds the sun's pressure bias:
+/// marking leaves it there and the shading works out the same levels (#2164).
 const PAGE_LOD: u32 = 2u;
 
 /// `work` word 0: the frame that requested the page.
@@ -270,6 +272,28 @@ fn sun_level(reach: f32, base: f32, side: u32) -> u32 {
     return u32(ceil(log2(max(slack / base, 1.0))));
 }
 
+/// The sun level a point asks for, as a continuous one: containment, or the texel `wanted` in
+/// metres when that is coarser. Its floor is the level, its fraction how near the next one is.
+/// Marking and shading share it, so what one blends the other has asked for (#2164).
+fn sun_octave(reach: f32, wanted: f32, base: f32, side: u32, page_texels: u32) -> f32 {
+    let density = log2(max(wanted * f32(side * page_texels) / base, 1.0));
+    return max(sun_edge(reach, base, side), density);
+}
+
+/// [`sun_octave`] by containment alone. Past the last level there is no shadow to read.
+fn sun_edge(reach: f32, base: f32, side: u32) -> f32 {
+    let slack = reach * (1.0 + 4.0 / f32(max(side, 1u)));
+    return max(log2(max(slack / base, 1e-6)) + 1.0, 0.0);
+}
+
+/// How much of the next level a point takes, `band` being the share of an octave they mix over.
+fn sun_blend(octave: f32, band: f32) -> f32 {
+    if !(band > 0.0) {
+        return 0.0;
+    }
+    return smoothstep(1.0 - min(band, 1.0), 1.0, fract(octave));
+}
+
 /// Floored modulo: WGSL's `%` follows the dividend, and half the world has negative page indices.
 fn wrap_to(v: vec2<f32>, m: f32) -> vec2<f32> {
     return v - floor(v / m) * m;
@@ -404,7 +428,7 @@ struct PageRaster {
     // x the clipmap's level-0 extent in metres, y the orthographic half
     // span, z the atlas side in texels, w the PCF box width in texels.
     world: vec4<f32>,
-    // xyz the camera, w unused.
+    // xyz the camera, w the share of an octave two sun levels mix over (#2164).
     eye: vec4<f32>,
     // xyz the sun's direction, w 1 when there is one.
     sun: vec4<f32>,

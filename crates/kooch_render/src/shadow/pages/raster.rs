@@ -257,9 +257,10 @@ pub struct PageRasterizer {
     /// The readers' `bias`: `x` the normal step per metre of camera distance (#2008), `y` the asked
     /// texel (#2128), `zw` the penumbra (#2124).
     bias: [f32; 4],
-    /// Whether the shading marches the atlas instead of sampling one
-    /// texel through a PCF box (#1017). Carried to the shader in the
-    /// raster uniform's spare word, which the shading binds anyway.
+    /// The share of an octave two sun levels mix over, in `eye.w` (#2164).
+    blend: f32,
+    /// Whether the shading marches the atlas instead of sampling one texel through a PCF box
+    /// (#1017). In the raster uniform's spare word, which the shading binds anyway.
     march: bool,
     /// Whether the expansion runs from the GEOMETRY — one thread per surviving meshlet, descending
     /// the page pyramid to the pages it lands in — instead of pairing every listed page against
@@ -424,9 +425,8 @@ impl PageRasterizer {
         self.softness = texels.max(1);
     }
 
-    /// The readers' shadow bias, from the settings. Takes effect at the next `write_uniform`, the
-    /// way the softness does. Which direction the expansion runs: pages against survivors, or one
-    /// survivor down the pyramid to its pages.
+    /// Which direction the expansion runs: pages against survivors, or one survivor down the
+    /// pyramid to its pages.
     pub fn set_geometry(&mut self, on: bool) {
         self.geometry = on;
     }
