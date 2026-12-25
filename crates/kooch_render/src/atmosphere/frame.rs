@@ -1,7 +1,7 @@
 //! The frame's atmospheres, gathered from the world: the `AtmosphereVolume` around the camera, the
 //! others as shells, and the active directional lights.
 
-use glam::{DMat4, DVec3, Mat4, Vec3};
+use glam::{DMat4, DVec3, DVec4, Mat4, Vec3};
 use kooch_core::resource::Resources;
 use kooch_ecs::query::Query;
 use kooch_ecs::{AtmosphereVolume, DirectionalLight, Entity, EntityAllocator, GlobalTransform};
@@ -109,12 +109,9 @@ pub fn atmosphere_frame(
 }
 
 /// Bevy splits the camera into view and projection; only the product reaches the meshlet path.
-/// A view space with the camera at its origin and world axes satisfies every read Bevy makes,
-/// and is inverted in f64 so planet-scale positions keep their precision.
+/// A view space with the camera at its origin and world axes satisfies every read Bevy makes.
 fn view_uniform(view_proj: Mat4, camera: Vec3, exposure: f32) -> ViewUniform {
-    let camera_d = DVec3::from(camera);
-    let world_from_clip = view_proj.as_dmat4().inverse();
-    let view_from_clip = DMat4::from_translation(-camera_d) * world_from_clip;
+    let view_from_clip = clip_from_eye(view_proj, camera).inverse();
     ViewUniform {
         world_from_view: Mat4::from_translation(camera).to_cols_array_2d(),
         view_from_clip: view_from_clip.as_mat4().to_cols_array_2d(),
@@ -124,6 +121,19 @@ fn view_uniform(view_proj: Mat4, camera: Vec3, exposure: f32) -> ViewUniform {
         display_exposure: exposure,
         _pad: [0.0; 3],
     }
+}
+
+/// `view_proj` for positions taken from the camera. Its f32 translation is metres off when the camera
+/// is thousands of kilometres from the origin, as while the origin catches up with a fast one, and
+/// a ray is read 10 cm away, at the near plane: only the projection's own terms are kept.
+fn clip_from_eye(view_proj: Mat4, camera: Vec3) -> DMat4 {
+    let mut clip = view_proj.as_dmat4();
+    let eye = clip * camera.as_dvec3().extend(1.0);
+    // An orthographic `w` ignores the position; a perspective one is zero at the eye.
+    let flat = clip.row(3).truncate() == DVec3::ZERO;
+    let w = if flat { clip.w_axis.w } else { 0.0 };
+    clip.w_axis = DVec4::new(0.0, 0.0, eye.z, w);
+    clip
 }
 
 /// The uv rect a sphere covers, from its bounding box's corners; the whole screen when any corner
