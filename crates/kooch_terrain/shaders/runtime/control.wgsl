@@ -134,6 +134,10 @@ fn begin_main() {
     control.moved_over = 0u;
     close(A_ABORT);
     close(A_ABORT_JOBS);
+    // The last tally knew nothing of an edit: what it left bare in view goes before the rest.
+    if ((frame.flags & F_EDIT) != 0u) {
+        control.tau = max(control.tau, IN_VIEW);
+    }
     if (control.phase != IDLE && (frame.flags & F_ABORT) != 0u) {
         abort();
         return;

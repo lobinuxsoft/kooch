@@ -245,7 +245,7 @@ fn view_cell(shape: &Shape, level: u32, eye: DVec3) -> ViewCell {
 
 /// Mirrors `beyond_horizon`'s horizon in lod/shell.rs; negative where the core hides nothing.
 fn eye_row(shape: &Shape, eye: DVec3, cone: crate::Cone) -> Eye {
-    let core = shape.radius - shape.depth;
+    let core = shape.core;
     let rise = eye.length_squared() - core * core;
     let top = outer(shape);
     let horizon = match core > 0.0 && rise > 0.0 && shape.base == Base::Sphere {
@@ -258,6 +258,7 @@ fn eye_row(shape: &Shape, eye: DVec3, cone: crate::Cone) -> Eye {
         axis: cone.axis.as_vec3().to_array(),
         cos: cone.cos as f32,
         sin: cone.sin as f32,
-        _pad: [0; 3],
+        core: core as f32,
+        _pad: [0; 2],
     }
 }

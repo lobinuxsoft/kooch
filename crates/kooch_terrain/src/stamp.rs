@@ -5,6 +5,7 @@
 //! blocks inside its old and new bounds generate again. Godot Voxel's `VoxelModifier` is the model.
 
 mod buffer;
+mod solid;
 #[cfg(test)]
 mod tests;
 
@@ -400,17 +401,6 @@ pub(crate) fn reaches(stamps: &[Stamp], base: Base) -> impl Iterator<Item = (DVe
         .iter()
         .filter(|stamp| stamp.enabled)
         .map(move |stamp| reach(stamp, base))
-}
-
-impl Shape {
-    /// With `reach` covering every stamp. Relief and depth stay as authored: grown, they would
-    /// put a wide stamp's height around the whole planet (#2055).
-    pub(crate) fn hold(mut self, stamps: &[Stamp]) -> Self {
-        for (min, max) in reaches(stamps, self.base) {
-            self.reach = self.reach.max(min.abs().max(max.abs()).length());
-        }
-        self
-    }
 }
 
 /// Where `stamp` stands in the terrain's space: its centre, and its axes as columns — x and z along

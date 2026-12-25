@@ -14,6 +14,7 @@ fn earth() -> Shape {
         radius: EARTH,
         relief: 9_000.0,
         depth: 2_000.0,
+        core: EARTH - 2_000.0,
         voxel: 0.5,
         lod_distance: 32.0,
         reach: 0.0,

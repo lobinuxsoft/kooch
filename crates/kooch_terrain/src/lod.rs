@@ -60,8 +60,10 @@ pub struct Shape {
     pub extent: f64,
     /// Highest relief above the radius.
     pub relief: f64,
-    /// Deepest cave below the radius; the core under it is solid and needs no blocks.
+    /// Deepest cave the generator digs below the radius; only a stamp may go deeper.
     pub depth: f64,
+    /// Radius of the ball neither a cave nor a stamp opens: solid, so it hides what is behind it.
+    pub core: f64,
     /// Edge of a voxel at the finest level.
     pub voxel: f64,
     /// Reach of the finest level from the camera; each coarser level reaches twice as far.
@@ -495,7 +497,7 @@ impl<S: FnMut(BlockKey, DVec3, DVec3) -> Option<bool>, K: Fn(BlockKey) -> bool> 
         let center = (min + max) * 0.5;
         let grow = if kept { KEEP_SPLIT } else { 1.0 };
         let lead = if kept { HORIZON_KEEP } else { HORIZON_LEAD };
-        let core = shape.radius - shape.depth;
+        let core = shape.core;
         let reach = core - (max - min).length() * 0.5 * grow;
         let top = outer(&shape);
         let viewers = self.planets.viewers(planet);

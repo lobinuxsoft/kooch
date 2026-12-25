@@ -484,12 +484,15 @@ fn fill_planets(
 impl Shape {
     /// `planet` measured from `base`, reaching its stamps; clamped, as a zero voxel never stops splitting.
     pub fn new(planet: &Terrain, base: Base) -> Self {
+        let radius = f64::from(planet.radius.max(0.0));
+        let depth = f64::from(planet.depth.max(0.0));
         Self {
             base,
-            radius: f64::from(planet.radius.max(0.0)),
+            radius,
             extent: f64::from(planet.extent.max(0.0)),
             relief: f64::from(planet.relief.max(0.0)),
-            depth: f64::from(planet.depth.max(0.0)),
+            depth,
+            core: radius - depth,
             voxel: f64::from(planet.voxel.max(0.01)),
             lod_distance: f64::from(planet.lod_distance.max(0.0)),
             reach: 0.0,

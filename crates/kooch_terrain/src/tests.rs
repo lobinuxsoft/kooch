@@ -30,6 +30,7 @@ fn solar_system(height: f64) -> Planets {
             radius,
             relief: radius * 0.0015,
             depth: 2000.0,
+            core: radius - 2000.0,
             voxel: 0.5,
             lod_distance: 32.0,
             reach: 0.0,

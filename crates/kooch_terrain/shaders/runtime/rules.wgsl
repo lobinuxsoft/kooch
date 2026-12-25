@@ -53,11 +53,10 @@ fn hidden(p: u32, level: u32, cell: vec3<i32>, kept: bool) -> bool {
         grow = KEEP_SPLIT;
         lead = HORIZON_KEEP;
     }
-    let core = planet.radius - planet.depth;
-    let reach = core - side * sqrt(3.0) * 0.5 * grow - planet.margin;
     for (var v = 0u; v < min(planet.views, MAX_VIEWS); v++) {
         let r = from_view(p, v, level, cell);
         let eye = eyes[p * MAX_VIEWS + v];
+        let reach = eye.core - side * sqrt(3.0) * 0.5 * grow - planet.margin;
         let beyond = eye.horizon >= 0.0 && box_distance(r) > eye.horizon * lead;
         var behind = false;
         if (reach > 0.0) {
