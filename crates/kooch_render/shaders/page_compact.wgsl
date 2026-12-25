@@ -232,6 +232,9 @@ fn cs_invalidate(
         }
         if hit {
             table_read[entry * PAGE_READ + PAGE_STAMP] = 0u;
+            // Who voided it, for a capture: the scene's casters, then the terrain's.
+            let tail = (raster.chain.x + LAMP_CULLS) * 3u + 9u;
+            atomicAdd(&page_counts[tail + select(1u, 0u, i < count)], 1u);
             return;
         }
     }

@@ -54,6 +54,8 @@ impl PageRasterizer {
         // directional slot, a lamp past the cap — must read zero survivors, and an unwritten
         // storage buffer is not zero, it is whatever the allocator handed over.
         encoder.clear_buffer(&self.visible_counts, 0, Some(levels as u64 * 4));
+        // Before the invalidation, which counts the pages it voids.
+        encoder.clear_buffer(&self.counts, 0, None);
         let first_view = self.lamp_frame != Some(self.frame);
         if first_view {
             self.multi_view = self.frame_views > 1;
@@ -122,7 +124,6 @@ impl PageRasterizer {
         // Per view, all of it: the page list, the pair list and the dispatch arguments describe
         // THIS camera's clipmap and nothing else. The table, the pool and the atlas are the shared
         // things, and none of them is cleared here.
-        encoder.clear_buffer(&self.counts, 0, None);
         encoder.clear_buffer(&self.expand_args, 0, None);
         encoder.clear_buffer(&self.draw_args, 0, None);
         encoder.clear_buffer(&self.dirty, 0, Some(4));

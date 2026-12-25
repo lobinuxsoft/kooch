@@ -317,6 +317,24 @@ impl MeshletRenderStage {
             return;
         };
         self.page_raster_last = Some(counts);
+        // On a capture's `shadow pages`: why a frame drew what it drew (#2020).
+        if let Some(scopes) = resources.get::<kooch_core::gpu::GpuScopes>() {
+            scopes.note(
+                "shadow pages",
+                format!(
+                    "drawn={} cached={} scene={} terrain={} pairs={} tests={} top={}:{} lost={}",
+                    counts.listed,
+                    counts.cached,
+                    counts.voided[0],
+                    counts.voided[1],
+                    counts.pairs,
+                    counts.tests,
+                    counts.worst.0,
+                    counts.worst.1,
+                    counts.overflow,
+                ),
+            );
+        }
         let before = logged(&mut self.page_raster_logged, counts.view);
         let notable = before.is_none_or(|last| {
             moved(last.pages, counts.pages)
