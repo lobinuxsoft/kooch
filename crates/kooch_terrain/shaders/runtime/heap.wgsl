@@ -261,6 +261,18 @@ fn free_unit(a: u32, u: u32) {
 const QUARANTINE: u32 = 2u;
 const RETIRED: u32 = 0x80000000u;
 
+// What mesh `m` counts for in `heap.live`, which leaves out the ones in quarantine: read as need,
+// they made the budget and the LOD scale swing under a still camera (#2118).
+fn live_of(m: u32) -> vec4<u32> {
+    let held = meshes[m];
+    return vec4<u32>(
+        min(held.held.x, PAGES) * unit_size(0u),
+        held.held.y * unit_size(1u),
+        held.held.y * TRI_WORDS,
+        class_size(class_of(held.sizes.w)),
+    );
+}
+
 // `owner` is the node part that took it: an id freed and taken again by another part is not
 // the caller's to free (#2114). Push-only passes.
 fn free_mesh(m: u32, owner: u32) {
@@ -273,6 +285,10 @@ fn free_mesh(m: u32, owner: u32) {
         return;
     }
     meshes[m].held.z = RETIRED | (control.plan & ~RETIRED);
+    let live = live_of(m);
+    for (var a = 0u; a < 4u; a++) {
+        atomicSub(&heap.live[a], live[a]);
+    }
 }
 
 // Thread `m` of a push-only pass gives back mesh `m` once its quarantine is over.
@@ -284,6 +300,11 @@ fn release_due(m: u32) {
     let z = held.held.z;
     if (z < RETIRED || z == NONE || ((control.plan - z) & ~RETIRED) < QUARANTINE) {
         return;
+    }
+    // `free_mesh` took it off the count already, and giving it back does again.
+    let live = live_of(m);
+    for (var a = 0u; a < 4u; a++) {
+        atomicAdd(&heap.live[a], live[a]);
     }
     for (var i = 0u; i < min(held.held.x, PAGES); i++) {
         free_unit(0u, held.pages[i]);

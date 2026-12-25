@@ -85,8 +85,9 @@ pub(crate) struct Runtime {
     pub(super) cap: u64,
     /// A ceiling below `cap` a host imposes: the stress test squeezes the budget with it.
     pub(super) limit: u64,
-    /// What the planets' LOD distance is scaled by: below 1 while memory is short (#2114).
-    pub(super) lod_scale: f32,
+    pub(super) detail: super::budget::Detail,
+    /// Blocks one generation may make: what the payload has room for.
+    pub(super) batch: u32,
     /// Which faces get tiles, and how much of them a frame paints (#2067).
     pub(super) tiles: TerrainTiles,
 }
@@ -199,7 +200,8 @@ impl Runtime {
             vram_read: None,
             cap: super::budget::CAP,
             limit: u64::MAX,
-            lod_scale: 1.0,
+            detail: super::budget::Detail::default(),
+            batch: u32::MAX,
             tiles: TerrainTiles::default(),
         })
     }
@@ -309,7 +311,7 @@ impl Runtime {
     /// Bytes the terrain holds (atlas and payload), and the most it may hold.
     /// What the LOD distance is scaled by: 1 unless memory is short (#2114).
     pub fn lod_scale(&self) -> f32 {
-        self.lod_scale
+        self.detail.scale
     }
 
     pub fn memory(&self) -> [u64; 2] {

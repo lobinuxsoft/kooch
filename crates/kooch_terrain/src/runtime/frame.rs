@@ -75,7 +75,7 @@ impl Runtime {
             passes: &self.planet_pass,
             stamps: &stamps,
             edits: &edits,
-            lod_scale: self.lod_scale,
+            lod_scale: self.detail.scale,
         });
         let c = self.buffers.capacity;
         meshes.ask_region(Some(RegionAsk {
@@ -158,7 +158,8 @@ impl Runtime {
             tiles_frame: TILES_FRAME,
             counts_frame: MESHES_FRAME,
             writes_frame: MESHES_FRAME,
-            target_tiles: c.gen_tiles,
+            // Not `gen_tiles`, the stride of a job list a generation in flight reads.
+            target_tiles: c.gen_tiles.min(self.batch),
             flags,
             jobs: c.jobs,
             sizes: [
@@ -282,7 +283,6 @@ impl Runtime {
         if let Some(s) = self.ring.last.filter(|s| s.frame > self.grew) {
             let slots = s.slots.saturating_sub(s.free_slots);
             let live = [s.live[0], s.live[1], s.live[2].saturating_mul(4), s.live[3]];
-            self.budget = budget::blocks(slots, live, ceiling, u32::MAX);
             // A block costs its slot and its payload, doubled for the room its arrays grow into.
             let payload: u64 = s
                 .live
@@ -291,7 +291,13 @@ impl Runtime {
                 .map(|(&n, bytes)| u64::from(n) * bytes)
                 .sum();
             let per_block = self.atlas.slot_bytes() + 2 * payload / u64::from(slots.max(1));
-            self.budget = self.budget.min(budget::affordable(self.cap, per_block));
+            // In flight a block holds what it shows and what replaces it: read then, the budget fell
+            // and took back blocks the next plan split again, for ever (#2118).
+            let landed = s.phase == IDLE;
+            if landed {
+                self.budget = budget::blocks(slots, live, ceiling, u32::MAX)
+                    .min(budget::affordable(self.cap, per_block));
+            }
             // Only while the atlas, not the pool's bytes, is what stops the ground.
             let bound = self.budget > c.slots;
             // Only a slot refusal is cured by more slots. `worst` also rises on tile, unknown and
@@ -301,8 +307,9 @@ impl Runtime {
             let starved = room > self.room_refused || s.sigma > 0.0;
             self.room_refused = room;
             let step = 1024 * self.atlas.slot_bytes();
-            // The slot tier gives a full atlas's slots to what ranks highest; only the payload is short.
-            let mut short = false;
+            // The fullest array, of what it may still grow to. Slots do not count: their tier gives
+            // a full atlas to what ranks highest.
+            let mut share = 0f32;
             if bound && starved && spare >= step && u64::from(slots) * 8 > u64::from(c.slots) * 7 {
                 let more = self.atlas.capacity() + 1024;
                 if self.atlas.grow(device, queue, more) {
@@ -351,20 +358,24 @@ impl Runtime {
                 .zip(ceiling)
                 .zip(payload::COSTS);
             for ((((room, used), live), most), cost) in arrays {
+                let afford = u64::from(*room) + spare / cost;
+                let afford = afford.min(u64::from(u32::MAX)) as u32;
+                let reach = most.min(afford).max(*room);
+                // What is held, not the bump: the bump never falls.
+                share = share.max(live as f32 / reach.max(1) as f32);
                 if full(used, *room) {
-                    let afford = u64::from(*room) + spare / cost;
-                    let afford = afford.min(u64::from(u32::MAX)) as u32;
-                    let grown = room.saturating_mul(2).min(most).min(afford).max(*room);
-                    // The bump never falls, so only what is held says coarser LOD would free room:
-                    // by the bump alone the scale sat on its floor with the free lists half empty.
-                    short |= full(live, *room) && grown < room.saturating_mul(2).min(most);
+                    let grown = room.saturating_mul(2).min(reach).max(*room);
                     spare = spare.saturating_sub(u64::from(grown - *room) * cost);
                     *room = grown;
                 }
             }
             self.mpm = self.mpm.max(s.largest.min(MAX_MPM));
             let free = c.slots.min(self.budget).saturating_sub(slots);
-            self.lod_scale = budget::rescale(self.lod_scale, short, free, c.slots);
+            let finer = u64::from(free) * 8 > u64::from(c.slots);
+            if landed {
+                self.detail.settle(&s, self.frame, share, finer);
+                self.batch = budget::batch(slots, share);
+            }
         }
         want.meshes = want.meshes.max(2 * want.slots + c.jobs);
         let mut grew = self.payload.grow(device, encoder, sizes);
