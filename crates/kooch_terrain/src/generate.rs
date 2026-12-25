@@ -11,7 +11,6 @@ use kooch_core::gpu::count::CountedCompute as _;
 use std::collections::VecDeque;
 
 use bytemuck::{Pod, Zeroable};
-use glam::IVec3;
 
 use super::atlas::BlockAtlas;
 use super::lod::voxel_size;
@@ -54,6 +53,7 @@ fn bare_material() -> String {
     )
 }
 
+const INT64_WGSL: &str = include_str!("../shaders/int64.wgsl");
 const GENERATE_WGSL: &str = include_str!("../shaders/generate.wgsl");
 
 /// Whether `generator` compiles into the passes that generate and paint with it, and if not, why.
@@ -76,7 +76,7 @@ pub(crate) fn compose(generator: &str, tiles: glam::UVec3) -> String {
     format!(
         "const TILES_X: u32 = {}u;\nconst TILES_Y: u32 = {}u;\nconst TILE_DIM: u32 = {TILE_SAMPLES}u;\n\
          const LAYERS: u32 = {LAYERS}u;\n\
-         {PLANET_INPUT_WGSL}{generator}\n{material}\n{GENERATE_WGSL}",
+         {PLANET_INPUT_WGSL}{generator}\n{material}\n{INT64_WGSL}\n{GENERATE_WGSL}",
         tiles.x, tiles.y
     )
 }
@@ -105,8 +105,11 @@ pub struct Job {
     pub planet: u32,
     /// 1 for a plane, whose altitude is `y`: see [`crate::lod::Base`].
     pub plane: u32,
-    /// Per [`anchors`] of the tile, `|anchor|² − radius²`.
-    pub excess: [f32; 8],
+    /// `(radius / unit)²`: low and high words, then what they leave.
+    pub square: [u32; 2],
+    pub square_rest: f32,
+    /// The voxel [`UNIT_LEVELS`] levels below, or the finest: what altitudes are measured in.
+    pub unit: f32,
     /// The finest level's voxel, which the paint passes measure slope over at every level.
     pub fine: f32,
     /// Its terrain's range of the stamp buffer (#1954); see [`crate::StampBuffer::range`].
@@ -117,15 +120,13 @@ pub struct Job {
 }
 
 impl Job {
-    /// `key`'s block in `slot`. The f64 terms are taken here, so the GPU never subtracts radii.
+    /// `key`'s block in `slot`.
     /// The tile starts one voxel before the block's corner.
     pub fn new(key: BlockKey, slot: u32, shape: &Shape) -> Self {
         let voxel = voxel_size(shape, key.level);
         let index = key.cell * BLOCK_SAMPLES as i32 - 1;
-        let excess = anchors(index).map(|anchor| {
-            let at = anchor.as_dvec3() * voxel;
-            (at.length_squared() - shape.radius * shape.radius) as f32
-        });
+        let unit = voxel_size(shape, key.level - key.level.min(UNIT_LEVELS));
+        let (square, square_rest) = square_of(shape.radius / unit);
         Self {
             index: index.to_array(),
             voxel: voxel as f32,
@@ -133,7 +134,9 @@ impl Job {
             slot,
             planet: key.planet,
             plane: u32::from(shape.base == crate::lod::Base::Plane),
-            excess,
+            square,
+            square_rest,
+            unit: unit as f32,
             fine: shape.voxel as f32,
             stamps: [0, 0],
             level: u32::from(key.level),
@@ -141,17 +144,17 @@ impl Job {
     }
 }
 
-/// Grid period of the altitude anchors. Mirrors `ANCHOR` in `generate.wgsl`.
-const ANCHOR: i32 = 32;
+/// Levels below a tile's own whose grid its points are measured on: enough for the finest one's
+/// precision near the ground, few enough that a whole planet's index fits an `i32`. Mirrors `UNIT_LEVELS`
+/// in `generate.wgsl` and `block.wgsl`.
+const UNIT_LEVELS: u8 = 12;
 
-/// The eight anchors a tile starting at `index` meets, x fastest: the altitude of a sample is taken
-/// from the one below it on the grid, never from its tile, so two tiles sharing it agree.
-fn anchors(index: IVec3) -> [IVec3; 8] {
-    let base = index & IVec3::splat(-ANCHOR);
-    std::array::from_fn(|k| {
-        let k = k as i32;
-        base + crate::octant(k) * ANCHOR
-    })
+/// `length²` as an integer, low and high words, and what it leaves.
+pub(crate) fn square_of(length: f64) -> ([u32; 2], f32) {
+    let square = length * length;
+    let whole = square.floor();
+    let bits = whole.min(u64::MAX as f64) as u64;
+    ([bits as u32, (bits >> 32) as u32], (square - whole) as f32)
 }
 
 /// Slots waiting for their block, each once; a batch takes the nearest visible first.

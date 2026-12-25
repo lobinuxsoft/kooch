@@ -163,11 +163,15 @@ normals with the mesh's vertices alone, then with tiles:
 | 6 | 2 km | 5.9 % | 3.4° | 3.2° |
 | 7 to 13 | 4 to 262 km | 5 to 6 % | | |
 
-The last is the whole planet in view. Two things keep the colour the same all the way there:
+The last is the whole planet in view. A planet of real size gives the same, 6 % at most from level 2 to
+level 20, which is all of 6371 km seen from 20 000 km away. Three things keep the colour the same all
+the way there:
 
 - **A far face runs metres off its ground**, since it cuts straight under a round planet. Each point
   walks to the ground before it asks what is there, or a band of snow half a metre tall would claim
   points that belong to the grass.
+- **Altitude is measured in integers**, from the point itself. A coarse block's corner is thousands of
+  kilometres from the ground, and subtracting radii in 32-bit floats from there loses metres.
 - **What is finer than a texel shows as its mean**, as in a texture's mip. A texel only looks at four
   points, which are a throw of dice once it is wider than the ground's pattern, so a face keeps the
   differences between its texels that chance does not explain and gives up the rest. The edge of a

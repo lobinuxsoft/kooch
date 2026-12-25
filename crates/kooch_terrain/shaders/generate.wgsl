@@ -6,6 +6,7 @@
 // Concatenation order (built by `GeneratePass::new`):
 //   PLANET_INPUT_WGSL (the struct the generator reads)
 // + generator fragment (defines `fn planet`)
+// + int64.wgsl
 // + this file, + paint.wgsl
 // after the atlas sizes `TILES_X`, `TILES_Y` and `TILE_DIM` as consts. Not overrides: naga's override
 // pass drops a generator's composed call argument out of scope ("Function 'planet' is invalid").
@@ -14,8 +15,8 @@ const WORKGROUP: u32 = 256u;
 // Voxels kept either side of the surface; beyond it a meshing pass needs only the sign, and f16
 // would lose a far value anyway.
 const BAND: f32 = 64.0;
-// Grid period of the altitude anchors. A tile spans 18 samples, so it meets at most two per axis.
-const ANCHOR: i32 = 32;
+// Levels below a tile's own whose grid its points are measured on. Mirrors `UNIT_LEVELS` in generate.rs.
+const UNIT_LEVELS: u32 = 12u;
 
 struct Job {
     // The tile's first sample on the planet's grid, in voxels of this level.
@@ -27,9 +28,11 @@ struct Job {
     planet: u32,
     // 1 for a plane: altitude is `y`, up is +Y (#1950).
     plane: u32,
-    // |anchor|² − radius² for the eight anchors the tile meets, x fastest, taken in f64 on the CPU:
-    // what keeps the altitude exact far out.
-    excess: array<f32, 8>,
+    // (radius / unit)²: low and high words, and what they leave.
+    square: vec2<u32>,
+    square_rest: f32,
+    // The voxel `UNIT_LEVELS` levels below, or the finest: what altitudes are measured in.
+    unit: f32,
     // The finest level's voxel: the step the material measures slope with, at every level (#1951).
     fine: f32,
     // Its terrain's range of `stamps` (#1954).
@@ -74,23 +77,23 @@ struct Slice {
 }
 @group(0) @binding(6) var<storage, read> slice: Slice;
 
-// Job `w`'s sample `v`, `delta` metres away, as the generator reads it: through the sample's anchor,
-// so it stays exact far out.
+// Job `w`'s sample `v`, `delta` metres away, as the generator reads it. The altitude is measured from
+// the nearest whole `unit`, in integers: a coarse level's sample is so far from the ground that f32
+// would lose metres of it, and with them the layers (#2067).
 fn input_near(w: u32, v: vec3<u32>, delta: vec3<f32>) -> PlanetInput {
     let job = jobs[w];
-    let base = job.index & vec3<i32>(-ANCHOR);
-    // From the grid index, and the altitude from an anchor fixed on the grid, not from the
-    // tile: a neighbour reaches a shared sample through the same integers, so both store the
-    // same bits and their meshes meet (#1933, #393).
+    // From the grid index, not from the tile: a neighbour reaches a shared sample through the same
+    // integers, so both store the same bits and their meshes meet (#1933, #393).
     let grid = job.index + vec3<i32>(v);
     let position = vec3<f32>(grid) * job.voxel + delta;
     let distance = length(position);
-    let anchor = grid & vec3<i32>(-ANCHOR);
-    let k = vec3<u32>((anchor - base) / ANCHOR);
-    let origin = vec3<f32>(anchor) * job.voxel;
-    let local = vec3<f32>(grid - anchor) * job.voxel + delta;
+    let steps = round(delta / job.unit);
+    let near = grid * i32(1u << min(job.level, UNIT_LEVELS)) + vec3<i32>(steps);
+    let origin = vec3<f32>(near) * job.unit;
+    // In one rounding: the product alone loses centimetres.
+    let local = fma(-steps, vec3<f32>(job.unit), delta);
     // |o + l| − R = (|o|² − R² + 2o·l + l²) / (|o + l| + R): no f32 radius is subtracted.
-    let excess = jobs[w].excess[k.x + 2u * k.y + 4u * k.z];
+    let excess = excess_at(near, job.square, job.square_rest, job.unit);
     var input: PlanetInput;
     input.position = position;
     input.altitude = (excess + 2.0 * dot(origin, local) + dot(local, local))
