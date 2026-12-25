@@ -158,9 +158,10 @@ struct IntiFrame {
     // by `inti_debug.wgsl`; the production pipeline never touches it.
     debug_lights_hot: u32,
     body_count: u32,
-    _pad_samples1: u32,
-    _pad_samples2: u32,
-    _pad_samples3: u32,
+    // The least indirect light (#2220), in three words: a vec3 would start a row of its own.
+    shade_r: f32,
+    shade_g: f32,
+    shade_b: f32,
     // The bodies' cores from the origin (#2027): xyz the centre, w the radius.
     bodies: array<vec4<f32>, {{INTI_MAX_BODIES}}>,
 }
@@ -383,71 +384,8 @@ fn inti_sample_light(light: IntiLight, world_position: vec3<f32>) -> IntiSample 
     return out;
 }
 
-// Hemisphere ambient, standing in for IBL (#450) so metals are not black. Where the GI's probes
-// cover the pixel (#2150) their irradiance replaces the sky's diffuse half; specular keeps the sky,
-// which probes do not carry. Both are occluded at short range (#2162). ⚠️ `n.y` is world up.
-fn inti_ambient(
-    p: vec3<f32>,
-    n: vec3<f32>,
-    diffuse_color: vec3<f32>,
-    f0: vec3<f32>,
-    f_ab: vec2<f32>,
-    n_dot_v: f32,
-    perceptual: f32,
-    frag_coord: vec2<f32>,
-) -> vec3<f32> {
-    let sky = inti_sky_ambient(p, n);
-    // Split-sum specular against a uniform environment: `F0·f_ab.x + f_ab.y` is the exact DFG
-    // answer here, not a fudge.
-    let specular = f0 * f_ab.x + f_ab.y;
-    // Diffuse gets what specular did not reflect, weighted by the same term; a Schlick at N·V
-    // instead stops the halves summing to one.
-    let visibility = inti_ao_at(frag_coord);
-    let diffuse = inti_ao_light(inti_ambient_diffuse(p, n, frag_coord), frag_coord, visibility, diffuse_color);
-    let occluded = inti_ao_specular(visibility, n_dot_v, perceptual);
-    return diffuse * diffuse_color * (vec3<f32>(1.0) - specular) + sky * specular * occluded;
-}
-
-fn inti_sky_ambient(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let frame = inti_sky_frame(p);
-    let t = dot(n, frame) * 0.5 + 0.5;
-    return mix(inti.ambient_ground, inti.ambient_sky, t) * inti.ambient_intensity;
-}
-
-// The sky's up at `p`: away from the nearest planet's centre, world up without one. The night side
-// keeps the authored ambient, so shade is never black until an atmosphere replaces it (#248).
-fn inti_sky_frame(p: vec3<f32>) -> vec3<f32> {
-    var up = vec3<f32>(0.0, 1.0, 0.0);
-    var gap = 3.4e38;
-    for (var i = 0u; i < min(inti.body_count, {{INTI_MAX_BODIES}}u); i++) {
-        let body = inti.bodies[i];
-        let off = p - body.xyz;
-        let d = length(off) - body.w;
-        if (d < gap && length(off) > 0.0) {
-            gap = d;
-            up = off / length(off);
-        }
-    }
-    return up;
-}
-
-// The ambient's diffuse half on a white surface: the GI's irradiance as far as it is
-// trusted, the sky's for the rest. What the "GI" debug view shows.
-fn inti_ambient_diffuse(p: vec3<f32>, n: vec3<f32>, frag_coord: vec2<f32>) -> vec3<f32> {
-    let gi = inti_gi_at(frag_coord);
-    return mix(inti_sky_ambient(p, n), gi.rgb, gi.a);
-}
-
-fn inti_gi_at(frag_coord: vec2<f32>) -> vec4<f32> {
-    let last = textureDimensions(inti_gi) - vec2<u32>(1u);
-    return textureLoad(inti_gi, min(vec2<u32>(max(frag_coord, vec2<f32>(0.0))), last), 0);
-}
-
 // Shadows (#476) — PCSS: blocker search, penumbra width from the receiver–blocker gap, then PCF at
 // that width. The varying width is what reads as a shadow instead of a blurred stencil.
-
-
-
 
 // Which cascade covers `view_depth`, and how far into the blend band it is. `x` is the index, `y`
 // is 0 inside the cascade and rises to 1 at its far edge.

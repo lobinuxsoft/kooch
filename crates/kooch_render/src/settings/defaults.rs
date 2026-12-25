@@ -22,6 +22,8 @@ impl Default for RenderSettings {
             ambient_sky_color: default_sky(),
             ambient_ground_color: default_ground(),
             ambient_intensity: default_ambient_intensity(),
+            ambient_shade_color: default_sky(),
+            ambient_shade_intensity: 0.0,
             shadows_enabled: default_shadows_enabled(),
             shadow_distance: default_shadow_distance(),
             shadow_cascade_texels: default_cascade_texels(),

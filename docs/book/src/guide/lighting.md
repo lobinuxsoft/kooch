@@ -63,7 +63,12 @@ Two things light a scene that are not lights, and both are fields of the project
   f-number) before touching the lights. f/16 at 1/125 s and ISO 100 is a sunny day; f/2.8 is the
   default, between a sunny exterior and a room.
 - **Ambient** — `ambient_sky_color`, `ambient_ground_color`, `ambient_intensity`. A fill from
-  above and below, so a surface facing away from every light is dark rather than black.
+  above and below, so a surface facing away from every light is dark rather than black. With GI on,
+  the light that really arrives replaces it.
+- **Shade** — `ambient_shade_color`, `ambient_shade_intensity`. The least light a surface gets, with GI
+  on, inside an atmosphere and in closed places: caves, the inside of a shadow, a planet's night side.
+  It fills only what is darker than it, so lit ground looks the same. 0, the default, leaves them
+  black; start at 30 lux and raise it by eye.
 
 The render settings ship with the game and belong in version control. They are the author's, not
 the player's.
