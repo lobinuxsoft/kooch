@@ -130,22 +130,59 @@ under a ceiling; the height is the base node you already have. Rock on cliffs is
 Base)`, and grass whatever is left, `Layer 0 = One Minus` of the two. Slope only reaches Layer
 nodes: it is measured on the distance, so the distance cannot read it.
 
-Each sample keeps its **four heaviest layers**, as Godot Voxel does, so up to four blend where biomes
+Each point keeps its **four heaviest layers**, as Godot Voxel does, so up to four blend where biomes
 meet. What a layer *looks* like is the surface material's choice: in the graph of the `Terrain`'s
 `material`, **Layer Weight** gives how much of one layer shows at each point, 0..1, and the colour is
 each layer's look times its weight, added. A texture per layer, past the four a material binds
 today, arrives with #2047.
 
-The material is measured on the surface, with the slope over the finest `voxel`, so a block looks
-the same at every level of detail: only how fine the pattern is changes. That costs seven generator
-calls per sample near the surface, and none for the rest. Each sample stores its layers in 4 bytes,
-twice its distance: the material atlas is 137 MiB at the starting 6144 blocks. The atlas grows a
-layer of 1024 blocks at a time when a split finds no free slot, up to what the device's 3D textures
-hold; the block count is the rule's, not a fixed budget. A split refused for another reason (a
-generation's tile cap, a surface not answered yet) waits instead, and the parent stays drawn. A scene
-change or the editor's Stop gives it all back: the atlas, the payload and the nodes start over at
-6144 blocks, and the planets generate again around the camera. On the CPU,
-`Generator::material` answers the same question at any point, for footsteps or friction.
+The material is measured on the surface, with the slope over the finest `voxel`, so a block is made
+of the same at every level of detail. On the CPU, `Generator::material` answers the same question at
+any point, for footsteps or friction.
+
+### Far away
+
+Every level doubles the voxel, so a kilometre away the mesh has a vertex every 16 m while the
+ground changes every five. Vertices alone cannot carry that: the layers come out in patches that
+change as you approach, and the bumps are gone. So from a distance on, **each face of the mesh gets a
+small tile**: 4 × 4 texels of layers and normal, measured on the ground itself, which the surface
+shader reads as if the mesh were three times finer. It is what Godot Voxel calls a detail texture,
+with the materials in it as well, and the octree is its page table: a tile is made with its block and
+dies with it. Your material sees no difference: **Layer Weight** and the normal arrive as always.
+
+How far the ground drawn is from the generator's, on the demo Earth (`voxel` 0.51, `lod_distance`
+64), first with the layers and normals of the mesh's vertices, then with tiles:
+
+| Level | From | Layers off: vertices | tiles | Normal off: vertices | tiles |
+|---|---|---|---|---|---|
+| 2 | 128 m | 3 % | 1 % | 6.6° | 2.9° |
+| 3 | 256 m | 6 % | 3 % | 8.0° | 3.8° |
+| 4 | 512 m | 11 % | 6 % | 7.4° | 3.6° |
+| 5 | 1 km | 11 % | 8 % | 5.7° | 3.5° |
+| 6 | 2 km | 12 % | 12 % | 3.4° | 3.2° |
+
+What is left far away is finer than a texel, 11 m wide at level 6: the tile holds the mean of it, as
+a texture's mip would, within 5 % of what the ground there is made of.
+
+Two settings in the project's `.rendersettings`, group *Terrain*:
+
+- **`terrain_tiles`**: from which multiple of the planet's `lod_distance` faces have a tile; 2x by
+  default. *Off* draws far ground as its mesh is, and gives the tiles' memory back once the ground
+  settles.
+- **`terrain_tile_work`**: batches of 1024 points a frame prepares; 512 by default, 0.3 ms on a
+  RX 9070 XT while there is any to do and nothing once the ground is still. New ground is shown whole,
+  never half painted, so with less work a fast camera sees its detail arrive later.
+
+A tile takes 64 bytes and every vertex has room for one: 64 MiB when a planet starts, doubling with
+its mesh.
+
+### Memory
+
+The atlas grows a layer of 1024 blocks at a time when a split finds no free slot, up to what the
+device's 3D textures hold; the block count is the rule's, not a fixed budget. A split refused for
+another reason (a generation's tile cap, a surface not answered yet) waits instead, and the parent
+stays drawn. A scene change or the editor's Stop gives it all back: the atlas, the payload and the
+nodes start over at 6144 blocks, and the planets generate again around the camera.
 
 ## Stamps
 
