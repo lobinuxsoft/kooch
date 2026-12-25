@@ -22,6 +22,8 @@ pub struct MaterialTexturePool {
     /// Each material slot's texture group, kept between frames (#1869).
     kept: kooch_core::gpu::KeptGroups,
     textures: HashMap<Guid, GpuTexture>,
+    /// Each texture's mean colour, kept past its sweep: a material out of view still bounces it.
+    means: HashMap<Guid, [f32; 3]>,
     fallback_white: GpuTexture,
     fallback_black: GpuTexture,
     fallback_normal: GpuTexture,
@@ -66,6 +68,7 @@ impl MaterialTexturePool {
             asked: HashMap::new(),
             frame: 0,
             textures: HashMap::new(),
+            means: HashMap::new(),
             fallback_white,
             fallback_black,
             fallback_normal,
@@ -137,6 +140,7 @@ impl MaterialTexturePool {
     ) {
         let texture = GpuTexture::upload_with(device, queue, image, &mut self.mipmapper);
         self.textures.insert(guid, texture);
+        self.means.insert(guid, image.mean());
         match &image.animation {
             Some(frames) => self
                 .playing
@@ -244,6 +248,11 @@ impl MaterialTexturePool {
     /// True if a texture is already uploaded for `guid`.
     pub fn contains(&self, guid: Guid) -> bool {
         self.textures.contains_key(&guid)
+    }
+
+    /// The mean colour of `guid`, once it has been uploaded; an animated one's first frame.
+    pub fn mean(&self, guid: Guid) -> Option<[f32; 3]> {
+        self.means.get(&guid).copied()
     }
 
     /// What every uploaded texture holds on the device, mips and fallbacks included.

@@ -36,6 +36,8 @@ pub struct GiSettings {
     pub probe_tile: u32,
     /// Pixels between the points that read the probes; the ones between are filled from them.
     pub probe_grid: u32,
+    /// Extra rays a frame for new probes, as a share of the tiles' own: 0 for none.
+    pub probe_extra: f32,
     /// Hits that share one bounce ray a frame, 0 for no bounce: the hits are lit once.
     pub probe_bounce: u32,
     /// How much of a bin's old light each frame keeps: higher is smoother and slower to change.
@@ -62,6 +64,7 @@ impl Default for GiSettings {
             probe_cascades: 3,
             probe_tile: 4,
             probe_grid: 2,
+            probe_extra: 0.25,
             probe_bounce: 1,
             probe_decay: 0.97,
         }

@@ -2,32 +2,6 @@
 // discrepancy sequence. A ray leaves its light in the cascade whose interval holds the hit, and
 // that it passed in the finer ones.
 
-struct Lamp {
-    // xyz its place, w its range.
-    place: vec4<f32>,
-    // rgb candela, w the cone's offset: 1 for a point, whose axis is zero.
-    color: vec4<f32>,
-    // xyz where a spot points times the cone's scale, w the emitting sphere's radius.
-    axis: vec4<f32>,
-}
-
-// What the shared ray shaders read of a frame, under the name they read it by.
-struct RayFrame {
-    sky: array<vec4<f32>, 4>,
-    // xyz where the sun's light travels, w 1 with a sun; then its colour times its intensity.
-    sun: vec4<f32>,
-    sun_color: vec4<f32>,
-    // y how far a ray looks, z 1 with a terrain, w 1 with shadow pages.
-    hardware: vec4<f32>,
-    // The nearest body: xyz its centre, w its radius.
-    body: vec4<f32>,
-    // x how many lamps, y how many hits share a bounce ray a frame, 0 for no bounce.
-    lamps_at: vec4<u32>,
-    lamps: array<Lamp, 64>,
-}
-
-@group(0) @binding(16) var<uniform> ray_frame: RayFrame;
-
 const R2_X: u32 = 3242174889u;
 const R2_Y: u32 = 2447445413u;
 // Fixed point of the summed light, and the most one ray brings: 512 of them fit a word.
@@ -46,7 +20,7 @@ fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-// Adds this tile's ray to its probe, and keeps both its levels' probes alive.
+// Adds this tile's rays to its probe, and keeps both its levels' probes alive.
 @compute @workgroup_size(8, 8)
 fn split_count(@builtin(global_invocation_id) id: vec3<u32>) {
     let own = tile_spot(id.xy);
@@ -58,13 +32,13 @@ fn split_count(@builtin(global_invocation_id) id: vec3<u32>) {
         if both[i] == SPLIT_NONE {
             continue;
         }
-        let slot = find_slot(0u, both[i], split.clock.y);
+        let slot = find_slot(0u, both[i]);
         if slot == SPLIT_NONE {
             continue;
         }
         atomicMax(&expiry[slot], split.clock.x + split.clock.z);
         if i == main_level(own.spot.lod) {
-            atomicAdd(&ray_words[slot], 1u);
+            atomicAdd(&ray_words[slot], 1u + extra_shots(id.xy, slot));
         }
     }
 }
@@ -82,7 +56,7 @@ fn split_count_up(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let key = keys[finer.w + id.x];
     let up = key_of(key.xyz >> vec3<u32>(1u), key.w & 15, u32(key.w >> 4u));
-    let slot = find_slot(CASCADE, up, split.clock.y);
+    let slot = find_slot(CASCADE, up);
     if slot != SPLIT_NONE {
         atomicAdd(&ray_words[split.cascades[CASCADE].w + slot], rays);
     }
@@ -109,14 +83,16 @@ fn split_offset(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let key = keys[c.w + id.x];
+    let low = key.xyz * 2;
     var offset = ray_offset[c.w + id.x];
-    for (var i = 0u; i < 8u; i = i + 1u) {
-        let corner = vec3<i32>(vec3<u32>(i, i >> 1u, i >> 2u) & vec3<u32>(1u));
-        let down = key_of(key.xyz * 2 + corner, key.w & 15, u32(key.w >> 4u));
-        let slot = find_slot(CASCADE - 1u, down, split.clock.y);
-        if slot != SPLIT_NONE {
-            ray_offset[finer.w + slot] = offset;
-            offset = offset + atomicLoad(&ray_words[finer.w + slot]);
+    for (var z = 0; z < 2; z = z + 1) {
+        let four = four_keys(low + vec3<i32>(0, 0, z), key.w & 15, u32(key.w >> 4u));
+        let slots = find_four(CASCADE - 1u, four);
+        for (var i = 0u; i < 4u; i = i + 1u) {
+            if slots[i] != SPLIT_NONE {
+                ray_offset[finer.w + slots[i]] = offset;
+                offset = offset + atomicLoad(&ray_words[finer.w + slots[i]]);
+            }
         }
     }
 }
@@ -172,7 +148,7 @@ fn deposit_ray(spot: Spot, level: i32, dir: vec3<f32>, back: vec4<f32>, record: 
         holds = min(u32(ceil(max(log2(max(back.w / first, 1e-6)) * 0.5, 0.0))), top);
     }
     for (var n = 0u; n <= holds; n = n + 1u) {
-        let slot = find_slot(n, key_of(cell >> vec3<u32>(n), level, spot.body), split.clock.y);
+        let slot = find_slot(n, key_of(cell >> vec3<u32>(n), level, spot.body));
         if slot != SPLIT_NONE {
             records[record + n] = deposit(n, slot, dir, light, n < holds);
         }
@@ -180,23 +156,30 @@ fn deposit_ray(spot: Spot, level: i32, dir: vec3<f32>, back: vec4<f32>, record: 
 }
 
 @compute @workgroup_size(8, 8)
-fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
-    if any(id.xy >= split.tiles.xy) {
+fn split_trace(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let shot = shot_at(group.xy, id.xy, lane);
+    if !shot.real {
         return;
     }
-    let record = (id.y * split.tiles.x + id.x) * SPLIT_RECORD;
+    let record = shot.record;
     for (var i = 0u; i < SPLIT_CASCADES * 2u; i = i + 1u) {
         records[record + i] = SPLIT_NONE;
     }
-    let kept = hit_words(id.xy);
-    records[kept + 3u] = 0u;
-    let own = tile_spot(id.xy);
+    let kept = hit_words(shot.tile);
+    if !shot.extra {
+        records[kept + 3u] = 0u;
+    }
+    let own = tile_spot(shot.tile);
     if !own.seen {
         return;
     }
     let spot = own.spot;
     let level = spot.lod.level + i32(main_level(spot.lod));
-    let home = find_slot(0u, spot_key(spot, level), split.clock.y);
+    let home = find_slot(0u, spot_key(spot, level));
     if home == SPLIT_NONE {
         return;
     }
@@ -209,7 +192,7 @@ fn split_trace(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let origin = own.world + own.normal * (cell_spacing(level, 0u) * SPLIT_RAY_LIFT);
     let back = ray_light_to(origin, turned(split.bodies[spot.body].turn, dir), ray_frame.hardware.y);
-    if back.w >= 0.0 {
+    if back.w >= 0.0 && !shot.extra {
         hit_store(kept, lit_spot);
     }
     if spot.lod.coarse < 1.0 {

@@ -1,24 +1,32 @@
 //! One camera's probe tables and the level bias that keeps them from filling.
 
-use super::bindings::{RayFrame, SplitFrame};
+use super::bindings::{RayFrame, SplitFrame, Turned, Turns};
 use super::bodies::BodySlots;
 use super::normals;
-use super::{CASCADES, DENSITY_RANGE, DIRECTIONS, MAP_TEXELS, PROBES_RANGE};
+use super::{CASCADES, DENSITY_RANGE, DIRECTIONS, MAP, PROBES_RANGE};
 use crate::gi::GiSettings;
 
 /// Words of one half of `counters`, `COUNT_WORDS` in `gi_split.wgsl`, and where each count starts.
-const HALF: usize = 16;
+const HALF: usize = 20;
 const ASKED: usize = 4;
 const FREED: usize = 8;
 const LOST: usize = 12;
 const TICK: usize = 13;
 const RAYS: usize = 14;
+const EXTRA: usize = 16;
 /// Words of each tile: the bins its rays touched, `SPLIT_RECORD`, and its hit, `HIT_WORDS`.
 const RECORD: u64 = 12 + 4;
+/// Words of an extra ray: its tile, and the bins it touched, `EXTRA_RECORD`.
+const EXTRA_RAY: u64 = 1 + 8;
+/// Threads of a pass over the slots: a cascade starts at a whole workgroup.
+pub(super) const GROUP: u32 = 64;
 /// Words of a point of the screen's grid, `POINT_WORDS`.
-const POINT: u64 = 4;
+const POINT: u64 = 2;
+/// Bytes of a cascade's dispatch in `live_args`.
+pub(super) const ARGS: u64 = 16;
 /// Bytes of a bin's summed rays, the wider of its two halves.
 const DEPOSIT: u64 = 16;
+const IRRADIANCE: &str = "gi_split_irradiance";
 /// The first tick after a reset: the one before it must differ from the cleared slots' 0.
 const FIRST_TICK: u32 = 2;
 
@@ -33,17 +41,18 @@ pub(super) struct Span {
     pub(super) bins: u32,
     pub(super) bins_at: u32,
     pub(super) theta: u32,
-    /// Merged lights a probe, and where they start.
+    /// Merged lights a probe, none in the finest, and where they start.
     outputs: u32,
     pub(super) merged_at: u32,
 }
 
-/// The render size in pixels, in rays' tiles and in points.
+/// The render size in pixels, in rays' tiles and in points, and the extra rays it may shoot.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Screen {
     pub(super) size: (u32, u32),
     pub(super) tiles: (u32, u32),
     pub(super) points: (u32, u32),
+    pub(super) extra: u32,
 }
 
 /// The pool a settings file asks for.
@@ -81,9 +90,10 @@ pub struct SplitPool {
     /// order from 1.
     pub(super) buffers: [wgpu::Buffer; 8],
     /// Deposits, bins, the rays' words, their offsets, the probes' quality and the merged light: 11,
-    /// 12, 14, 17, 18, 30.
+    /// 12, 14, 17, 18, 30. The deposits are every camera's: all zero between two cameras' passes.
     pub(super) light: [wgpu::Buffer; 6],
-    /// The bins each tile's rays touched and its hit, then the screen's points; regrown with the render size.
+    /// The bins each tile's rays touched and its hit, then the screen's points and the extra rays;
+    /// regrown with the render size.
     pub(super) records: wgpu::Buffer,
     pub(super) screen: Screen,
     /// What the shading's ambient reads: the light, and 1 where there is any.
@@ -91,6 +101,10 @@ pub struct SplitPool {
     /// Every pixel's vertex normal, and the frame its pass reads.
     pub(super) normals: wgpu::TextureView,
     pub(super) normal_frame: wgpu::Buffer,
+    /// A dispatch over each cascade's live slots.
+    pub(super) args: wgpu::Buffer,
+    maps: wgpu::TextureView,
+    pub(super) turned: Turned,
     pub(super) bound: Option<wgpu::BindGroup>,
     counts: crate::meshlet::CounterRing<{ HALF * 2 }>,
     pending: Option<usize>,
@@ -119,12 +133,13 @@ fn spans_of(size: Size) -> [Span; CASCADES] {
         let slots = if n == 0 {
             probes
         } else {
-            ((probes as f32 * share).ceil() as u32).max(64)
-        };
+            (probes as f32 * share).ceil() as u32
+        }
+        .next_multiple_of(GROUP);
         let entries = (slots * 4).next_power_of_two();
         let theta = DIRECTIONS << n;
         let bins = 2 * theta * theta;
-        let outputs = if n == 0 { bins } else { bins / 4 };
+        let outputs = if n == 0 { 0 } else { bins / 4 };
         *span = Span {
             slots,
             entries,
@@ -151,15 +166,19 @@ fn bins_of(spans: &[Span; CASCADES]) -> u64 {
         .sum()
 }
 
-/// Where the finest probes' maps start: after every cascade's merged light.
-fn maps_at(spans: &[Span; CASCADES]) -> u32 {
-    spans.iter().map(|s| s.slots * s.outputs).sum()
+/// Every coarser cascade's merged lights.
+fn merged_of(spans: &[Span; CASCADES]) -> u64 {
+    spans
+        .iter()
+        .map(|s| u64::from(s.slots) * u64::from(s.outputs))
+        .sum()
 }
 
-fn irradiance(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
+/// Light a pass stores and a later one samples.
+fn light_target(device: &wgpu::Device, label: &str, size: (u32, u32)) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
-            label: Some("gi_split_irradiance"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: size.0,
                 height: size.1,
@@ -198,11 +217,15 @@ pub(super) fn scale_of(settings: &GiSettings) -> (f32, f32) {
 }
 
 impl SplitPool {
-    pub(super) fn new(device: &wgpu::Device, size: Size) -> Self {
+    /// An empty pool, with the deposits of `sibling` where another camera has them.
+    pub(super) fn new(
+        device: &wgpu::Device,
+        turns: &Turns,
+        size: Size,
+        sibling: Option<&SplitPool>,
+    ) -> Self {
         let spans = spans_of(size);
         let bins = bins_of(&spans);
-        let maps = u64::from(spans[0].slots * MAP_TEXELS);
-        let merged = u64::from(maps_at(&spans)) + maps;
         let entries = spans.iter().map(|s| s.entries).sum::<u32>();
         let slots = spans.iter().map(|s| s.slots).sum::<u32>();
         let storage = |label: &str, words: u64, extra: wgpu::BufferUsages| {
@@ -215,6 +238,18 @@ impl SplitPool {
         };
         let (table, each) = (u64::from(entries) * 2, u64::from(slots));
         let none = wgpu::BufferUsages::empty();
+        let (side, columns) = MAP;
+        let rows = spans[0].slots.div_ceil(columns);
+        let maps = light_target(device, "gi_split_maps", (side * columns, side * rows));
+        let args = storage(
+            "gi_split_args",
+            CASCADES as u64 * ARGS / 4,
+            wgpu::BufferUsages::INDIRECT,
+        );
+        let deposits = sibling
+            .filter(|p| p.size == size)
+            .map(|p| p.light[0].clone());
+        let irradiance = light_target(device, IRRADIANCE, (1, 1));
         Self {
             size,
             spans,
@@ -238,16 +273,15 @@ impl SplitPool {
                 mapped_at_creation: false,
             }),
             light: [
-                storage("gi_split_deposits", bins * DEPOSIT / 4, none),
+                deposits.unwrap_or_else(|| storage("gi_split_deposits", bins * DEPOSIT / 4, none)),
                 storage("gi_split_bins", bins * 3, none),
-                storage("gi_split_ray_words", each * 3, none),
+                storage("gi_split_ray_words", each * 3 + bins / 32, none),
                 storage("gi_split_ray_offset", each, none),
                 storage("gi_split_quality", each, none),
-                storage("gi_split_merged", merged * 2, none),
+                storage("gi_split_merged", merged_of(&spans) * 2, none),
             ],
             records: storage("gi_split_records", RECORD, none),
             screen: Screen::default(),
-            irradiance: irradiance(device, (1, 1)),
             normals: normals::target(device, (1, 1)),
             normal_frame: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gi_split_normal_frame"),
@@ -263,12 +297,16 @@ impl SplitPool {
                 ),
                 storage("gi_split_table", table, none),
                 storage("gi_split_slot_of", table, none),
-                storage("gi_split_free", each, none),
+                storage("gi_split_free", each * 2, none),
                 storage("gi_split_alive", each, none),
                 storage("gi_split_born", each, none),
                 storage("gi_split_expiry", each, none),
                 storage("gi_split_keys", each * 4, none),
             ],
+            turned: Turned::new(device, turns, &args, &maps, &irradiance),
+            irradiance,
+            args,
+            maps,
             bound: None,
             counts: crate::meshlet::CounterRing::new(device, "gi_split_counters"),
             pending: None,
@@ -281,9 +319,10 @@ impl SplitPool {
         self.size.cascades as usize
     }
 
-    /// Where the finest probes' maps start in the merged light.
-    pub(super) fn maps_at(&self) -> u32 {
-        maps_at(&self.spans)
+    /// Where the bins' weights start in `bins`, after two words a bin, and the lit bits in
+    /// `ray_words`, after three words a slot.
+    pub(super) fn parts(&self) -> [u32; 2] {
+        [bins_of(&self.spans) as u32 * 2, self.slots * 3]
     }
 
     /// The irradiance the shading's ambient reads.
@@ -292,20 +331,24 @@ impl SplitPool {
     }
 
     /// Regrows what follows the render size: all of it is rewritten every frame.
-    pub(super) fn fit_screen(&mut self, device: &wgpu::Device, screen: Screen) {
+    pub(super) fn fit_screen(&mut self, device: &wgpu::Device, turns: &Turns, screen: Screen) {
         if self.screen == screen {
             return;
         }
         if self.screen.size != screen.size {
-            self.irradiance = irradiance(device, screen.size);
+            self.irradiance = light_target(device, IRRADIANCE, screen.size);
             self.normals = normals::target(device, screen.size);
+            self.turned = Turned::new(device, turns, &self.args, &self.maps, &self.irradiance);
         }
         self.screen = screen;
         let area = |(x, y): (u32, u32)| u64::from(x) * u64::from(y);
         // Fresh and zeroed, so no tile bounces from a hit of the old size.
+        let words = area(screen.tiles) * RECORD
+            + area(screen.points) * POINT
+            + u64::from(screen.extra) * EXTRA_RAY;
         self.records = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gi_split_records"),
-            size: (area(screen.tiles) * RECORD + area(screen.points) * POINT) * 4,
+            size: words * 4,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
@@ -363,8 +406,16 @@ impl SplitPool {
             scopes.note(
                 "gi probes",
                 format!(
-                    "c0={} c1={} c2={} c3={} born={} lost={} rays={} bias={:.2}",
-                    now[0], now[1], now[2], now[3], now[ASKED], now[LOST], now[RAYS], self.bias,
+                    "c0={} c1={} c2={} c3={} born={} lost={} rays={} extra={} bias={:.2}",
+                    now[0],
+                    now[1],
+                    now[2],
+                    now[3],
+                    now[ASKED],
+                    now[LOST],
+                    now[RAYS],
+                    now[EXTRA].min(self.screen.extra),
+                    self.bias,
                 ),
             );
         }

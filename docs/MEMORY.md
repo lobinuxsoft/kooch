@@ -507,7 +507,7 @@ Two-pass material shading estilo Bevy/Nanite en el path R64, **todo fragment** (
 el compute deferred):
 
 - **Schema `Material`**: `albedo`/`normal`/`metal_roughness: Option<Guid>` + builders + RON round-trip.
-- **`MaterialParams` 48 B**: `texture_indices: [u32;4]` (`NO_TEXTURE = u32::MAX`). WGSL structs stride-sync.
+- **`MaterialParams` 144 B**: `bounce` es el color que leen los rayos de la GI (base × promedio del mapa). WGSL structs stride-sync.
 - **`MaterialTexturePool`** (`material/texture_pool.rs`): registry GUID→`GpuTexture` + bind group
   per-material con fallbacks 1×1 branch-free (white albedo / flat normal `[128,128,255]` / white metal_rough → sample no-op).
 - **`MaterialPipeline`**: resuelve + sube imágenes por GUID, trackea triple `[albedo,normal,mr]` por slot.

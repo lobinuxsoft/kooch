@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn material_params_layout_is_pod_144_bytes() {
     // 16 B base_color + 16 B (metallic, rough, emissive, pad)
-    // + 16 B (albedo, normal, metal_rough, pad)
+    // + 16 B bounce
     // + 16 B (uv scale, uv offset) + 5 × 16 B Callisto = 144 B.
     assert_eq!(std::mem::size_of::<MaterialParams>(), 144);
     assert_eq!(std::mem::align_of::<MaterialParams>(), 4);
@@ -16,10 +16,7 @@ fn default_material_is_white_diffuse_mid_roughness() {
     assert_eq!(m.metallic(), 0.0);
     assert_eq!(m.roughness(), 0.5);
     assert_eq!(m.emissive(), 0.0);
-    // No maps by default — every channel carries the sentinel.
-    assert_eq!(m.albedo_index(), NO_TEXTURE);
-    assert_eq!(m.normal_index(), NO_TEXTURE);
-    assert_eq!(m.metal_roughness_index(), NO_TEXTURE);
+    assert_eq!(m.bounce, m.base_color);
 }
 
 #[test]
@@ -42,7 +39,7 @@ fn every_shader_agrees_on_the_material_layout() {
     let expected = [
         "base_color",
         "metallic_roughness_emissive_pad",
-        "texture_indices",
+        "bounce",
         "uv_scale_offset",
         "callisto",
     ];

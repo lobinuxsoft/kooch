@@ -5,6 +5,7 @@
 mod bindings;
 mod bodies;
 mod lamps;
+mod module;
 mod normals;
 mod pass;
 mod pool;
@@ -20,10 +21,12 @@ const CASCADES: usize = 4;
 const DIRECTIONS: u32 = 4;
 /// Point and spot lights a ray's hit may read, those nearest the eye.
 const LAMPS: usize = 64;
-/// Texels of a finest probe's octahedral map, `MAP_TEXELS`.
-const MAP_TEXELS: u32 = 36;
+/// Texels each way of a finest probe's octahedral map, `MAP_BLOCK`, and maps a row, `MAP_COLUMNS`.
+const MAP: (u32, u32) = (8, 256);
 /// Finest probes the pool is clamped to: past it a reset would not fit one dispatch.
 const PROBES_RANGE: (u32, u32) = (1_024, 1 << 17);
+/// Most extra rays a frame for new probes, as a share of the tiles' own.
+const EXTRA_MOST: f32 = 2.0;
 /// Cells from the eye to the end of a level. A key holds 7 bits an axis, so 48 a side leaves the
 /// kept probes 14 cells of motion before their wrapped cell could name another.
 const DENSITY_RANGE: (f32, f32) = (8.0, 48.0);

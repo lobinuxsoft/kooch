@@ -1,5 +1,5 @@
 //! The scene's acceleration structures for the GI's hardware rays (#2152): one BLAS per mesh,
-//! built once from its finest triangles, and a TLAS of the drawn rows rebuilt every frame.
+//! built once from its finest triangles, and a TLAS of the drawn rows, rebuilt when one moves.
 
 use wgpu::util::DeviceExt;
 
@@ -39,10 +39,22 @@ struct Pending {
     indices: wgpu::Buffer,
 }
 
+/// A row of the TLAS.
+#[derive(Clone, Copy, PartialEq)]
+struct Placed {
+    transform: [f32; 12],
+    row: u32,
+    mesh: u32,
+    mask: u8,
+}
+
 /// The structures the rays query, shared by every camera. BLAS entries are indexed by mesh id.
 pub struct SceneRays {
     tlas: wgpu::Tlas,
     meshes: Vec<Option<MeshBlas>>,
+    /// What the TLAS holds, none until its first build, and the list the next frame fills.
+    built: Option<Vec<Placed>>,
+    next: Vec<Placed>,
     frame: u32,
 }
 
@@ -73,6 +85,10 @@ fn mask_of(row: &MeshInstance) -> u8 {
     }
 }
 
+fn blas_of(meshes: &[Option<MeshBlas>], mesh: u32) -> Option<&wgpu::Blas> {
+    meshes.get(mesh as usize)?.as_ref()?.blas.as_ref()
+}
+
 fn traced(row: &MeshInstance) -> bool {
     row.flags & (INSTANCE_EMPTY | INSTANCE_TRANSPARENT) == 0 && row.layers != 0
 }
@@ -82,6 +98,8 @@ impl SceneRays {
         Self {
             tlas: tlas(device, 1),
             meshes: Vec::new(),
+            built: None,
+            next: Vec::new(),
             frame: 0,
         }
     }
@@ -91,7 +109,8 @@ impl SceneRays {
     }
 
     /// Builds the BLAS of the meshes `rows[first..]` draw that have none yet, then the TLAS of the
-    /// rows whose mesh has one. A row's index is its custom data, so a hit finds its material.
+    /// rows whose mesh has one, unless it holds them already: another camera's, or a still scene's.
+    /// A row's index is its custom data, so a hit finds its material.
     pub fn record(
         &mut self,
         device: &wgpu::Device,
@@ -103,26 +122,27 @@ impl SceneRays {
         self.frame = self.frame.wrapping_add(1);
         let pending = self.build_meshes(device, pool, rows.get(first..).unwrap_or_default());
         let limit = device.limits().max_tlas_instance_count.max(1);
-        let mut instances = Vec::new();
-        for (row, instance) in rows.iter().enumerate().skip(first) {
-            if instances.len() as u32 >= limit || !traced(instance) {
-                continue;
-            }
-            let blas = self
-                .meshes
-                .get(instance.mesh_id as usize)
-                .and_then(Option::as_ref)
-                .and_then(|m| m.blas.as_ref());
-            if let (Some(blas), Ok(row)) = (blas, u32::try_from(row)) {
-                instances.push(wgpu::TlasInstance::new(
-                    blas,
-                    rows_of(&instance.transform),
-                    row,
-                    mask_of(instance),
-                ));
-            }
+        self.next.clear();
+        self.next.extend(
+            rows.iter()
+                .enumerate()
+                .skip(first)
+                .filter(|(_, r)| traced(r) && blas_of(&self.meshes, r.mesh_id).is_some())
+                .take(limit as usize)
+                .filter_map(|(row, r)| {
+                    Some(Placed {
+                        transform: rows_of(&r.transform),
+                        row: u32::try_from(row).ok()?,
+                        mesh: r.mesh_id,
+                        mask: mask_of(r),
+                    })
+                }),
+        );
+        // A replaced mesh is a frame without its BLAS, so its row leaves the list and comes back.
+        if pending.is_empty() && self.built.as_ref() == Some(&self.next) {
+            return;
         }
-        let want = (instances.len() as u32).max(1);
+        let want = (self.next.len() as u32).max(1);
         if self.tlas.get().len() < want as usize {
             self.tlas = tlas(device, want.next_power_of_two().min(limit));
         }
@@ -134,8 +154,13 @@ impl SceneRays {
             .flatten()
             .enumerate()
         {
-            *slot = instances.get(at).cloned();
+            *slot = self.next.get(at).and_then(|p| {
+                let blas = blas_of(&self.meshes, p.mesh)?;
+                Some(wgpu::TlasInstance::new(blas, p.transform, p.row, p.mask))
+            });
         }
+        let built = self.built.get_or_insert_default();
+        std::mem::swap(built, &mut self.next);
         let entries: Vec<wgpu::BlasBuildEntry<'_>> = pending
             .iter()
             .map(|p| wgpu::BlasBuildEntry {

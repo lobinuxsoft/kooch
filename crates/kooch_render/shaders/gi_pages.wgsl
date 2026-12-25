@@ -4,7 +4,8 @@
 @group(0) @binding(34) var<storage, read> gi_page_slots: array<u32>;
 @group(0) @binding(35) var gi_page_atlas: texture_depth_2d_array;
 
-const GI_PAGE_STEPS: u32 = 8u;
+// Texels of depth a surface may climb inside one of its own.
+const GI_PAGE_SLOPE: f32 = 4.0;
 
 // As `inti_page_lookup`: a page with no content yet is a miss, so the walk climbs.
 fn gi_page_lookup(page: u32) -> u32 {
@@ -18,8 +19,9 @@ fn gi_page_lookup(page: u32) -> u32 {
     return stored - 1u;
 }
 
-// As `inti_page_read`: x the stored depth, y `p`'s in the same encoding, z 1 when a page holds `p`.
-fn gi_page_read(p: vec3<f32>, basis: mat3x3<f32>) -> vec3<f32> {
+// How far over `p`, along the sun's line, the first thing the sun meets there lies: metres, and in y
+// a texel's width there. y is 0 where no page holds `p`. As `inti_page_read`.
+fn gi_page_above(p: vec3<f32>, basis: mat3x3<f32>) -> vec2<f32> {
     let base = gi_pages.world.x;
     let side = gi_pages.space.z;
     let page_texels = gi_pages.pool.w;
@@ -62,36 +64,22 @@ fn gi_page_read(p: vec3<f32>, basis: mat3x3<f32>) -> vec3<f32> {
             vec2<f32>(f32(page_texels) - 1.0),
         );
         let at = vec2<i32>(vec2<f32>(place.xy) + texel);
-        return vec3<f32>(textureLoad(gi_page_atlas, at, i32(place.z), 0), mine, 1.0);
+        let stored = textureLoad(gi_page_atlas, at, i32(place.z), 0);
+        return vec2<f32>((stored - mine) * 2.0 * span, rect.z / f32(page_texels));
     }
-    return vec3<f32>(0.0);
+    return vec2<f32>(0.0);
 }
 
-// Whether the pages let the sun reach `p`: 1 lit, 0 shadowed, -1 when no page covers the way. One
-// ray of `inti_page_march`, as the probes blur a hit's light anyway.
-fn gi_page_sun(p: vec3<f32>) -> f32 {
+// Whether the pages let the sun reach `p`: 1 lit, 0 shadowed, -1 when none holds it. One read and no
+// march: every point of the sun's line falls on the same texel. What lies nearer than `slack` metres
+// or the texel's own slope is left to the ray the caller sends.
+fn gi_page_sun(p: vec3<f32>, slack: f32) -> f32 {
     if !(ray_frame.hardware.w > 0.5) || !(gi_pages.sun.w > 0.5) {
         return -1.0;
     }
-    let basis = sun_frame(gi_pages.sun.xyz, gi_pages.anchor, gi_pages.whole);
-    let base = gi_pages.world.x;
-    let level = sun_level(sun_reach(p, gi_pages.eye.xyz), base, gi_pages.space.z);
-    let reach = base * exp2(f32(level));
-    var previous = -1.0;
-    var seen = false;
-    for (var i = 1u; i <= GI_PAGE_STEPS; i = i + 1u) {
-        // Quadratic, as inti's: dense near the hit, where a contact shadow lives.
-        let f = f32(i) / f32(GI_PAGE_STEPS);
-        let read = gi_page_read(p - basis[2] * (f * f * reach), basis);
-        if read.z == 0.0 {
-            continue;
-        }
-        seen = true;
-        // Reversed-Z, with inti's tolerance from the ray's own depth change.
-        if previous >= 0.0 && read.x - read.y > abs(read.y - previous) * 1.05 {
-            return 0.0;
-        }
-        previous = read.y;
+    let above = gi_page_above(p, sun_frame(gi_pages.sun.xyz, gi_pages.anchor, gi_pages.whole));
+    if !(above.y > 0.0) {
+        return -1.0;
     }
-    return select(-1.0, 1.0, seen);
+    return select(1.0, 0.0, above.x > slack + above.y * GI_PAGE_SLOPE);
 }

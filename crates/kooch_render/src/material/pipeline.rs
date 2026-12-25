@@ -86,7 +86,7 @@ pub struct MaterialPipeline {
     /// Per slot, a hash of what it was last registered with. The geometry trim (#452) cuts against
     /// values, so it has to know when they move.
     slot_stamps: Vec<u64>,
-    /// Per slot, the glow its scalars ask for, in display units (#2208).
+    /// Per slot, its glow in display units (#2208).
     slot_glows: Vec<glam::Vec3>,
     /// Every shader a registered material names, as last loaded.
     surfaces: HashMap<Guid, SurfaceSource>,
@@ -193,7 +193,12 @@ impl MaterialPipeline {
         let params = material.to_params();
         let packed = self.pack(material);
         let refs = packed.textures;
+        // Before the map's mean, which cuts no geometry.
         let stamp = stamp_of(&params, &packed, material.shader);
+        // A custom shader reads the map as it likes, or not at all.
+        let map = material.albedo.filter(|_| material.shader.is_none());
+        let mean = map.and_then(|guid| self.texture_pool.mean(guid));
+        let params = mean.map_or(params, |mean| params.with_mean(mean));
         if let Some(&slot) = self.registry.get(&guid) {
             self.pool.write(queue, slot, &params);
             self.pool.write_values(queue, slot, &packed.values);
@@ -282,7 +287,7 @@ impl MaterialPipeline {
         self.slot_stamps.get(slot as usize).copied().unwrap_or(0)
     }
 
-    /// The glow a slot's scalars ask for, in display units: no maps, no custom shader.
+    /// The glow a slot's scalars and its map's mean ask for, in display units: no custom shader.
     pub fn slot_glow(&self, slot: u32) -> glam::Vec3 {
         self.slot_glows
             .get(slot as usize)
@@ -376,9 +381,7 @@ impl MaterialPipeline {
             }
         }
 
-        // Upload any newly-referenced texture images before registering
-        // the materials, so the render path finds a populated texture
-        // pool the moment a slot appears.
+        // Before the materials, whose bounce takes their maps' means.
         self.sync_textures(device, queue, &snapshots, resources);
         self.sync_surfaces(&snapshots, resources);
 
@@ -534,9 +537,7 @@ impl MaterialPipeline {
         snapshots: &[(Guid, Material)],
         resources: &mut Resources,
     ) {
-        // The sampler follows the project's setting. Here rather than in the render, which only has
-        // `&Resources` — and cheap: it rebuilds one sampler when the number changes and returns
-        // immediately when it has not.
+        // Here rather than in the render, which only has `&Resources`.
         if let Some(shading) = resources.get::<crate::quality::ShadingSettings>().copied()
             && self.texture_pool.set_anisotropy(device, shading.anisotropy)
         {
@@ -557,10 +558,8 @@ impl MaterialPipeline {
                 self.texture_pool.evict(guid);
             }
         }
-        // 🔴 Demand, not inventory (#1589). This used to walk every material in the project and
-        // upload its textures, so texture VRAM was a function of the project rather than the
-        // scene. Now only what something is drawing with is uploaded — and ageing the rest would
-        // be pointless without this half, because the next sync would re-upload whatever it evicted.
+        // 🔴 Demand, not inventory (#1589): only what something draws with, or the next sync would
+        // upload again whatever the sweep evicts.
         let drawn = Self::drawn_materials(resources);
         let asked = Self::asked_textures(snapshots, &drawn);
         let evicted = self.texture_pool.sweep(&asked, TEXTURE_MAX_AGE);

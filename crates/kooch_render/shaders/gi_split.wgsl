@@ -27,8 +27,8 @@ struct SplitFrame {
     tune: vec4<f32>,
     // xy output pixels a render pixel, zw the output's size.
     paint: vec4<f32>,
-    // x the debug view, y pixels between the points that read the probes, z where the maps start in
-    // `merged`, w points a row.
+    // x the debug view, y pixels between the points that read the probes, z the most extra rays a
+    // frame, w points a row.
     mode: vec4<u32>,
     // xy how many tiles, z how many cascades run, w a tile's side in pixels.
     tiles: vec4<u32>,
@@ -40,13 +40,43 @@ struct SplitFrame {
     // Its light: x bins a probe, y where they start, z bins from pole to pole, w
     // where its merged light starts.
     bins: array<vec4<u32>, 4>,
+    // x where the bins' weights start in `bins`, y where the lit bits do in `ray_words`, z one past
+    // the last body's index.
+    parts: vec4<u32>,
     bodies: array<SplitBody, 16>,
 }
+
+struct Lamp {
+    // xyz its place, w its range.
+    place: vec4<f32>,
+    // rgb candela, w the cone's offset: 1 for a point, whose axis is zero.
+    color: vec4<f32>,
+    // xyz where a spot points times the cone's scale, w the emitting sphere's radius.
+    axis: vec4<f32>,
+}
+
+// What the shared ray shaders read of a frame, under the name they read it by.
+struct RayFrame {
+    sky: array<vec4<f32>, 4>,
+    // xyz where the sun's light travels, w 1 with a sun; then its colour times its intensity.
+    sun: vec4<f32>,
+    sun_color: vec4<f32>,
+    // y how far a ray looks, z 1 with a terrain, w 1 with shadow pages.
+    hardware: vec4<f32>,
+    // The nearest body: xyz its centre, w its radius.
+    body: vec4<f32>,
+    // x how many lamps, y how many hits share a bounce ray a frame, 0 for no bounce.
+    lamps_at: vec4<u32>,
+    lamps: array<Lamp, 64>,
+}
+
+// Which cascade a pass runs for, and the next coarser one, itself for the last.
+override CASCADE: u32 = 0u;
+override WIDER: u32 = min(CASCADE + 1u, SPLIT_CASCADES - 1u);
 
 const SPLIT_NONE: u32 = 0xffffffffu;
 const SPLIT_CASCADES: u32 = 4u;
 const SPLIT_LEVELS: i32 = 16;
-const SPLIT_BODIES: u32 = 16u;
 // Most entries an insert or a lookup walks; the tables are a quarter full at most.
 const SPLIT_WALK: u32 = 64u;
 // Bins a tile's rays may touch: a cascade's each, in its own ray's two levels and its bounce's one.
@@ -54,6 +84,8 @@ const SPLIT_RECORD: u32 = 12u;
 // How far in front of its surface a cell is picked, in spacings: a wall on a cell's face would
 // otherwise flip between two.
 const SPLIT_LIFT: f32 = 0.25;
+// Slots a dispatch lays along x: one workgroup a slot would pass its limit in a row.
+const SLOT_ROW: u32 = 256u;
 // Words of one half of `counters`: a count a cascade of each of these, then the tick.
 const COUNT_PROBES: u32 = 0u;
 const COUNT_ASKED: u32 = 4u;
@@ -61,15 +93,18 @@ const COUNT_FREED: u32 = 8u;
 const COUNT_LOST: u32 = 12u;
 const COUNT_TICK: u32 = 13u;
 const COUNT_RAYS: u32 = 14u;
-const COUNT_WORDS: u32 = 16u;
+// The extra rays new probes would take, and those they got.
+const COUNT_WANTED: u32 = 15u;
+const COUNT_EXTRA: u32 = 16u;
+const COUNT_WORDS: u32 = 20u;
 
 @group(0) @binding(0) var<uniform> split: SplitFrame;
 // Two halves, this frame's and the last's.
 @group(0) @binding(1) var<storage, read_write> counters: array<atomic<u32>>;
-// Two halves of keys, and the slot of each.
-@group(0) @binding(2) var<storage, read_write> table: array<atomic<u32>>;
+// The slot of each entry of `table`, which `gi_split_table.wgsl` and `gi_split_find.wgsl` declare.
 @group(0) @binding(3) var<storage, read_write> slot_of: array<u32>;
-// The slots without a probe, a stack of indices a cascade.
+// Two runs of a word a slot: a stack of each cascade's slots without a probe, then a list of those
+// with one.
 @group(0) @binding(4) var<storage, read_write> free_slots: array<u32>;
 // The tick each slot last held a probe, the one it got it, and the last it may keep it unused.
 @group(0) @binding(5) var<storage, read_write> alive: array<u32>;
@@ -82,20 +117,22 @@ const COUNT_WORDS: u32 = 16u;
 // Four words a bin, summed by this frame's rays: the light in fixed point, then how many rays and,
 // in the high half, how many went past.
 @group(0) @binding(11) var<storage, read_write> deposits: array<atomic<u32>>;
-// Three words a bin: red and green, blue and the share that went past, the weight and its tick.
+// Two words a bin: red and green, blue and the share that went past. Then one more a bin: the weight
+// and its tick, which only the rays' passes read.
 @group(0) @binding(12) var<storage, read_write> bins: array<u32>;
-// The bins each tile's rays touched, then where its own hit, then the screen's points.
+// The bins each tile's rays touched, then where its own hit, then the screen's points, then the tile
+// of each extra ray and the bins it touched.
 @group(0) @binding(13) var<storage, read_write> records: array<u32>;
 // Three runs of a word a slot: the rays its tiles shoot, the rays it was given, and how many of its
-// own have started.
+// own have started. Then a bit a bin: whether a ray lit it since its probe was born.
 @group(0) @binding(14) var<storage, read_write> ray_words: array<atomic<u32>>;
 // `gi_split_normals.wgsl`'s, octahedral.
 @group(0) @binding(32) var normals: texture_2d<u32>;
+@group(0) @binding(16) var<uniform> ray_frame: RayFrame;
 @group(0) @binding(17) var<storage, read_write> ray_offset: array<u32>;
 @group(0) @binding(18) var<storage, read_write> quality: array<f32>;
-// Half floats: each cascade's merged light, then the finest probes' octahedral maps.
+// Half floats: each coarser cascade's merged light.
 @group(0) @binding(30) var<storage, read_write> merged: array<vec2<u32>>;
-@group(0) @binding(31) var light_out: texture_storage_2d<rgba16float, write>;
 
 fn world_at(pixel: vec2<u32>, depth: f32) -> vec3<f32> {
     let uv = (vec2<f32>(pixel) + vec2<f32>(0.5)) / vec2<f32>(split.size.xy);
@@ -121,7 +158,7 @@ fn unturn(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 fn body_at(p: vec3<f32>) -> u32 {
     var best = split.clock.w;
     var nearest = 1e30;
-    for (var i = 0u; i < SPLIT_BODIES; i = i + 1u) {
+    for (var i = 0u; i < split.parts.z; i = i + 1u) {
         let c = split.bodies[i].centre;
         if !(c.w > 0.0) {
             continue;
@@ -241,39 +278,4 @@ fn counter_at(word: u32) -> u32 {
 
 fn last_counter(word: u32) -> u32 {
     return (1u - split.clock.y) * COUNT_WORDS + word;
-}
-
-// Lock-free: an insert that meets a larger key takes its entry and carries that key on.
-fn insert_key(n: u32, key: u32) {
-    let c = split.cascades[n];
-    let base = split.clock.y * split.size.z + c.z;
-    var item = key;
-    var at = mix_key(item) & (c.y - 1u);
-    for (var i = 0u; i < SPLIT_WALK; i = i + 1u) {
-        let seen = atomicMin(&table[base + at], item);
-        if seen == SPLIT_NONE || seen == item {
-            return;
-        }
-        item = max(item, seen);
-        at = (at + 1u) & (c.y - 1u);
-    }
-    atomicAdd(&counters[counter_at(COUNT_LOST)], 1u);
-}
-
-// A key's slot in one half of a cascade's table, counted from the cascade's first.
-fn find_slot(n: u32, key: u32, half: u32) -> u32 {
-    let c = split.cascades[n];
-    let base = half * split.size.z + c.z;
-    var at = mix_key(key) & (c.y - 1u);
-    for (var i = 0u; i < SPLIT_WALK; i = i + 1u) {
-        let seen = atomicLoad(&table[base + at]);
-        if seen == key {
-            return slot_of[base + at];
-        }
-        if seen == SPLIT_NONE {
-            return SPLIT_NONE;
-        }
-        at = (at + 1u) & (c.y - 1u);
-    }
-    return SPLIT_NONE;
 }

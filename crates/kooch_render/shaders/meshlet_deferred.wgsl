@@ -22,10 +22,8 @@ struct MaterialParams {
     base_color: vec4<f32>,
     // x metallic, y roughness, z emissive, w pad.
     metallic_roughness_emissive_pad: vec4<f32>,
-    // albedo, normal, metal_roughness pool indices + pad.
-    // 0xffffffff = no map (fall back to scalars). Only the two-pass
-    // fragment path samples them; this path uses the scalars.
-    texture_indices: vec4<u32>,
+    // The colour it bounces, for the GI's rays.
+    bounce: vec4<f32>,
     // xy tiling, zw offset. See `MaterialParams` in `material/mod.rs`: this struct is declared here
     // and in two other shaders, and a test reads all three because a field added to two of them
     // fails silently rather than at compile time.

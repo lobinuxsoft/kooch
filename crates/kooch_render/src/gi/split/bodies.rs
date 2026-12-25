@@ -34,6 +34,14 @@ impl BodySlots {
         self.world as u32
     }
 
+    /// One past the last index a body holds.
+    pub(super) fn end(&self) -> u32 {
+        self.held
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(0, |i| i as u32 + 1)
+    }
+
     /// This frame's table for the shader. `near` is sorted by its ground's distance to the eye;
     /// past the cap the far ones light in the world's space.
     pub(super) fn fit(
