@@ -44,7 +44,7 @@ fn earth_altitude_stays_exact() {
         cell: IVec3::splat((EARTH / 3f64.sqrt() / 8.0) as i32),
     };
     let atlas = BlockAtlas::new(&device, 1024);
-    let pass = GeneratePass::new(&device, SPHERE, &atlas, 4).unwrap();
+    let pass = GeneratePass::new(&device, None, SPHERE, atlas.tiles(), 4).unwrap();
     let slot = 7;
     let job = Job::new(key, slot, &shape);
     let mut encoder = device.create_command_encoder(&Default::default());
@@ -146,7 +146,7 @@ fn shared_flips(device: &wgpu::Device, queue: &wgpu::Queue, shape: &Shape) -> (u
         }
     }
     let atlas = BlockAtlas::new(device, 64);
-    let pass = GeneratePass::new(device, FINE, &atlas, 32).unwrap();
+    let pass = GeneratePass::new(device, None, FINE, atlas.tiles(), 32).unwrap();
     let jobs: Vec<Job> = (0u32..)
         .zip(pairs.iter().flat_map(|(a, b, _)| [*a, *b]))
         .map(|(slot, key)| Job::new(key, slot, &shape))

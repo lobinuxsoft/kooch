@@ -30,7 +30,7 @@ use crate::component::Terrain;
 use crate::eval::Generator;
 use crate::lod::Base;
 use crate::roster::{Roster, Signature};
-use crate::runtime::{Inputs, Runtime};
+use crate::runtime::{Code, Inputs, Runtime};
 use crate::sight::Cone;
 use crate::stamp::Stack;
 pub use ray::{GroundHit, ground_at, ground_hit_without, ground_hits};
@@ -116,7 +116,9 @@ pub struct PlanetTerrain {
     pub(crate) roster: Roster,
     /// Selection, generation and meshing, all on the GPU (#2076).
     pub(crate) runtime: Option<Runtime>,
-    /// The GI field's fill (#2158), started with the runtime.
+    /// The compiled code while no runtime holds it (#2224).
+    code: Code,
+    /// The GI field's fill (#2158), compiled with the rest.
     field_fill: Option<crate::runtime::FieldFill>,
     /// Set when the GPU side could not be built, so it is not tried every frame.
     broken: bool,
@@ -145,12 +147,21 @@ pub(crate) struct Found {
     pub cell: kooch_ecs::hierarchy::GridCell,
 }
 
+/// The frame's device, held apart from the resources the terrain changes.
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    cache: Option<wgpu::PipelineCache>,
+}
+
 /// Chooses, generates and draws every planet's blocks. Does nothing where nothing draws.
 pub fn sync_planets(resources: &mut Resources) {
     // Read without a GPU too: the remote host meshes its ground colliders from them (#1949).
-    let gpu = resources
-        .get::<GpuContext>()
-        .map(|gpu| (gpu.device().clone(), gpu.queue().clone()));
+    let gpu = resources.get::<GpuContext>().map(|gpu| Gpu {
+        device: gpu.device().clone(),
+        queue: gpu.queue().clone(),
+        cache: gpu.pipeline_cache().cloned(),
+    });
     let found = {
         profiling::scope!("planet: gather");
         gather(resources)
@@ -168,10 +179,12 @@ pub fn sync_planets(resources: &mut Resources) {
         .is_some_and(|before| before != epoch);
     // The region goes back with the runtime, never alone: the runtime's meshes and free lists live
     // in it, and a runtime outliving it allocates over a wiped region.
-    if (found.is_empty() || renewed) && state.runtime.take().is_some() {
+    if (found.is_empty() || renewed)
+        && let Some(runtime) = state.runtime.take()
+    {
+        state.code = Code::Ready(Box::new(runtime.into_kit()));
         tracing::debug!(target: "kooch_terrain", renewed, "the runtime and its region are released");
         // The cascades hold the old tree's ground, and nothing refills them until a runtime runs.
-        state.field_fill = None;
         resources.remove::<kooch_render::gi::GiField>();
         if let Some(mut meshes) = resources.remove::<GpuMeshes>() {
             meshes.ask_region(None);
@@ -179,24 +192,6 @@ pub fn sync_planets(resources: &mut Resources) {
             meshes.set_payload(None);
             meshes.set_field(None);
             resources.insert(meshes);
-        }
-    }
-    // Only once a planet exists: a scene without one compiles nothing and reserves no region.
-    if let Some((device, queue)) = &gpu
-        && state.runtime.is_none()
-        && !state.broken
-        && !found.is_empty()
-    {
-        match Runtime::new(device, queue) {
-            Ok(mut runtime) => {
-                tracing::debug!(target: "kooch_terrain", "the runtime starts");
-                resend(&mut runtime, device, &state.sources);
-                state.runtime = Some(runtime);
-            }
-            Err(why) => {
-                tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
-                state.broken = true;
-            }
         }
     }
     let alive: Vec<Entity> = found.iter().map(|f| f.entity).collect();
@@ -223,8 +218,8 @@ pub fn sync_planets(resources: &mut Resources) {
             }
             let base = source.as_deref().unwrap_or(BARE_SPHERE);
             let (mut source, mut guids) = joined(resources, planet.entity, base, &volumes);
-            if let (Some(runtime), Some((device, _))) = (&mut state.runtime, &gpu)
-                && let Err(why) = runtime.set_generator(device, index, &source)
+            if let (Some(runtime), Some(gpu)) = (&mut state.runtime, &gpu)
+                && let Err(why) = runtime.set_generator(&gpu.device, index, &source)
             {
                 tracing::error!(
                     target: "kooch_terrain",
@@ -237,9 +232,18 @@ pub fn sync_planets(resources: &mut Resources) {
         }
     }
     placed.truncate(state.roster.len());
+    // Only once a planet exists: a scene without one compiles nothing and reserves no region. Before
+    // the stamps, which a new runtime takes this frame.
+    if let Some(gpu) = &gpu
+        && state.runtime.is_none()
+        && !state.broken
+        && !found.is_empty()
+    {
+        start(&mut state, gpu);
+    }
     stack::sync_stacks(&mut state, &placed, &found);
     bodies::publish(resources, &found, &state);
-    let Some((device, queue)) = gpu else {
+    let Some(Gpu { device, queue, .. }) = gpu else {
         resources.insert(state);
         return;
     };
@@ -254,7 +258,7 @@ pub fn sync_planets(resources: &mut Resources) {
     );
     let origin = kooch_ecs::hierarchy::WorldOrigin::get(resources);
     let mut clock = pace::Clock::start();
-    let mut busy = false;
+    let mut busy = state.code.is_making() && !found.is_empty();
     let mut pool = None;
     if let Some(runtime) = &mut state.runtime
         && let Some(mut meshes) = resources.remove::<GpuMeshes>()
@@ -276,7 +280,7 @@ pub fn sync_planets(resources: &mut Resources) {
                 &device,
                 &queue,
                 runtime,
-                &mut state.field_fill,
+                state.field_fill.as_mut(),
                 origin.offset(),
                 eye,
             );
@@ -339,17 +343,40 @@ pub fn sync_planets(resources: &mut Resources) {
     resources.insert(stats);
 }
 
-/// Gives a new runtime every generator held. The roster only sends one when a signature changes,
-/// and a planet that comes back with its old signature would find no generator.
-fn resend(runtime: &mut Runtime, device: &wgpu::Device, sources: &[Option<Arc<str>>]) {
-    for (index, source) in sources.iter().enumerate() {
-        let (Some(source), Ok(index)) = (source, u32::try_from(index)) else {
+/// Starts the runtime once its code is compiled: a thread does it, and the frame goes on.
+fn start(state: &mut PlanetTerrain, gpu: &Gpu) {
+    let wanted = state.sources.iter().flatten().cloned().collect();
+    let mut kit = match state.code.take(&gpu.device, gpu.cache.as_ref(), wanted) {
+        None => return,
+        Some(Ok(kit)) => kit,
+        Some(Err(why)) => {
+            tracing::error!(target: "kooch_terrain", "planet terrain unavailable: {why}");
+            state.broken = true;
+            return;
+        }
+    };
+    tracing::debug!(target: "kooch_terrain", "the runtime starts");
+    profiling::scope!("planet: start");
+    if let Some(fill) = kit.fill.take() {
+        state.field_fill = Some(fill);
+    }
+    let mut runtime = Runtime::new(&gpu.device, &gpu.queue, kit);
+    // Every generator held: the roster only sends one when a signature changes, and a planet that
+    // comes back with its old signature would find none.
+    for index in 0..state.sources.len() {
+        let Some(source) = state.sources[index].clone() else {
             continue;
         };
-        if let Err(why) = runtime.set_generator(device, index, source) {
-            tracing::error!(target: "kooch_terrain", index, "a held generator does not compile:\n{why}");
+        if let Err(why) = runtime.set_generator(&gpu.device, index as u32, &source) {
+            tracing::error!(
+                target: "kooch_terrain",
+                index,
+                "its generator does not compile; drawing the bare sphere:\n{why}",
+            );
+            set_generator(state, index as u32, BARE_SPHERE, Vec::new());
         }
     }
+    state.runtime = Some(runtime);
 }
 
 /// One renderer per planet index, its rows' template: what material they draw with.

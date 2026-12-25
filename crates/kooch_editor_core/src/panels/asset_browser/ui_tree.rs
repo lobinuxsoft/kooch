@@ -2,6 +2,7 @@
 //! the files or the search; opening a folder shows its children, it does not rebuild. What
 //! `kooch_ui` has no widget for yet — menus, the name fields, drag payloads — is egui over a row.
 
+mod disk;
 mod markup;
 mod overlay;
 
@@ -12,14 +13,12 @@ use std::sync::Arc;
 
 use kooch_ui::{UiNode, UiTree};
 
+use self::disk::Disk;
 use self::markup::{Row, caret, folder_icon};
 use super::tree::{AssetNav, AssetRow, PendingCreate, RenameState};
 use crate::actions::EditorAction;
 use crate::panels::inspector::AssetCatalogEntry;
 use crate::ui_panel::UiPanel;
-
-/// Seconds between walks of the disk for files the catalog does not list: code, notes, folders.
-const RESCAN: f64 = 1.0;
 
 /// What the shown document was built from and what it holds.
 #[derive(Clone)]
@@ -32,8 +31,7 @@ struct Built {
     nodes: Arc<Vec<Nodes>>,
     /// The rows drawn selected.
     selected: Arc<HashSet<usize>>,
-    /// The disk as last walked, and when.
-    disk: (u64, f64),
+    disk: Disk,
 }
 
 /// A row's row, caret, icon and children nodes.
@@ -99,18 +97,13 @@ pub(super) fn draw(
     let id = ui.id().with("asset_browser_ui_tree");
     let now = ui.input(|input| input.time);
     let built: Option<Built> = ui.data(|data| data.get_temp(id));
-    let disk = match built.as_ref().map(|built| built.disk) {
-        Some((hash, at)) if now - at < RESCAN => (hash, at),
-        last => {
-            let hash = walked(inputs.roots);
-            // A file listed but not in the database cannot be opened, so the database follows.
-            if last.is_some_and(|(before, _)| before != hash) {
-                actions.push(EditorAction::RescanAssets);
-            }
-            (hash, now)
-        }
-    };
-    let stamp = stamp(inputs, disk.0);
+    let last = built.as_ref().map(|built| &built.disk);
+    let disk = Disk::read(last, inputs.roots, now);
+    // A file listed but not in the database cannot be opened, so the database follows.
+    if last.is_some_and(|last| last.hash != disk.hash) {
+        actions.push(EditorAction::RescanAssets);
+    }
+    let stamp = stamp(inputs, disk.hash);
     let kept = built
         .as_ref()
         .filter(|built| built.stamp == stamp && panel.tree.is_some())
@@ -237,7 +230,7 @@ fn rebuilt(
     panel: &mut UiPanel,
     inputs: &Inputs<'_>,
     stamp: u64,
-    disk: (u64, f64),
+    disk: Disk,
     before: Option<&Built>,
 ) -> Built {
     let (tree, rows) = markup::build(inputs);
@@ -293,30 +286,6 @@ fn stamp(inputs: &Inputs<'_>, disk: u64) -> u64 {
         inputs.active_settings,
     )
         .hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Every path under the roots, as a hash: what changes when a file no catalog lists appears.
-fn walked(roots: &[(&str, &Path, bool)]) -> u64 {
-    fn walk(dir: &Path, hasher: &mut impl Hasher) {
-        let Ok(read) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = read.flatten().map(|entry| entry.path()).collect();
-        entries.sort();
-        for path in entries {
-            path.hash(hasher);
-            let name = path.file_name().map(|name| name.to_string_lossy());
-            let skipped = name.is_some_and(|name| name == "target" || name.starts_with('.'));
-            if path.is_dir() && !skipped {
-                walk(&path, hasher);
-            }
-        }
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for (_, root, _) in roots {
-        walk(root, &mut hasher);
-    }
     hasher.finish()
 }
 

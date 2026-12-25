@@ -14,7 +14,7 @@ pub(super) fn fill(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     runtime: &Runtime,
-    fill: &mut Option<FieldFill>,
+    fill: Option<&mut FieldFill>,
     origin: DVec3,
     eye: DVec3,
 ) {
@@ -22,20 +22,10 @@ pub(super) fn fill(
         return;
     };
     if !settings.enabled {
-        *fill = None;
         resources.remove::<GiField>();
         return;
     }
-    if fill.is_none() {
-        match FieldFill::new(device) {
-            Ok(made) => *fill = Some(made),
-            Err(why) => {
-                tracing::error!(target: "kooch_terrain", "gi field unavailable:\n{why}");
-                return;
-            }
-        }
-    }
-    let Some(filler) = fill.as_mut() else {
+    let Some(filler) = fill else {
         return;
     };
     let reach = f64::from(settings.field_reach.clamp(8.0, 256.0));
@@ -43,14 +33,7 @@ pub(super) fn fill(
         .get::<GiField>()
         .is_none_or(|f| f.reach() != reach)
     {
-        // A new field holds nothing: the fill starts every window over.
-        *filler = match FieldFill::new(device) {
-            Ok(made) => made,
-            Err(why) => {
-                tracing::error!(target: "kooch_terrain", "gi field unavailable:\n{why}");
-                return;
-            }
-        };
+        filler.restart();
         resources.insert(GiField::new(device, reach));
     }
     if let Some(field) = resources.get::<GiField>() {

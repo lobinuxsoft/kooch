@@ -44,6 +44,7 @@ struct Flight<T> {
 pub(super) struct GroundGpu<T> {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    cache: Option<wgpu::PipelineCache>,
     atlas: BlockAtlas,
     /// By planet and revision; `None` when the generator does not compile.
     passes: HashMap<(u32, u32), Option<GeneratePass>>,
@@ -55,7 +56,9 @@ impl<T> GroundGpu<T> {
     /// The frame's device where there is one, or a compute-only device of its own: the editor's
     /// remote host simulates with no window and no GPU context.
     pub(super) fn acquire(resources: &Resources) -> Option<Self> {
-        let (device, queue) = match resources.get::<GpuContext>() {
+        let gpu = resources.get::<GpuContext>();
+        let cache = gpu.and_then(|gpu| gpu.pipeline_cache().cloned());
+        let (device, queue) = match gpu {
             Some(gpu) => (gpu.device().clone(), gpu.queue().clone()),
             None => headless()?,
         };
@@ -77,6 +80,7 @@ impl<T> GroundGpu<T> {
         Some(Self {
             device,
             queue,
+            cache,
             atlas,
             passes: HashMap::new(),
             flights,
@@ -99,11 +103,17 @@ impl<T> GroundGpu<T> {
         for order in orders {
             let pass = (order.key.planet, order.twin);
             if !self.passes.contains_key(&pass) {
-                let compiled = GeneratePass::new(&self.device, &order.source, &self.atlas, SLOTS)
-                    .inspect_err(|why| {
-                        tracing::warn!(target: "kooch_terrain", "ground pass does not compile: {why}");
-                    })
-                    .ok();
+                let compiled = GeneratePass::new(
+                    &self.device,
+                    self.cache.as_ref(),
+                    &order.source,
+                    self.atlas.tiles(),
+                    SLOTS,
+                )
+                .inspect_err(|why| {
+                    tracing::warn!(target: "kooch_terrain", "ground pass does not compile: {why}");
+                })
+                .ok();
                 self.passes
                     .retain(|(planet, _), _| *planet != order.key.planet);
                 self.passes.insert(pass, compiled);

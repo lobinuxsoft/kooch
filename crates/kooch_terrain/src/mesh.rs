@@ -189,6 +189,7 @@ impl MeshPass {
         };
         let count = first(compile(
             device,
+            None,
             "terrain_count",
             &count,
             &["count_main"],
@@ -196,6 +197,7 @@ impl MeshPass {
         )?)?;
         let write = first(compile(
             device,
+            None,
             "terrain_write",
             &write,
             &["write_main"],

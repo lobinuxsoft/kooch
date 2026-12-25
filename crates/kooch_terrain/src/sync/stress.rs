@@ -17,7 +17,7 @@ use kooch_render::meshlet::{
 };
 
 use super::{Found, fill_planets, renderers};
-use crate::runtime::{Audit, Inputs, Runtime};
+use crate::runtime::{Audit, Inputs, Kit, Runtime};
 use crate::test_device::try_acquire;
 use crate::{Cone, Planets, Terrain, View};
 
@@ -203,7 +203,11 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, seed: u64, frames: u32, drive
     let mut stage = Stage::default();
     let mut shape = 0;
     let fresh = |device: &wgpu::Device, shape: usize| {
-        let mut runtime = Runtime::new(device, queue).expect("the runtime starts");
+        let mut runtime = Runtime::new(
+            device,
+            queue,
+            Kit::build(device, None, None, &[]).expect("the runtime compiles"),
+        );
         for planet in 0..2 {
             runtime
                 .set_generator(device, planet, HILLS[shape])

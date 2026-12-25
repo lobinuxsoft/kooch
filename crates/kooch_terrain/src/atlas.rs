@@ -19,7 +19,7 @@ pub struct BlockAtlas {
 impl BlockAtlas {
     /// Room for `capacity` blocks, rounded up to whole layers of 32 × 32 tiles.
     pub fn new(device: &wgpu::Device, capacity: u32) -> Self {
-        let tiles = tiles_for(capacity.min(max_blocks(device)));
+        let tiles = Self::tiles_at(device, capacity);
         let size = tiles * TILE_SAMPLES;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("kooch_terrain::atlas"),
@@ -44,6 +44,11 @@ impl BlockAtlas {
             view,
             tiles,
         }
+    }
+
+    /// The tiles an atlas made for `capacity` has.
+    pub(crate) fn tiles_at(device: &wgpu::Device, capacity: u32) -> UVec3 {
+        tiles_for(capacity.min(max_blocks(device)))
     }
 
     /// Grows to hold `capacity` blocks, copying every tile on the queue; false at the ceiling.

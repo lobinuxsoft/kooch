@@ -11,9 +11,10 @@ pub(crate) struct Pass {
 /// Every entry of `source` the runtime runs, compiled with `constants`.
 pub(crate) fn compile(
     device: &wgpu::Device,
-    label: &'static str,
+    cache: Option<&wgpu::PipelineCache>,
+    label: &str,
     source: &str,
-    entries: &'static [&'static str],
+    entries: &[&'static str],
     constants: &[(&str, f64)],
 ) -> Result<Vec<Pass>, String> {
     let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
@@ -64,7 +65,7 @@ pub(crate) fn compile(
                     constants,
                     ..Default::default()
                 },
-                cache: None,
+                cache,
             });
             Ok(Pass {
                 name,

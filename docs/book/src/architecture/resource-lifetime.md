@@ -59,6 +59,9 @@ Not leaks, and "fixing" them would undo measured work:
 - Buffers carry `GROWTH = 2` slack and never shrink (#1558).
 - The shadow page atlas is a fixed pool, 128 MiB at the defaults, allocated once
   and reused.
+- The terrain's compiled shaders outlive its scene: a scene change frees its
+  atlas and meshes, and the next planet reuses the code. The first load compiles
+  it on a thread, so its planet appears a moment after the scene (#2224).
 - Hi-Z pyramids retire through a triple-buffered queue: Mesa radv invalidates
   bind groups dropped while in flight.
 

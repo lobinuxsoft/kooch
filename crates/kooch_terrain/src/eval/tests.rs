@@ -65,7 +65,7 @@ fn generate(
     shape: &Shape,
 ) -> (BlockAtlas, Vec<BlockKey>, Vec<Job>) {
     let atlas = BlockAtlas::new(device, 64);
-    let pass = GeneratePass::new(device, NOISY, &atlas, 16).unwrap();
+    let pass = GeneratePass::new(device, None, NOISY, atlas.tiles(), 16).unwrap();
     let directions = [
         DVec3::new(1.0, 0.3, -0.2),
         DVec3::new(-0.4, 1.0, 0.7),

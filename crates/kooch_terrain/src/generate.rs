@@ -270,15 +270,16 @@ pub struct GeneratePass {
 
 impl GeneratePass {
     /// `generator` defines `fn planet(input: PlanetInput) -> f32`; `batch` is the most blocks one
-    /// [`record`](Self::record) generates. `atlas` fixes the tile layout. A generator that does not
+    /// [`record`](Self::record) generates. `tiles` is the atlas's layout. A generator that does not
     /// compile is an error here, never a wgpu validation panic.
     pub fn new(
         device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
         generator: &str,
-        atlas: &BlockAtlas,
+        tiles: glam::UVec3,
         batch: u32,
     ) -> Result<Self, String> {
-        let source = compose(generator, atlas.tiles());
+        let source = compose(generator, tiles);
         validate(&source)?;
         let jobs_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -326,7 +327,7 @@ impl GeneratePass {
             label: Some("kooch_terrain::generate"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = compute(device, &module, &layout, "generate_main");
+        let pipeline = compute(device, cache, &module, &layout, "generate_main");
         let batch = batch.max(1);
         let jobs = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kooch_terrain::generate::jobs"),
@@ -441,6 +442,7 @@ impl GeneratePass {
 
 fn compute(
     device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
     module: &wgpu::ShaderModule,
     layout: &wgpu::BindGroupLayout,
     entry: &str,
@@ -459,6 +461,6 @@ fn compute(
             constants: &[],
             zero_initialize_workgroup_memory: false,
         },
-        cache: None,
+        cache,
     })
 }
