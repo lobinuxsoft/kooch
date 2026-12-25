@@ -31,7 +31,7 @@ pub struct Terrain {
     /// The highest the generator may raise the ground above `radius`. Higher costs blocks.
     #[reflect(range = LENGTH_RANGE)]
     pub relief: f32,
-    /// The deepest a cave may reach below `radius`; under it the core is solid.
+    /// The deepest the generator may dig below `radius`; under it only a stamp digs.
     #[reflect(range = LENGTH_RANGE)]
     pub depth: f32,
     /// The edge of a voxel next to the camera: the finest detail the ground can have.
