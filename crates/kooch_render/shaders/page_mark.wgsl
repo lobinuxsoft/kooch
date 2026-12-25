@@ -27,7 +27,8 @@ struct PageView {
     // a local light is DISTANT, z 1 when the per-light loop runs on froxels, w the distance gate in
     // multiples of a light's own range.
     density: vec4<f32>,
-    // x how far, in PAGES, a receiver dilates its request; 0 = off.
+    // x how far, in PAGES, a receiver dilates its request; 0 = off. y the share of an octave two sun
+    // levels mix over.
     halo: vec4<f32>,
     // The sun anchor, as `PageRaster` carries it. See `sun_frame`.
     anchor: vec4<f32>,
@@ -336,16 +337,15 @@ fn sun_page_at(slot: u32, world: vec3<f32>, level: u32) -> vec2<u32> {
     return vec2<u32>(index, level);
 }
 
+// `sun_octave` of a sample.
+fn sun_asks(world: vec3<f32>, wanted: f32) -> f32 {
+    let reach = sun_reach(world, pages.eye_and_base.xyz);
+    return sun_octave(reach, wanted, pages.eye_and_base.w, pages.strides.x, pages.chain.x);
+}
+
 // One page of the sun's clipmap.
 fn sun_page_for(slot: u32, world: vec3<f32>, wanted: f32) -> vec2<u32> {
-    let base = pages.eye_and_base.w;
-    let texels = f32(pages.chain.y);
-    // Containment is a ceiling on how far the sample is, density a floor
-    // on how fine the level may be. Mirrors `mark_sun_cell`.
-    let contain = f32(sun_contain(world));
-    let density = select(0.0, floor(log2(max(wanted * texels / base, 1.0))), wanted * texels > base);
-    let level = min(u32(max(contain, density)), pages.chain.w - 1u);
-    return sun_page_at(slot, world, level);
+    return sun_page_at(slot, world, min(u32(sun_asks(world, wanted)), pages.chain.w - 1u));
 }
 
 fn mark_sun_page(page: vec2<u32>) {
@@ -375,6 +375,10 @@ fn mark_sun(slot: u32, world: vec3<f32>, wanted: f32, dither: vec2<f32>) -> vec2
     }
     let page = sun_page_for(slot, world, wanted);
     mark_sun_page(page);
+    // The level the shading mixes this one with near its edge.
+    if page.y + 1u < pages.chain.w && sun_blend(sun_asks(world, wanted), pages.halo.y) > 0.0 {
+        mark_sun_page(sun_page_at(slot, world, page.y + 1u));
+    }
     // A page the plan denies falls back to coarser levels the reader walks. One is marked so the
     // walk finds it, at 4^-SUN_FALLBACK the pages and a rank funded first (#2136).
     let coarse = min(page.y + SUN_FALLBACK, pages.chain.w - 1u);

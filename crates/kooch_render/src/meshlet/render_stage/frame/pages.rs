@@ -37,6 +37,8 @@ pub(super) struct PageSettings {
     geometry: bool,
     /// How far, in pages, a receiver dilates its request (#1022).
     halo: f32,
+    /// See `ShadowSettings::page_blend`.
+    blend: f32,
     min_pixels: u32,
     /// The sun clipmap's nesting; a change rebuilds the page machine (#2026).
     clipmap: ClipmapConfig,
@@ -143,6 +145,7 @@ pub(super) fn page_settings(resources: &Resources) -> PageSettings {
         mesh: shadows.mesh_shaders,
         geometry: shadows.page_geometry,
         halo: shadows.page_halo,
+        blend: shadows.page_blend,
         min_pixels: shadows.page_min_pixels,
         reach: shadows.page_light_reach,
         clipmap: shadows.clipmap,

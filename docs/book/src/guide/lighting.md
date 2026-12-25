@@ -63,7 +63,9 @@ Two things light a scene that are not lights, and both are fields of the project
   f-number) before touching the lights. f/16 at 1/125 s and ISO 100 is a sunny day; f/2.8 is the
   default, between a sunny exterior and a room.
 - **Ambient** — `ambient_sky_color`, `ambient_ground_color`, `ambient_intensity`. A fill from
-  above and below, so a surface facing away from every light is dark rather than black.
+  above and below, so a surface facing away from every light is dark rather than black. With GI on
+  it is the least light a surface gets: a cave, the inside of a shadow and a planet's night side take
+  it. Raise it for a brighter night, or set it to 0 for black shade.
 
 The render settings ship with the game and belong in version control. They are the author's, not
 the player's.
@@ -115,8 +117,8 @@ it. From space, every planet is a shell. Up to eight shells, the nearest, are dr
 
 Inside an atmosphere, the sky also lights the scene through the global illumination: what a
 surface sees of the sky — blue overhead, the sunset's glow on one side, the lit ground below —
-replaces the ambient's two colours. Without an atmosphere, or with GI off, the ambient colours
-above still apply.
+replaces the ambient's two colours where it is brighter, and they remain the least at night. Without
+an atmosphere, or with GI off, they are the whole ambient.
 
 ## Seeing what the lights do
 

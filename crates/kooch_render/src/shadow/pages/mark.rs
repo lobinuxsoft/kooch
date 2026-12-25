@@ -200,6 +200,8 @@ pub struct PageMarker {
     /// 0 = off, which is what a directly-constructed marker measures
     /// with. Epic's `PageDilationOffset`.
     halo: f32,
+    /// The share of an octave two sun levels mix over (#2164).
+    blend: f32,
     last: Option<MarkCounts>,
 }
 
@@ -287,6 +289,7 @@ impl PageMarker {
             capacity: (1, 1),
             coverage: 0,
             halo: 0.0,
+            blend: 0.0,
             reach: 0,
             last: None,
         }
@@ -295,6 +298,11 @@ impl PageMarker {
     /// How far, in pages, a receiver dilates its page request.
     pub fn set_halo(&mut self, pages: f32) {
         self.halo = pages.max(0.0);
+    }
+
+    /// Asks for the next sun level too where the shading mixes both. The raster needs the same.
+    pub fn set_blend(&mut self, band: f32) {
+        self.blend = band.clamp(0.0, 1.0);
     }
 
     /// Projected radius, in screen pixels, under which a local light is DISTANT: one page per cube

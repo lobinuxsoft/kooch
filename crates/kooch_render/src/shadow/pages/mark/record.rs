@@ -146,7 +146,7 @@ impl PageMarker {
                     // range. See `light_out_of_reach`.
                     self.reach as f32,
                 ],
-                halo: [self.halo, 0.0, 0.0, 0.0],
+                halo: [self.halo, self.blend, 0.0, 0.0],
                 anchor,
                 whole,
             }),

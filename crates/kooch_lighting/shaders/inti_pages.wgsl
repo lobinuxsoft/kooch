@@ -252,9 +252,8 @@ fn inti_page_march(
 }
 
 
-/// Sun shadow from the page pool: walks out from the coarsest containing level, since any resident
-/// page holds valid depth. No constant depth bias, as Unreal: the normal step and the receiver plane
-/// cover it (#2008).
+/// Sun shadow from the page pool. Near its edge a level mixes with the next one, and the last with
+/// no shadow, or each handover draws a line on the ground (#2164).
 fn inti_page_shadow(
     world_position: vec3<f32>,
     normal: vec3<f32>,
@@ -266,15 +265,44 @@ fn inti_page_shadow(
     if inti_pages.layer.z != 0u {
         return inti_page_march(world_position, normal, n_dot_l, 0.0);
     }
-    let basis = sun_frame(inti_pages.sun.xyz, inti_pages.anchor, inti_pages.whole);
+    let base = inti_pages.world.x;
+    let side = inti_pages.space.z;
+    let band = inti_pages.eye.w;
+    let last = inti_pages.chain.x - 1u;
+    let reach = sun_reach(world_position, inti_pages.eye.xyz);
+    let edge = sun_edge(reach, base, side);
+    if u32(edge) > last {
+        return 1.0;
+    }
+    // The level the marking asked for, and not the finest page at hand: a neighbour's finer page
+    // ends in a line of its own.
+    let depth = dot(world_position - inti.camera_position, inti.camera_forward);
+    let first = inti_pages.views.x * inti_pages.views.y;
+    let pushed = inti_page_slots[first * PAGE_READ + PAGE_LOD];
+    let wanted = inti_pages.bias.y * abs(depth) * exp2(f32(pushed));
+    let octave = sun_octave(reach, wanted, base, side, inti_pages.pool.w);
+    let level = min(u32(octave), last);
+    let near = inti_page_walk(world_position, normal, level);
+    var lit = near.x;
+    let coarse = sun_blend(octave, band);
+    // A walk that already climbed past this level has read the next one.
+    if coarse > 0.0 && level < last && near.y <= f32(level) {
+        lit = mix(lit, inti_page_walk(world_position, normal, level + 1u).x, coarse);
+    }
+    if u32(edge) == last {
+        lit = mix(lit, 1.0, sun_blend(edge, band));
+    }
+    return lit;
+}
 
+/// The sun's occlusion from `first` or the first readable level past it: x how lit, y that level.
+/// No constant depth bias, as Unreal: the normal step and the receiver plane cover it (#2008).
+fn inti_page_walk(world_position: vec3<f32>, normal: vec3<f32>, first: u32) -> vec2<f32> {
+    let basis = sun_frame(inti_pages.sun.xyz, inti_pages.anchor, inti_pages.whole);
     let base = inti_pages.world.x;
     let side = inti_pages.space.z;
     let page_texels = inti_pages.pool.w;
-
-    // Containment is the level floor, measured before the offset, which the page key then follows.
-    // Mirrors `mark_sun`'s `contain`.
-    var level = sun_level(sun_reach(world_position, inti_pages.eye.xyz), base, side);
+    var level = first;
 
     // 🔴 Jump instead of walk: `cs_lod_offsets` stored how many levels up the first readable page is
     // (Unreal's `LODOffset`). The loop stays for stale hints.
@@ -339,7 +367,7 @@ fn inti_page_shadow(
         // Contact hardening (#2124): reversed-Z along the sun, so depth × 2·span is metres, and
         // the disc widens the shadow by `tan` of its radius per metre of gap.
         if inti_pages.bias.w > 0.0 {
-            return inti_page_pcss(
+            let lit = inti_page_pcss(
                 origin,
                 layer,
                 texel,
@@ -352,9 +380,10 @@ fn inti_page_shadow(
                 0u,
                 inti_page_rotation(world_position),
             );
+            return vec2<f32>(lit, f32(level));
         }
         // Bilinear PCF, clamped inside the page — see `inti_page_filter` for both halves.
-        return inti_page_filter(
+        let lit = inti_page_filter(
             origin,
             layer,
             texel,
@@ -364,11 +393,13 @@ fn inti_page_shadow(
             grid,
             max(inti_pages.world.w, 1.0),
         );
+        return vec2<f32>(lit, f32(level));
     }
     // No page anywhere in the chain. Lit, not shadowed: a point nobody marked is a point the frame
     // never looked at, and guessing dark there would put shadow where no data exists.
-    return 1.0;
+    return vec2<f32>(1.0, f32(level));
 }
+
 /// A local light's shadow from the page pool, so lamps past the cube budget still shadow. Walks
 /// finest first and never lands coarser than marked; a spot writes the one face `mark_local`
 /// assigns.

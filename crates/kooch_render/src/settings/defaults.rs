@@ -10,6 +10,7 @@ impl Default for RenderSettings {
             shadow_page_march: false,
             shadow_page_geometry: default_shadow_page_geometry(),
             shadow_page_halo: default_shadow_page_halo(),
+            shadow_level_blend: default_level_blend(),
             shadow_clipmap_levels: default_shadow_clipmap_levels(),
             shadow_clipmap_base: default_shadow_clipmap_base(),
             meshlet_lod_error: default_meshlet_lod_error(),

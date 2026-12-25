@@ -114,6 +114,15 @@ pub struct RenderSettings {
     #[serde(default = "default_shadow_page_halo")]
     #[reflect(group = "Shadows: virtual pages", shown_when = PAGES_ON)]
     pub shadow_page_halo: f32,
+    /// How much of a sun clipmap level fades into the next, or into no shadow after the last one. 0
+    /// cuts; wider is smoother, and reads two levels over more of the screen (#2164).
+    #[serde(default = "default_level_blend")]
+    #[reflect(
+        group = "Shadows: virtual pages",
+        range = SHADOW_LEVEL_BLEND_RANGE,
+        shown_when = PAGES_ON
+    )]
+    pub shadow_level_blend: f32,
     /// Sun clipmap levels: each one doubles the reach (#2026).
     #[serde(default = "default_shadow_clipmap_levels")]
     #[reflect(
@@ -392,6 +401,7 @@ impl RenderSettings {
             mesh_shaders: self.mesh_shaders,
             page_geometry: self.shadow_page_geometry,
             page_halo: self.shadow_page_halo,
+            page_blend: self.shadow_level_blend.clamp(0.0, 1.0),
             max_distance: self.shadow_distance,
             cascade_texels: self.shadow_cascade_texels,
             enabled: self.shadows_enabled && !shadows_off_by_environment(),
