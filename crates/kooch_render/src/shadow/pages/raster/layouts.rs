@@ -94,8 +94,7 @@ pub(super) fn compact_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// `cs_invalidate`'s own layout: the table, the moved spheres and the
-/// lights — none of which the other compact entries touch.
+/// `cs_invalidate`'s own layout: the table, the counters, the moved spheres and the lights.
 pub(super) fn invalidate_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let c = wgpu::ShaderStages::COMPUTE;
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -103,6 +102,7 @@ pub(super) fn invalidate_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout 
         entries: &[
             uniform_entry(0, true, c),
             buffer_entry(2, false, c),
+            buffer_entry(4, false, c),
             buffer_entry(10, true, c),
             buffer_entry(11, true, c),
             buffer_entry(14, true, c),
