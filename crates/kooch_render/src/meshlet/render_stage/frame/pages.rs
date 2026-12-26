@@ -322,9 +322,10 @@ impl MeshletRenderStage {
             scopes.note(
                 "shadow pages",
                 format!(
-                    "drawn={} cached={} scene={} terrain={} pairs={} tests={} top={}:{} lost={}",
+                    "drawn={} cached={} unasked={} scene={} terrain={} pairs={} tests={} top={}:{} lost={}",
                     counts.listed,
                     counts.cached,
+                    counts.unasked,
                     counts.voided[0],
                     counts.voided[1],
                     counts.pairs,

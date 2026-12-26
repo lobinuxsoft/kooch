@@ -74,7 +74,8 @@ cannot answer:
 | `--requests` | who asked for the work: each GPU scope's `key=value` data (`GpuScopes::note`), its mean a frame, in the fastest and slowest quarter, and its max. A requester whose count climbs with the slow quarter is the one dropping the FPS. |
 | `--over-time` | the capture in ten chronological buckets, and a warning when the last drifts more than 10 % from the first. |
 
-`shadow pages` notes why a frame drew the pages it drew (#2020): `drawn` and `cached` pages, those voided
+`shadow pages` notes why a frame drew the pages it drew (#2020): `drawn` and `cached` pages, the stale
+ones let go because nothing asked for them (`unasked`), those voided
 by a moved caster of the `scene` or by a block of `terrain` that changed detail, the `pairs` of page and
 meshlet drawn, the `tests` that found them, the `top` level by tests, and the pairs `lost` for want of room.
 

@@ -39,6 +39,11 @@
 // Per lamp slot: whether its cull runs this frame (#1860). The CPU writes its own reasons first.
 @group(0) @binding(13) var<storage, read_write> lamp_need: array<u32>;
 const COMPACT_GROUP: u32 = 64u;
+// Frames a sun page a caster voided is still drawn for after its last request: the jitter asks for
+// a page at the edge of the view one frame in a few, and its neighbours' filter reads it.
+const VOIDED_GRACE: u32 = 8u;
+// Past any age limit: the next `age_view` frees the page.
+const LONG_AGO: u32 = 0x40000000u;
 const EXPAND_GROUP: u32 = 64u;
 
 @compute @workgroup_size(COMPACT_GROUP, 1, 1)
@@ -122,6 +127,17 @@ fn cs_compact(
     if stamp == gen {
         atomicAdd(&page_counts[buckets + 4u], 1u);
         return;
+    }
+    // A stale sun page nobody asked for is let go, not drawn: a turning sun outdates every page
+    // every frame, and drew the 1 600 the pool still held for the few on screen (#2226).
+    if id.is_sun {
+        let unasked = raster.views.w - table_work[entry * PAGE_WORK + PAGE_ASKED];
+        if unasked > select(0u, VOIDED_GRACE, stamp == 0u) {
+            table_read[entry * PAGE_READ + PAGE_STAMP] = 0u;
+            table_work[entry * PAGE_WORK + PAGE_ASKED] = raster.views.w - LONG_AGO;
+            atomicAdd(&page_counts[buckets * 3u + 11u], 1u);
+            return;
+        }
     }
     // A lamp whose cull the gate kept closed has no survivors to draw this page with: defer it
     // unstamped rather than stamp it empty. Only a view the gate did not see reaches this (#1860).

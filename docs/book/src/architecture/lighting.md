@@ -1089,6 +1089,9 @@ density target, not the marking.**
   invalidates the pages its bounds overlap from the light's view — and
   none of that is a residency question, so none of it is here.
 
+A turning sun outdates every page every frame. Only the pages asked for that
+frame are drawn again; the stale rest are let go (#2226).
+
 ### The marking pass, on the GPU
 
 The census is a model. `KOOCH_PAGE_MARKING=1` runs the thing it models:
