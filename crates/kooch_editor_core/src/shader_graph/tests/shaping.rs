@@ -15,6 +15,7 @@ const SHAPE: Shape = Shape {
     radius: 10.0,
     relief: 10.0,
     depth: 10.0,
+    core: 0.0,
     voxel: 0.5,
     lod_distance: 32.0,
     reach: 0.0,
