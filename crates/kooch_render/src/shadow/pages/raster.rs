@@ -97,12 +97,9 @@ fn bucket(pool: PoolConfig) -> u32 {
 pub struct RasterCounts {
     /// Sun pages listed, per level summed.
     pub pages: u32,
-    /// Sun pages that did not fit their bucket. Non-zero means shadows
-    /// are missing.
+    /// Sun pages that did not fit their bucket: non-zero means shadows are missing.
     pub dropped: u32,
-    /// 🔴 Pages belonging to local lights, which are marked and allocated and rasterised. Reported
-    /// rather than ignored: a pool that looks full for a reason nobody stated is how a budget gets
-    /// mis-read, and lamps are what fills this one.
+    /// Pages belonging to local lights: what usually fills the pool.
     pub local: u32,
     /// Pages listed for THIS view, the sun's and the lamps' together.
     pub listed: u32,
@@ -110,15 +107,17 @@ pub struct RasterCounts {
     pub pairs: u32,
     /// Pairs past the list's capacity.
     pub overflow: u32,
-    /// Resident pages whose content stamp still matched — the pages the
-    /// cache made free this frame.
+    /// Resident pages whose content stamp still matched: free this frame.
     pub cached: u32,
-    /// Lamp pairs the receiver bound turned away (#940): the caster's
-    /// nearest point lay beyond every receiver the page shades, so
-    /// drawing it could change nothing.
+    /// Lamp pairs the receiver bound turned away (#940): the caster's nearest point lay beyond
+    /// every receiver the page shades.
     pub depth_rejected: u32,
     /// The same, for the SUN (#949) — counted apart on purpose.
     pub sun_rejected: u32,
+    /// Pages a moved caster voided, `[scene, terrain]` (#2020).
+    pub voided: [u32; 2],
+    /// Stale sun pages let go because nothing asked for them.
+    pub unasked: u32,
     /// Which camera this is.
     pub view: u32,
     /// Meshlets the LAMPS' culls kept this frame, over every bucket.
@@ -134,8 +133,7 @@ pub struct RasterCounts {
     pub hybrid: u64,
     /// Pages sitting in a bucket whose cull produced NO survivors.
     pub unfilled: u32,
-    /// The lowest bucket in that state, so the reading names one.
-    /// `u32::MAX` when there is none.
+    /// The lowest bucket in that state, `u32::MAX` when there is none.
     pub unfilled_first: u32,
     /// How many of [`Self::unfilled`] belong to the SUN's clipmap.
     pub unfilled_sun: u32,
@@ -529,6 +527,8 @@ impl PageRasterizer {
             sun_rejected: words.get(levels * 3 + 6).copied().unwrap_or(0),
             walk: words.get(levels * 3 + 7).copied().unwrap_or(0) as u64,
             walk_overflow: words.get(levels * 3 + 8).copied().unwrap_or(0),
+            unasked: words.get(levels * 3 + 11).copied().unwrap_or(0),
+            voided: [9, 10].map(|at| words.get(levels * 3 + at).copied().unwrap_or(0)),
             view,
         }
     }
@@ -554,8 +554,8 @@ const PAIR_CEILING: u32 = 1 << 22;
 fn count_slots(buckets: u32) -> u32 {
     // Per level, then: bucket overflow, local pages skipped, pairs, pair overflow, pages owned by
     // another view — and THEN the survivors each level's cull produced, copied in from
-    // `visible_counts`.
-    buckets * 3 + 9
+    // `visible_counts`. Last, the pages voided by the scene's casters, by the terrain's, and let go.
+    buckets * 3 + 12
 }
 
 impl PageRasterizer {

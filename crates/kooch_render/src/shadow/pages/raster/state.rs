@@ -479,6 +479,7 @@ impl PageRasterizer {
                 entries: &[
                     self.uniform_entry(0),
                     entry(2, page_pool.slots()),
+                    entry(4, &self.counts),
                     entry(10, &self.moved),
                     entry(11, lights),
                     entry(14, &keys.produced),
