@@ -5,7 +5,7 @@ use bytemuck::bytes_of;
 use kooch_core::gpu::count::CountedRender as _;
 
 use crate::contact_shadow::ContactShadowUbo;
-use crate::material::MaterialPipeline;
+use crate::material::{MaterialPipeline, ShaderParam, SurfaceLayout, texture_shapes};
 use crate::meshlet::dispatcher::MeshletCull;
 use crate::meshlet::scene::MeshletScene;
 use crate::meshlet::{
@@ -24,7 +24,8 @@ const MAX_SHADING_SLOTS: u32 = 256;
 /// Pass 2's pipeline for one surface, in one of its two variants.
 fn build_shading_pipeline(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
+    layout: &SurfaceLayout,
+    declared: &[ShaderParam],
     params: &str,
     surface: &str,
     debug: bool,
@@ -40,7 +41,7 @@ fn build_shading_pipeline(
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("material_two_pass_shading_pipeline"),
-        layout: Some(layout),
+        layout: Some(&layout.of(device, texture_shapes(declared))),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_fullscreen"),
@@ -90,7 +91,7 @@ pub(super) struct MaterialTwoPass {
     shading_pipeline_debug: std::sync::OnceLock<wgpu::RenderPipeline>,
     /// Kept so the debug pipeline can be built later against the exact
     /// layout the production one uses.
-    shading_layout: wgpu::PipelineLayout,
+    shading_layout: SurfaceLayout,
     /// Materials with a `.shader` of their own (#1157).
     custom: ShaderPipelines<wgpu::RenderPipeline>,
     frame_bgl: wgpu::BindGroupLayout,
@@ -107,8 +108,6 @@ pub(super) struct MaterialTwoPass {
 
 impl MaterialTwoPass {
     pub(super) fn new(device: &wgpu::Device, meshlet_bgl: &wgpu::BindGroupLayout) -> Self {
-        use crate::material::MaterialTexturePool;
-
         let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("resolve_material_depth_shader"),
             source: wgpu::ShaderSource::Wgsl(RESOLVE_MATERIAL_DEPTH_SHADER.into()),
@@ -215,7 +214,6 @@ impl MaterialTwoPass {
             entries: &[storage_read(0), storage_read(1)],
         });
 
-        let texture_bgl = MaterialTexturePool::bind_group_layout(device);
         // Group 5 — Inti's per-frame constants + light storage. The
         // layout is an associated function because the pipeline has to
         // be built long before any lights exist.
@@ -257,22 +255,22 @@ impl MaterialTwoPass {
             cache: None,
         });
 
-        let shading_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("material_two_pass_shading_layout"),
-            bind_group_layouts: &[
-                Some(&frame_bgl),
-                Some(meshlet_bgl),
-                Some(&materials_bgl),
-                Some(&scene_bgl),
-                Some(&texture_bgl),
-                Some(&lights_bgl),
+        let shading_layout = SurfaceLayout::new(
+            "material_two_pass_shading_layout",
+            &[
+                &frame_bgl,
+                meshlet_bgl,
+                &materials_bgl,
+                &scene_bgl,
+                &lights_bgl,
             ],
-            immediate_size: 0,
-        });
+            0,
+        );
         let default = crate::material::Shader::default_surface();
         let shading_pipeline = build_shading_pipeline(
             device,
             &shading_layout,
+            &default.params,
             &default.params_wgsl(),
             &default.source,
             false,
@@ -338,6 +336,7 @@ impl MaterialTwoPass {
             build_shading_pipeline(
                 device,
                 &self.shading_layout,
+                &default.params,
                 &default.params_wgsl(),
                 &default.source,
                 true,
@@ -524,10 +523,7 @@ impl MaterialTwoPass {
             },
         );
 
-        let texture_pool = material_pipeline.texture_pool();
         for (i, slot) in slots.enumerate() {
-            let refs = material_pipeline.slot_texture_refs(slot);
-            let texture_bg = texture_pool.material_bind_group(device, slot, &refs);
             let shader = material_pipeline.slot_surface(slot).map(|(guid, _)| guid);
             let query = scopes.map(|s| match parent {
                 Some(p) => s.begin_child(crate::meshlet::shader_scope(shader), encoder, p),
@@ -568,12 +564,14 @@ impl MaterialTwoPass {
                         build_shading_pipeline(
                             device,
                             &self.shading_layout,
+                            &surface.params,
                             &surface.params_wgsl,
                             &surface.source,
                             debug_mode != 0,
                         )
                     })
                 });
+            let texture_bg = material_pipeline.texture_group(device, slot, custom.is_some());
             pass.set_pipeline(custom.as_ref().unwrap_or(shading_pipeline));
             let offset = (slot as u64 * self.screen_stride) as u32;
             pass.set_bind_group(0, &frame_bg, &[offset]);

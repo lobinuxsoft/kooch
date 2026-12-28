@@ -155,6 +155,14 @@ pub(in crate::panels) fn folder_menu(
         start(CreateKind::File(NewFileKind::RenderSettings));
         ui.close();
     }
+    if entry(
+        ui,
+        format!("{} New Texture Array", icons::STACK),
+        FolderRole::Assets,
+    ) {
+        start(CreateKind::File(NewFileKind::TextureArray));
+        ui.close();
+    }
     // Not gated on there being one already: a second table is caught where it is read, with a line
     // naming the file that won, rather than by a disabled button nobody can explain.
     if entry(

@@ -246,6 +246,10 @@ impl Body<'_> {
                 let uv = argument(self, 0)?;
                 format!("sample_surface({name}, input, {uv}.xy, vec2<f32>(1.0))")
             }
+            Node::TextureArray { name, .. } => {
+                let (uv, layer) = (argument(self, 0)?, argument(self, 1)?);
+                format!("sample_surface_layer({name}, {layer}.x, input, {uv}.xy, vec2<f32>(1.0))")
+            }
             Node::Add => {
                 let (a, b) = (argument(self, 0)?, argument(self, 1)?);
                 format!("{a} + {b}")

@@ -66,6 +66,22 @@ free plumbing: a mip chain is levels allocated when the texture is
 created and no API adds one afterwards, so the editor has to evict the
 uploaded copy and let the next frame put it back.
 
+## Texture arrays
+
+A `.texturearray` is an ordered list of textures a shader reads as one, by layer: the grass, rock and
+sand of a terrain behind a single binding. **Asset Browser → New Texture Array** creates it, and the
+Inspector adds, removes and reorders its layers. A material takes it on any parameter its shader
+declares as `texture_2d_array<f32>`, or a graph as **Texture Array**.
+
+- The **first layer that loads** sets the size and the format; the others are scaled to it.
+- An empty layer, or one that does not load, is **white**, and the log names it.
+- A layer past the last one reads the last one.
+- Changing the list, a layer's file or its import settings builds the array again.
+- A `.gif` or `.webm` layer holds still.
+
+One array has one size for every layer, so keep textures of very different sizes in arrays of their
+own.
+
 ## Tiling
 
 How densely a texture sits on a surface is the **material's** decision,

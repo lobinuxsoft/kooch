@@ -4,6 +4,7 @@ mod asset;
 mod callisto;
 mod pipeline;
 pub mod shader;
+mod surface_layout;
 mod texture_pool;
 mod values;
 
@@ -16,9 +17,12 @@ pub use pipeline::{
     MaterialPipeline, SurfaceSource, TextureReimports,
 };
 pub use shader::{
-    GRAPH_EXTENSION, MAX_PARAM_SCALARS, MAX_PARAM_TEXTURES, ParamKind, SHADER_EXTENSION,
-    SHADER_EXTENSIONS, SHADER_TYPE_NAME, SUBGRAPH_EXTENSION, Shader, ShaderKind, ShaderLoader,
-    ShaderParam, TextureDefault, masks,
+    GRAPH_EXTENSION, MAX_PARAM_SCALARS, ParamKind, SHADER_EXTENSION, SHADER_EXTENSIONS,
+    SHADER_TYPE_NAME, SUBGRAPH_EXTENSION, Shader, ShaderKind, ShaderLoader, ShaderParam,
+    TextureDefault, masks,
+};
+pub use surface_layout::{
+    SurfaceLayout, texture_binding, texture_budget, texture_layout, texture_shapes,
 };
 pub use texture_pool::MaterialTexturePool;
 pub use values::{PackedParams, ParamValue, ParamValues, TextureRef, retain_declared};

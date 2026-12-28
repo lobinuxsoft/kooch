@@ -109,7 +109,7 @@ impl Mipmapper {
         })
     }
 
-    /// Fills levels 1.. of `texture` from level 0.
+    /// Fills levels 1.. of every layer of `texture` from its level 0.
     pub fn generate(
         &mut self,
         device: &wgpu::Device,
@@ -126,21 +126,38 @@ impl Mipmapper {
         // from `self.pipelines`, and one `&mut self` cannot lend both.
         let pipeline = self.pipeline(device, format).clone();
 
-        let views: Vec<wgpu::TextureView> = (0..levels)
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("mip_chain_encoder"),
+        });
+        for layer in 0..texture.depth_or_array_layers() {
+            self.fill_layer(device, &mut encoder, &pipeline, texture, layer);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+
+    fn fill_layer(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::RenderPipeline,
+        texture: &wgpu::Texture,
+        layer: u32,
+    ) {
+        let views: Vec<wgpu::TextureView> = (0..texture.mip_level_count())
             .map(|level| {
                 texture.create_view(&wgpu::TextureViewDescriptor {
                     label: Some("mip_level"),
                     base_mip_level: level,
                     mip_level_count: Some(1),
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer,
+                    array_layer_count: Some(1),
                     ..Default::default()
                 })
             })
             .collect();
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("mip_chain_encoder"),
-        });
-        for level in 1..levels as usize {
+        for level in 1..views.len() {
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("mip_blit_bg"),
                 layout: &self.bgl,
@@ -172,10 +189,9 @@ impl Mipmapper {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw_counted(0..3, 0..1);
         }
-        queue.submit(Some(encoder.finish()));
     }
 }

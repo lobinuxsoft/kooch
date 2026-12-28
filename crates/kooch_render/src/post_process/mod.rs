@@ -15,7 +15,7 @@ mod volumes;
 use kooch_core::gpu::count::CountedRender as _;
 use kooch_core::gpu::{TargetDesc, TargetPool};
 
-use crate::material::{MaterialPipeline, ShaderKind, SurfaceSource};
+use crate::material::{MaterialPipeline, ShaderKind, SurfaceSource, texture_shapes};
 use crate::meshlet::validate_post;
 
 pub use pipeline::PostUniforms;
@@ -263,10 +263,13 @@ impl PostPass {
             return None;
         }
         self.refusal = None;
-        Some(
-            self.parts
-                .build(device, self.format, &surface.params_wgsl, &surface.source),
-        )
+        Some(self.parts.build(
+            device,
+            self.format,
+            texture_shapes(&surface.params),
+            &surface.params_wgsl,
+            &surface.source,
+        ))
     }
 }
 

@@ -29,6 +29,9 @@ pub(crate) fn asset_list(
             doc: #field_doc,
             group: #field_group,
             fields: &[],
+            hidden: false,
+            layer: false,
+            layers: false,
         }
     };
     let get = quote! {

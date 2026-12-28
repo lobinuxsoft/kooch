@@ -121,6 +121,10 @@ impl Node {
             Self::Vector { .. } => "A vector the material edits.",
             Self::Color { .. } => "A colour the material edits.",
             Self::Texture { .. } => "A texture the material assigns, sampled at a coordinate.",
+            Self::TextureArray { .. } => {
+                "One layer of a texture array the material assigns: many textures behind one binding. \
+                 The preview shows the fallback."
+            }
             Self::ConstFloat(_) => "A fixed number.",
             Self::ConstInt(_) => "A fixed whole number.",
             Self::ConstVector { .. } | Self::Constant(_) => "A fixed vector.",
@@ -192,6 +196,13 @@ impl Node {
     pub(crate) fn input_docs(&self) -> &'static [(Width, &'static str)] {
         match self {
             Self::Texture { .. } => &[UV_ZERO],
+            Self::TextureArray { .. } => &[
+                UV_ZERO,
+                (
+                    One,
+                    "Which texture of the array, from 0. Past the last one: the last one.",
+                ),
+            ],
             Self::Add | Self::Subtract | Self::Multiply | Self::Divide | Self::Min | Self::Max => {
                 &[(Any, "The first value."), (Any, "The second value.")]
             }
@@ -542,7 +553,9 @@ impl Node {
             ),
             Self::Param { .. } | Self::Constant(_) | Self::Combine => (Four, "The vector."),
             Self::Color { .. } | Self::ConstColor(_) => (Four, "The colour, with alpha."),
-            Self::Texture { .. } => (Four, "The sampled colour, with alpha."),
+            Self::Texture { .. } | Self::TextureArray { .. } => {
+                (Four, "The sampled colour, with alpha.")
+            }
             Self::Desaturate | Self::Blend { .. } => (Four, "The resulting colour."),
             Self::Dot | Self::Length | Self::Distance | Self::Fresnel => (One, "The result."),
             Self::Cross | Self::Normalize | Self::Reflect | Self::UnpackNormal => {

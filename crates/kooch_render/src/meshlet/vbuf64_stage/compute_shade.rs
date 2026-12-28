@@ -4,7 +4,7 @@ use bytemuck::bytes_of;
 use kooch_core::gpu::count::CountedCompute as _;
 
 use crate::contact_shadow::ContactShadowUbo;
-use crate::material::{MaterialPipeline, MaterialTexturePool};
+use crate::material::{MaterialPipeline, ShaderParam, SurfaceLayout, texture_shapes};
 use crate::meshlet::dispatcher::MeshletCull;
 use crate::meshlet::scene::MeshletScene;
 use crate::meshlet::{
@@ -65,7 +65,8 @@ fn parse_enabled(raw: Option<&str>) -> Option<bool> {
 
 fn build_pipeline(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
+    layout: &SurfaceLayout,
+    declared: &[ShaderParam],
     params: &str,
     surface: &str,
     debug: bool,
@@ -81,7 +82,7 @@ fn build_pipeline(
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("compute_shading_pipeline"),
-        layout: Some(layout),
+        layout: Some(&layout.of(device, texture_shapes(declared))),
         module: &module,
         entry_point: Some("cs_shade_tile"),
         compilation_options: Default::default(),
@@ -97,7 +98,7 @@ pub(super) struct ComputeShading {
     /// first opens one, for the reasons `MaterialTwoPass` documents at length: a shipped game
     /// compiles neither this nor a byte of what is inside it.
     pipeline_debug: std::sync::OnceLock<wgpu::ComputePipeline>,
-    layout: wgpu::PipelineLayout,
+    layout: SurfaceLayout,
     /// Materials with a `.shader` of their own (#1157).
     custom: ShaderPipelines<wgpu::ComputePipeline>,
     bins: TileBins,
@@ -199,25 +200,24 @@ impl ComputeShading {
             label: Some("compute_shading_scene_bgl"),
             entries: &[storage_read(0), storage_read(1)],
         });
-        let texture_bgl = MaterialTexturePool::bind_group_layout(device);
         let lights_bgl = kooch_lighting::GpuLights::bind_group_layout(device);
 
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("compute_shading_layout"),
-            bind_group_layouts: &[
-                Some(&frame_bgl),
-                Some(meshlet_bgl),
-                Some(&materials_bgl),
-                Some(&scene_bgl),
-                Some(&texture_bgl),
-                Some(&lights_bgl),
+        let layout = SurfaceLayout::new(
+            "compute_shading_layout",
+            &[
+                &frame_bgl,
+                meshlet_bgl,
+                &materials_bgl,
+                &scene_bgl,
+                &lights_bgl,
             ],
-            immediate_size: 0,
-        });
+            0,
+        );
         let default = crate::material::Shader::default_surface();
         let pipeline = build_pipeline(
             device,
             &layout,
+            &default.params,
             &default.params_wgsl(),
             &default.source,
             false,
@@ -270,6 +270,7 @@ impl ComputeShading {
             build_pipeline(
                 device,
                 &self.layout,
+                &default.params,
                 &default.params_wgsl(),
                 &default.source,
                 true,
@@ -467,7 +468,6 @@ impl ComputeShading {
             },
         );
 
-        let texture_pool = material_pipeline.texture_pool();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("compute_shading_pass"),
             timestamp_writes: None,
@@ -477,11 +477,8 @@ impl ComputeShading {
         pass.set_bind_group(3, &scene_bg, &[]);
         pass.set_bind_group(5, lights_bg, &[]);
         for slot in slots {
-            let refs = material_pipeline.slot_texture_refs(slot);
-            let texture_bg = texture_pool.material_bind_group(device, slot, &refs);
             let offset = (slot as u64 * self.screen_stride) as u32;
             pass.set_bind_group(0, &frame_bg, &[offset]);
-            pass.set_bind_group(4, &texture_bg, &[]);
             let custom = material_pipeline
                 .slot_surface(slot)
                 .and_then(|(guid, surface)| {
@@ -489,12 +486,15 @@ impl ComputeShading {
                         build_pipeline(
                             device,
                             &self.layout,
+                            &surface.params,
                             &surface.params_wgsl,
                             &surface.source,
                             debug_mode != 0,
                         )
                     })
                 });
+            let texture_bg = material_pipeline.texture_group(device, slot, custom.is_some());
+            pass.set_bind_group(4, &texture_bg, &[]);
             pass.set_pipeline(custom.as_ref().unwrap_or(pipeline));
             let shader = material_pipeline.slot_surface(slot).map(|(guid, _)| guid);
             let query =

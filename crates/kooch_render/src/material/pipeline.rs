@@ -1,48 +1,26 @@
 //! `MaterialPipeline` — CPU-side coordinator that mirrors `Assets<Material>` into the GPU
 //! [`MaterialPool`].
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 use kooch_core::Guid;
 use kooch_core::asset_database::AssetDatabase;
-use kooch_core::asset_loader::{AssetServer, ReloadedAssets};
+use kooch_core::asset_loader::AssetServer;
 use kooch_core::assets::Assets;
 use kooch_core::resource::Resources;
 
 use super::{
-    MAX_PARAM_TEXTURES, Material, MaterialParams, MaterialPool, MaterialTexturePool, PackedParams,
-    ParamValue, Shader, ShaderKind, ShaderParam, TextureRef,
+    Material, MaterialParams, MaterialPool, MaterialTexturePool, PackedParams, Shader, TextureRef,
+    texture_shapes,
 };
 use crate::texture::Image;
 
-/// A surface shader's source as the render last saw it.
-#[derive(Clone, Debug)]
-pub struct SurfaceSource {
-    /// [`ReloadedAssets`]' revision the source was copied at.
-    pub revision: u64,
-    pub source: std::sync::Arc<str>,
-    /// The declared parameters, in packing order.
-    pub params: std::sync::Arc<[ShaderParam]>,
-    /// The WGSL generated from `params`, composed ahead of `source`.
-    pub params_wgsl: std::sync::Arc<str>,
-    /// Which pass builds it: a post-process never reaches the surface path.
-    pub kind: ShaderKind,
-    /// Assigns `alpha_clip`: rasterised in the masked bin (#452).
-    pub masked: bool,
-    /// Masks by uv and textures alone, so the cut can become geometry (#452).
-    pub still: bool,
-}
+mod surfaces;
+mod textures;
 
-/// Textures whose `.meta` changed and have to be uploaded again.
-#[derive(Debug, Default)]
-pub struct TextureReimports(pub std::collections::HashSet<Guid>);
-
-impl TextureReimports {
-    /// Marks `guid` for re-upload on the next texture sync.
-    pub fn queue(&mut self, guid: Guid) {
-        self.0.insert(guid);
-    }
-}
+pub use surfaces::SurfaceSource;
+pub use textures::TextureReimports;
 
 /// Static type name [`AssetEntry`s carry] when their loader is
 /// [`MaterialLoader`](super::MaterialLoader).
@@ -80,7 +58,7 @@ pub struct MaterialPipeline {
     registry: HashMap<Guid, u32>,
     /// Per-slot textures in group-4 order, parallel to the GPU pool slots: the PBR maps, or a custom
     /// shader's declared textures. The render builds each material's bind group from it.
-    slot_textures: Vec<[TextureRef; MAX_PARAM_TEXTURES as usize]>,
+    slot_textures: Vec<Vec<TextureRef>>,
     /// Per-slot shader, parallel to `slot_textures`. `None` is the default surface.
     slot_shaders: Vec<Option<Guid>>,
     /// Per slot, a hash of what it was last registered with. The geometry trim (#452) cuts against
@@ -90,15 +68,15 @@ pub struct MaterialPipeline {
     slot_glows: Vec<glam::Vec3>,
     /// Every shader a registered material names, as last loaded.
     surfaces: HashMap<Guid, SurfaceSource>,
+    /// The revision each shader was last refused at, so a broken edit is reported once.
+    refused: HashMap<Guid, u64>,
+    /// How often each texture was reimported: what an array built from it compares.
+    reimported: HashMap<Guid, u64>,
     /// Index of the next free slot to hand out. Starts at 1 because
     /// slot 0 is the white-diffuse fallback.
     next_slot: u32,
     capacity: u32,
 }
-
-/// Frames a texture may go unasked before it is dropped from the pool (#1589). Matches the mesh
-/// sweep: a second of nothing drawing with it is a decision, not a camera wobble.
-pub const TEXTURE_MAX_AGE: u32 = 60;
 
 impl MaterialPipeline {
     /// Builds a fresh pipeline with `DEFAULT_CAPACITY` slots and the fallback material
@@ -127,6 +105,8 @@ impl MaterialPipeline {
             slot_stamps: vec![0],
             slot_glows: vec![glam::Vec3::ZERO],
             surfaces: HashMap::new(),
+            refused: HashMap::new(),
+            reimported: HashMap::new(),
             next_slot: 1,
             capacity,
         }
@@ -192,7 +172,6 @@ impl MaterialPipeline {
     pub fn register(&mut self, queue: &wgpu::Queue, guid: Guid, material: &Material) -> u32 {
         let params = material.to_params();
         let packed = self.pack(material);
-        let refs = packed.textures;
         // Before the map's mean, which cuts no geometry.
         let stamp = stamp_of(&params, &packed, material.shader);
         // A custom shader reads the map as it likes, or not at all.
@@ -202,7 +181,7 @@ impl MaterialPipeline {
         if let Some(&slot) = self.registry.get(&guid) {
             self.pool.write(queue, slot, &params);
             self.pool.write_values(queue, slot, &packed.values);
-            self.slot_textures[slot as usize] = refs;
+            self.slot_textures[slot as usize] = packed.textures;
             self.slot_shaders[slot as usize] = material.shader;
             self.slot_stamps[slot as usize] = stamp;
             self.slot_glows[slot as usize] = params.glow();
@@ -233,7 +212,7 @@ impl MaterialPipeline {
             slot as usize,
             "slot_textures must stay parallel to sequential slot allocation",
         );
-        self.slot_textures.push(refs);
+        self.slot_textures.push(packed.textures);
         self.slot_shaders.push(material.shader);
         self.slot_stamps.push(stamp);
         self.slot_glows.push(params.glow());
@@ -273,12 +252,33 @@ impl MaterialPipeline {
         &self.texture_pool
     }
 
-    /// The textures a slot binds, in group-4 order. Out-of-range slots bind the fallback's.
-    pub fn slot_texture_refs(&self, slot: u32) -> [TextureRef; MAX_PARAM_TEXTURES as usize] {
-        self.slot_textures
-            .get(slot as usize)
-            .copied()
-            .unwrap_or(self.slot_textures[0])
+    /// The textures a slot binds for its own surface, in group-4 order.
+    pub fn slot_texture_refs(&self, slot: u32) -> Cow<'_, [TextureRef]> {
+        self.bound_textures(slot, true)
+    }
+
+    /// The group a slot binds for the pipeline that draws it: its own shader's, or the default
+    /// surface's when `custom` is false.
+    pub fn texture_group(&self, device: &wgpu::Device, slot: u32, custom: bool) -> wgpu::BindGroup {
+        let textures = self.bound_textures(slot, custom);
+        self.texture_pool
+            .material_bind_group(device, slot, &textures)
+    }
+
+    /// 🔴 Always what the drawing shader declares: a slot can hold another shader's textures, after
+    /// a shader edit its material was not registered over or when the default stands in for it.
+    fn bound_textures(&self, slot: u32, custom: bool) -> Cow<'_, [TextureRef]> {
+        let surface = self.slot_surface(slot).filter(|_| custom);
+        let params = match surface {
+            Some((_, surface)) => &surface.params[..],
+            None => &Shader::default_surface().params,
+        };
+        match self.slot_textures.get(slot as usize) {
+            Some(held) if held.iter().map(|t| t.shape).eq(texture_shapes(params)) => {
+                Cow::Borrowed(held)
+            }
+            _ => Cow::Owned(TextureRef::unassigned(params).collect()),
+        }
     }
 
     /// A hash of the values a slot was registered with: the geometry trim (#452) cuts against them
@@ -383,249 +383,10 @@ impl MaterialPipeline {
 
         // Before the materials, whose bounce takes their maps' means.
         self.sync_textures(device, queue, &snapshots, resources);
-        self.sync_surfaces(&snapshots, resources);
+        self.sync_surfaces(device, &snapshots, resources);
 
         for (guid, mat) in snapshots {
             self.register(queue, guid, &mat);
-        }
-    }
-
-    /// Makes `shader` the surface of every material naming `guid`, without an asset behind it — a
-    /// shader generated at runtime, or a test's. Register the materials after it: their parameters
-    /// are packed against it.
-    pub fn add_shader(&mut self, guid: Guid, shader: &Shader) {
-        self.surfaces.insert(
-            guid,
-            SurfaceSource {
-                revision: 0,
-                source: shader.source.as_str().into(),
-                params: shader.params.clone().into(),
-                params_wgsl: shader.params_wgsl().into(),
-                kind: shader.kind,
-                masked: shader.masked(),
-                still: shader.masks_still(),
-            },
-        );
-    }
-
-    /// Loads every shader the materials name and copies a source out whenever its revision moved,
-    /// which is what tells the render to rebuild that shader's pipelines.
-    fn sync_surfaces(&mut self, snapshots: &[(Guid, Material)], resources: &mut Resources) {
-        let named: HashSet<Guid> = snapshots.iter().filter_map(|(_, m)| m.shader).collect();
-        self.surfaces.retain(|guid, _| named.contains(guid));
-        if named.is_empty() {
-            return;
-        }
-        let Some(mut server) = resources.remove::<AssetServer>() else {
-            return;
-        };
-        let handles: Vec<_> = named
-            .into_iter()
-            .filter_map(
-                |guid| match server.load_by_guid::<Shader>(guid, resources) {
-                    Ok(handle) => Some((guid, handle)),
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "kooch_render::material::sync",
-                            guid = %guid,
-                            error = %e,
-                            "failed to load shader; its materials use the default surface",
-                        );
-                        None
-                    }
-                },
-            )
-            .collect();
-        resources.insert(server);
-
-        let (Some(shaders), reloaded) = (
-            resources.get::<Assets<Shader>>(),
-            resources.get::<ReloadedAssets>(),
-        ) else {
-            return;
-        };
-        for (guid, handle) in handles {
-            let revision = reloaded.map_or(0, |r| r.revision(guid));
-            if self
-                .surfaces
-                .get(&guid)
-                .is_some_and(|s| s.revision == revision)
-            {
-                continue;
-            }
-            let Some(shader) = shaders.get(handle) else {
-                continue;
-            };
-            self.surfaces.insert(
-                guid,
-                SurfaceSource {
-                    revision,
-                    source: shader.source.as_str().into(),
-                    params: shader.params.clone().into(),
-                    params_wgsl: shader.params_wgsl().into(),
-                    kind: shader.kind,
-                    masked: shader.masked(),
-                    still: shader.masks_still(),
-                },
-            );
-        }
-    }
-
-    /// Which materials something is drawing with this frame.
-    ///
-    /// 🔴 Two sources, and both have to be here or a texture is evicted mid-frame: a visible
-    /// renderer, an entity's or a submitted one, and a `PostProcess` effect that is on and weighted above zero. The
-    /// AssetDatabase is NOT a source — it lists every material file in the project, drawn or not.
-    fn drawn_materials(resources: &Resources) -> HashSet<Guid> {
-        use kooch_ecs::post_process::PostProcess;
-        use kooch_ecs::query::Query;
-
-        let mut asked = HashSet::new();
-        crate::meshlet::for_each_drawn(resources, |_, renderer, _| {
-            if let (true, Some(material)) = (renderer.visible, renderer.material) {
-                asked.insert(material);
-            }
-        });
-        if let Some(submitted) = resources.get::<crate::meshlet::Submitted>() {
-            asked.extend(submitted.materials());
-        }
-        if let Some(ask) = resources
-            .get::<crate::meshlet::GpuMeshes>()
-            .and_then(crate::meshlet::GpuMeshes::region_ask)
-        {
-            asked.extend(ask.renderers.iter().filter_map(|r| r.material));
-        }
-        Query::<&PostProcess>::new(resources).for_each(|post| {
-            if !post.enabled {
-                return;
-            }
-            asked.extend(
-                post.effects
-                    .iter()
-                    .filter_map(kooch_ecs::post_process::PostEffect::drawn),
-            );
-        });
-        asked
-    }
-
-    /// Every texture GUID the drawn materials name.
-    fn asked_textures(snapshots: &[(Guid, Material)], drawn: &HashSet<Guid>) -> HashSet<Guid> {
-        let mut asked = HashSet::new();
-        for (guid, mat) in snapshots.iter().filter(|(guid, _)| drawn.contains(guid)) {
-            let _ = guid;
-            let values = mat.values.values().filter_map(|value| match value {
-                ParamValue::Texture(guid) => *guid,
-                ParamValue::Number(_) => None,
-            });
-            asked.extend(
-                [mat.albedo, mat.normal, mat.metal_roughness]
-                    .into_iter()
-                    .flatten()
-                    .chain(values),
-            );
-        }
-        asked
-    }
-
-    /// Loads every not-yet-uploaded texture GUID referenced by `snapshots` through the
-    /// [`AssetServer`] and registers the decoded [`Image`]s in the [`MaterialTexturePool`].
-    /// Deduplicates against both the current snapshot set and textures already resident.
-    fn sync_textures(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        snapshots: &[(Guid, Material)],
-        resources: &mut Resources,
-    ) {
-        // Here rather than in the render, which only has `&Resources`.
-        if let Some(shading) = resources.get::<crate::quality::ShadingSettings>().copied()
-            && self.texture_pool.set_anisotropy(device, shading.anisotropy)
-        {
-            tracing::info!(
-                target: "kooch_render::material",
-                samples = shading.anisotropy,
-                "material sampler anisotropy changed",
-            );
-        }
-
-        self.texture_pool.advance(device, queue);
-        // A re-import is a texture the pool must forget before it can
-        // ask whether it has it. Drained rather than read, so one edit
-        // costs one re-upload.
-        if let Some(reimports) = resources.get_mut::<TextureReimports>() {
-            let guids: Vec<Guid> = reimports.0.drain().collect();
-            for guid in guids {
-                self.texture_pool.evict(guid);
-            }
-        }
-        // 🔴 Demand, not inventory (#1589): only what something draws with, or the next sync would
-        // upload again whatever the sweep evicts.
-        let drawn = Self::drawn_materials(resources);
-        let asked = Self::asked_textures(snapshots, &drawn);
-        let evicted = self.texture_pool.sweep(&asked, TEXTURE_MAX_AGE);
-        if !evicted.is_empty() {
-            self.released = true;
-            // The upload is the VRAM half; the decoded `Image` is the RAM one.
-            if let Some(mut server) = resources.remove::<AssetServer>() {
-                for guid in &evicted {
-                    server.unload_by_guid::<Image>(*guid, resources);
-                }
-                resources.insert(server);
-            }
-            tracing::debug!(
-                target: "kooch_render::material::sync",
-                evicted = evicted.len(),
-                live = self.texture_pool.len(),
-                "evicted textures nothing is drawing with",
-            );
-        }
-        let pending: Vec<Guid> = asked
-            .iter()
-            .copied()
-            .filter(|guid| !self.texture_pool.contains(*guid))
-            .collect();
-        if pending.is_empty() {
-            return;
-        }
-
-        let Some(mut server) = resources.remove::<AssetServer>() else {
-            tracing::warn!(
-                target: "kooch_render::material::sync",
-                "AssetServer missing; skipping texture sync",
-            );
-            return;
-        };
-        let mut handles: Vec<(Guid, kooch_core::assets::Handle<Image>)> =
-            Vec::with_capacity(pending.len());
-        for guid in &pending {
-            match server.load_by_guid::<Image>(*guid, resources) {
-                Ok(h) => handles.push((*guid, h)),
-                Err(e) => tracing::warn!(
-                    target: "kooch_render::material::sync",
-                    guid = %guid,
-                    error = %e,
-                    "failed to load texture image by GUID",
-                ),
-            }
-        }
-        resources.insert(server);
-
-        let Some(images) = resources.get::<Assets<Image>>() else {
-            tracing::warn!(
-                target: "kooch_render::material::sync",
-                "Assets<Image> missing after load; aborting texture sync",
-            );
-            return;
-        };
-        for (guid, handle) in handles {
-            match images.get(handle) {
-                Some(img) => self.texture_pool.register(device, queue, guid, img),
-                None => tracing::debug!(
-                    target: "kooch_render::material::sync",
-                    guid = %guid,
-                    "texture handle resolved but Assets<Image>.get returned None",
-                ),
-            }
         }
     }
 }

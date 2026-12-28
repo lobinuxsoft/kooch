@@ -78,6 +78,13 @@ fn sample_surface(tex: texture_2d<f32>, input: SurfaceInput, uv: vec2<f32>, scal
     return textureSampleGrad(tex, material_sampler, uv, input.ddx_uv * d, input.ddy_uv * d);
 }
 
+/// `sample_surface` for one layer of a texture array; a layer past the last one reads the last.
+fn sample_surface_layer(tex: texture_2d_array<f32>, layer: f32, input: SurfaceInput, uv: vec2<f32>, scale: vec2<f32>) -> vec4<f32> {
+    let d = scale * input.mip_bias_scale;
+    let index = i32(max(round(layer), 0.0));
+    return textureSampleGrad(tex, material_sampler, uv, index, input.ddx_uv * d, input.ddy_uv * d);
+}
+
 fn surface_input(surf: VertexOutput, frag_coord: vec2<f32>) -> SurfaceInput {
     var input: SurfaceInput;
     input.world_position = surf.world_position;

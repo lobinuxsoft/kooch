@@ -1,20 +1,16 @@
 //! A surface's parameters, read from its own WGSL (#1158): the members of `struct SurfaceParams`,
-//! like an HLSL `cbuffer`, and each `var name: texture_2d<f32>;`, like a `Texture2D`. Starting
-//! values are WGSL too — `const SURFACE_DEFAULTS = SurfaceParams(...);`, evaluated by naga. A comment
+//! like an HLSL `cbuffer`, and each `var name: texture_2d<f32>;` or `texture_2d_array<f32>;`, like a
+//! `Texture2D` or a `Texture2DArray`. Starting values are WGSL too — `const SURFACE_DEFAULTS = SurfaceParams(...);`, evaluated by naga. A comment
 //! after a declaration may hint `@color`, `@point` or `@range(lo, hi)` for the editor, and a texture's
 //! `@default(white|black|normal)`; the shader compiles the same without them.
 
 use std::fmt::Write;
 
+use crate::material::surface_layout::texture_binding;
+
 /// Scalars a material holds for its shader, packed into `material_values`. 64 `f32` — sixteen colours —
 /// is 256 bytes a material slot; 16 was reached by one graph with three colours and a few floats.
 pub const MAX_PARAM_SCALARS: u32 = 64;
-
-/// Textures a material binds for its shader.
-pub const MAX_PARAM_TEXTURES: u32 = 4;
-
-/// Group-4 binding of each texture slot, in declaration order; 3 is the sampler.
-const TEXTURE_BINDINGS: [u32; MAX_PARAM_TEXTURES as usize] = [0, 1, 2, 4];
 
 /// What a parameter holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +24,8 @@ pub enum ParamKind {
     /// A `vec4<f32>` hinted `@color`: the Inspector edits it with a colour picker.
     Color,
     Texture,
+    /// Layers of one size behind one binding, sampled by index (#2047).
+    TextureArray,
 }
 
 impl ParamKind {
@@ -38,8 +36,22 @@ impl ParamKind {
             Self::Vec2 => 2,
             Self::Vec3 => 3,
             Self::Vec4 | Self::Color => 4,
-            Self::Texture => 0,
+            Self::Texture | Self::TextureArray => 0,
         }
+    }
+
+    /// The view a texture parameter binds; `None` for a number.
+    pub fn shape(self) -> Option<wgpu::TextureViewDimension> {
+        match self {
+            Self::Texture => Some(wgpu::TextureViewDimension::D2),
+            Self::TextureArray => Some(wgpu::TextureViewDimension::D2Array),
+            _ => None,
+        }
+    }
+
+    /// Whether it binds a texture rather than taking scalars.
+    pub fn is_texture(self) -> bool {
+        self.shape().is_some()
     }
 
     fn wgsl(self) -> &'static str {
@@ -47,7 +59,7 @@ impl ParamKind {
             Self::Float | Self::Int => "f32",
             Self::Vec2 => "vec2<f32>",
             Self::Vec3 => "vec3<f32>",
-            Self::Vec4 | Self::Color | Self::Texture => "vec4<f32>",
+            Self::Vec4 | Self::Color | Self::Texture | Self::TextureArray => "vec4<f32>",
         }
     }
 }
@@ -140,7 +152,7 @@ pub(super) fn read(source: &str) -> Result<Read, (usize, String)> {
             && declaration.contains("texture_2d")
         {
             let param = texture(declaration, &comment, &params).map_err(|e| (line, e))?;
-            let binding = TEXTURE_BINDINGS[param.offset as usize];
+            let binding = texture_binding(param.offset);
             let indent = &raw[..raw.len() - raw.trim_start().len()];
             lines.push(format!(
                 "{indent}@group(4) @binding({binding}) {}",
@@ -170,7 +182,7 @@ pub(super) fn read(source: &str) -> Result<Read, (usize, String)> {
                 ),
             ));
         }
-        for param in params.iter_mut().filter(|p| p.kind != ParamKind::Texture) {
+        for param in params.iter_mut().filter(|p| !p.kind.is_texture()) {
             let at = param.offset as usize;
             let width = param.kind.width() as usize;
             param.default[..width].copy_from_slice(&values[at..at + width]);
@@ -340,22 +352,22 @@ fn scalar(field: &str, hints: &str, before: &[ShaderParam]) -> Result<ShaderPara
     })
 }
 
-/// One `name: texture_2d<f32>;` after its `var`.
+/// One `name: texture_2d<f32>;` or `texture_2d_array<f32>;` after its `var`.
 fn texture(declaration: &str, hints: &str, before: &[ShaderParam]) -> Result<ShaderParam, String> {
     let (name, ty) = declaration
         .split_once(':')
         .ok_or_else(|| format!("`var {declaration}` is not `var name: texture_2d<f32>;`"))?;
     let name = identifier(name.trim(), before)?;
-    if ty.trim().trim_end_matches(';').trim() != "texture_2d<f32>" {
-        return Err(format!("`{name}`: a texture parameter is texture_2d<f32>"));
-    }
-    let offset = before
-        .iter()
-        .filter(|p| p.kind == ParamKind::Texture)
-        .count() as u32;
-    if offset >= MAX_PARAM_TEXTURES {
-        return Err(format!("more than {MAX_PARAM_TEXTURES} textures"));
-    }
+    let kind = match ty.trim().trim_end_matches(';').trim() {
+        "texture_2d<f32>" => ParamKind::Texture,
+        "texture_2d_array<f32>" => ParamKind::TextureArray,
+        _ => {
+            return Err(format!(
+                "`{name}`: a texture parameter is texture_2d<f32> or texture_2d_array<f32>"
+            ));
+        }
+    };
+    let offset = before.iter().filter(|p| p.kind.is_texture()).count() as u32;
     let texture = match hint(hints, "@default").map(str::trim) {
         None | Some("white") => TextureDefault::White,
         Some("black") => TextureDefault::Black,
@@ -368,7 +380,7 @@ fn texture(declaration: &str, hints: &str, before: &[ShaderParam]) -> Result<Sha
     };
     Ok(ShaderParam {
         name,
-        kind: ParamKind::Texture,
+        kind,
         default: [0.0; 4],
         texture,
         range: None,
@@ -416,10 +428,7 @@ fn numbers(list: &str) -> Result<Vec<f32>, String> {
 /// `SurfaceParams`, and `surface_texture_dims()` for the mip-level debug view.
 pub(super) fn generated(params: &[ShaderParam]) -> String {
     let mut out = String::new();
-    let scalars: Vec<&ShaderParam> = params
-        .iter()
-        .filter(|p| p.kind != ParamKind::Texture)
-        .collect();
+    let scalars: Vec<&ShaderParam> = params.iter().filter(|p| !p.kind.is_texture()).collect();
     if !scalars.is_empty() {
         out.push_str("fn surface_params(material_id: u32) -> SurfaceParams {\n");
         let _ = writeln!(out, "    let base = material_id * {MAX_PARAM_SCALARS}u;");
@@ -438,7 +447,7 @@ pub(super) fn generated(params: &[ShaderParam]) -> String {
         }
         out.push_str("    return p;\n}\n");
     }
-    let dims = match params.iter().find(|p| p.kind == ParamKind::Texture) {
+    let dims = match params.iter().find(|p| p.kind.is_texture()) {
         Some(first) => format!("vec2<f32>(textureDimensions({}, 0))", first.name),
         None => "vec2<f32>(1.0)".to_owned(),
     };

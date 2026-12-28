@@ -153,17 +153,6 @@ fn the_scalar_budget_holds() {
 }
 
 #[test]
-fn the_texture_budget_holds() {
-    let source = (0..5)
-        .map(|i| format!("var t{i}: texture_2d<f32>;\n"))
-        .collect::<String>();
-    assert!(matches!(
-        Shader::parse(&source),
-        Err(ShaderParseError::Param { line: 5, .. })
-    ));
-}
-
-#[test]
 fn a_duplicate_param_fails() {
     assert!(Shader::parse("struct SurfaceParams { a: f32 }\nvar a: texture_2d<f32>;").is_err());
 }

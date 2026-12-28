@@ -64,6 +64,10 @@ pub(super) fn node_fields(ui: &mut egui::Ui, node: &mut Node, catalog: &[AssetCa
                 *preview = guid;
             }
         }
+        Node::TextureArray { name, fallback } => {
+            name_field(ui, name);
+            choice(ui, "fallback", fallback, &TEXTURE_FALLBACKS);
+        }
         Node::ConstFloat(value) => {
             ui.add(crate::numeric::drag(value).speed(0.01));
         }

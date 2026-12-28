@@ -1,6 +1,7 @@
 //! The material editor: PBR fields, a shader's declared parameters and their textures.
 
 use super::*;
+use kooch_render::texture::TEXTURE_ARRAY_TYPE_NAME;
 
 /// Editable material parameters. Emits a single `EditMaterial` action
 /// carrying the full edited material whenever any widget changes this
@@ -151,9 +152,15 @@ pub(super) fn draw_pbr_fields(
             });
             ui.end_row();
         });
-    changed |= texture_row(ui, "Albedo", &mut edited.albedo, catalog);
-    changed |= texture_row(ui, "Normal", &mut edited.normal, catalog);
-    changed |= texture_row(ui, "Metal/Rough", &mut edited.metal_roughness, catalog);
+    changed |= texture_row(ui, "Albedo", &mut edited.albedo, IMAGE_TYPE, catalog);
+    changed |= texture_row(ui, "Normal", &mut edited.normal, IMAGE_TYPE, catalog);
+    changed |= texture_row(
+        ui,
+        "Metal/Rough",
+        &mut edited.metal_roughness,
+        IMAGE_TYPE,
+        catalog,
+    );
     (changed, released)
 }
 
@@ -182,7 +189,7 @@ pub(super) fn draw_shader_params(
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
             for param in params {
-                if param.kind == ParamKind::Texture {
+                if param.kind.is_texture() {
                     textures.push(param);
                     continue;
                 }
@@ -241,7 +248,11 @@ pub(super) fn draw_shader_params(
             Some(ParamValue::Texture(guid)) => *guid,
             _ => None,
         };
-        if texture_row(ui, &param.name, &mut texture, catalog) {
+        let holds = match param.kind {
+            ParamKind::TextureArray => TEXTURE_ARRAY_TYPE_NAME,
+            _ => IMAGE_TYPE,
+        };
+        if texture_row(ui, &param.name, &mut texture, holds, catalog) {
             edited
                 .values
                 .insert(param.name.clone(), ParamValue::Texture(texture));
@@ -257,6 +268,7 @@ pub(super) fn texture_row(
     ui: &mut egui::Ui,
     label: &str,
     field: &mut Option<Guid>,
+    asset_type: &'static str,
     catalog: &[AssetCatalogEntry],
 ) -> bool {
     let mut changed = false;
@@ -264,7 +276,7 @@ pub(super) fn texture_row(
         ui.label(label);
         let picked = ui
             .push_id(label, |ui| {
-                draw_asset_picker(ui, *field, IMAGE_TYPE, catalog)
+                draw_asset_picker(ui, *field, asset_type, catalog)
             })
             .inner;
         if let Some(ReflectValue::AssetRef { guid, .. }) = picked {

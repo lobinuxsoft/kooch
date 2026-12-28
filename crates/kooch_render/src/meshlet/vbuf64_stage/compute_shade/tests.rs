@@ -33,6 +33,7 @@ fn both_paths_build_a_custom_surface() {
     build_pipeline(
         &device,
         &compute.layout,
+        &red.params,
         &red.params_wgsl(),
         &red.source,
         false,
@@ -40,15 +41,23 @@ fn both_paths_build_a_custom_surface() {
     build_pipeline(
         &device,
         &compute.layout,
+        &red.params,
         &red.params_wgsl(),
         &red.source,
         true,
     );
-    // 🔴 The template reads `material_values` and binds all four textures: the bindings a shader
+    // 🔴 The template reads `material_values` and binds its textures: the bindings a shader
     // with no parameters never touches, and naga never checks against the layout.
     let template = crate::material::Shader::parse(crate::meshlet::NEW_SURFACE_SHADER).unwrap();
     let wgsl = template.params_wgsl();
-    build_pipeline(&device, &compute.layout, &wgsl, &template.source, false);
+    build_pipeline(
+        &device,
+        &compute.layout,
+        &template.params,
+        &wgsl,
+        &template.source,
+        false,
+    );
     let fourth = crate::meshlet::NEW_SURFACE_SHADER.replace(
         "var metal_roughness: texture_2d<f32>;",
         "var metal_roughness: texture_2d<f32>;\nvar extra: texture_2d<f32>;",
@@ -61,6 +70,7 @@ fn both_paths_build_a_custom_surface() {
     build_pipeline(
         &device,
         &compute.layout,
+        &fourth.params,
         &fourth.params_wgsl(),
         &body,
         false,

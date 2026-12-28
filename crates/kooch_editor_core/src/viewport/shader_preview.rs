@@ -11,8 +11,8 @@ use std::hash::{Hash, Hasher};
 use glam::Vec3;
 use kooch_core::gpu::GpuContext;
 use kooch_render::material::{
-    MAX_PARAM_SCALARS, MaterialParams, MaterialPool, MaterialTexturePool, ParamKind, ShaderParam,
-    TextureRef,
+    MAX_PARAM_SCALARS, MaterialParams, MaterialPool, MaterialTexturePool, ShaderParam,
+    SurfaceLayout, TextureRef, texture_shapes,
 };
 use kooch_render::mesh::Primitive;
 use kooch_render::meshlet::compose_preview_shader;
@@ -314,7 +314,7 @@ impl ShaderPreview {
             self.pipeline = None;
             return;
         }
-        if !self.ensure_pipeline(device, params_wgsl, source) {
+        if !self.ensure_pipeline(device, params, params_wgsl, source) {
             return;
         }
 
@@ -407,23 +407,22 @@ impl ShaderPreview {
         queue: &wgpu::Queue,
         params: &[ShaderParam],
         images: &[(String, kooch_core::Guid)],
-    ) -> [TextureRef; 4] {
+    ) -> Vec<TextureRef> {
         // 🔴 The shader's own starting values, not a material's: a preview shows what the graph
         // declares, before anybody has assigned anything to it.
         let mut values = [0.0f32; MAX_PARAM_SCALARS as usize];
-        let mut slots = [TextureRef::default(); 4];
+        let mut slots = TextureRef::unassigned(params).collect::<Vec<_>>();
         for param in params {
-            if param.kind == ParamKind::Texture {
+            if param.kind.is_texture() {
                 // An image that has not reached the pool yet samples the fallback rather than a hole.
                 let guid = images
                     .iter()
                     .find(|(name, _)| *name == param.name)
                     .map(|(_, guid)| *guid)
                     .filter(|guid| self.textures.contains(*guid));
-                slots[param.offset as usize] = TextureRef {
-                    guid,
-                    fallback: param.texture,
-                };
+                if let Some(slot) = slots.get_mut(param.offset as usize) {
+                    slot.guid = guid;
+                }
                 continue;
             }
             for component in 0..param.kind.width() {
@@ -512,7 +511,13 @@ impl ShaderPreview {
     }
 
     /// Builds the pipeline when the shader changed. Returns whether there is one to draw with.
-    fn ensure_pipeline(&mut self, device: &wgpu::Device, params_wgsl: &str, source: &str) -> bool {
+    fn ensure_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        params: &[ShaderParam],
+        params_wgsl: &str,
+        source: &str,
+    ) -> bool {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         params_wgsl.hash(&mut hasher);
         source.hash(&mut hasher);
@@ -539,17 +544,10 @@ impl ShaderPreview {
             label: Some("shader_preview_module"),
             source: wgpu::ShaderSource::Wgsl(composed.into()),
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shader_preview_layout"),
-            bind_group_layouts: &[
-                Some(&self.frame_bgl),
-                Some(&self.empty_bgl),
-                Some(&self.materials_bgl),
-                Some(&self.empty_bgl),
-                Some(self.textures.layout()),
-            ],
-            immediate_size: 0,
-        });
+        let (empty, materials) = (&self.empty_bgl, &self.materials_bgl);
+        let groups = [&self.frame_bgl, empty, materials, empty];
+        let layout = SurfaceLayout::new("shader_preview_layout", &groups, 0)
+            .of(device, texture_shapes(params));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shader_preview_pipeline"),
             layout: Some(&layout),

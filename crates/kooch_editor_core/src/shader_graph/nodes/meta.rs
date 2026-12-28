@@ -136,6 +136,7 @@ impl Node {
             Self::Vector { name, width, .. } => format!("Vector {width} {name}"),
             Self::Color { name, .. } => format!("Color {name}"),
             Self::Texture { name, .. } => format!("Texture {name}"),
+            Self::TextureArray { name, .. } => format!("Texture Array {name}"),
             Self::Constant(_) => "Constant".to_owned(),
             Self::ConstFloat(_) => "Float".to_owned(),
             Self::ConstInt(_) => "Int".to_owned(),
@@ -256,6 +257,7 @@ impl Node {
             | Self::ConstVector { .. }
             | Self::ConstColor(_) => &[],
             Self::Texture { .. } => &["uv"],
+            Self::TextureArray { .. } => &["uv", "layer"],
             Self::Add | Self::Subtract | Self::Multiply | Self::Divide => &["a", "b"],
             Self::OneMinus
             | Self::Abs
@@ -401,6 +403,7 @@ impl Node {
             | Self::UiColor
             | Self::UiBorderColor
             | Self::Texture { .. }
+            | Self::TextureArray { .. }
             | Self::Color { .. }
             | Self::ConstColor(_)
             | Self::Blend { .. }
@@ -492,6 +495,7 @@ impl Node {
             | Self::Vector { .. }
             | Self::Color { .. }
             | Self::Texture { .. }
+            | Self::TextureArray { .. }
             | Self::SceneColor
             | Self::Constant(_) => Category::Input,
             Self::ConstFloat(_)

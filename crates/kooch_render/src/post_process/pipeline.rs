@@ -4,8 +4,7 @@
 //! and the material's textures at 4, so a post-process keeps its parameters and its textures by
 //! landing on the same numbers the scene's shading uses.
 
-use crate::material::shader::MAX_PARAM_TEXTURES;
-use crate::material::{MaterialPool, MaterialTexturePool, TextureRef};
+use crate::material::{MaterialPool, MaterialTexturePool, SurfaceLayout, TextureRef};
 use crate::meshlet::compose_post_shader;
 
 /// What the frame tells the shader about itself.
@@ -56,7 +55,7 @@ pub(super) struct Uniforms {
 pub(super) struct Parts {
     frame_bgl: wgpu::BindGroupLayout,
     materials_bgl: wgpu::BindGroupLayout,
-    layout: wgpu::PipelineLayout,
+    layout: SurfaceLayout,
     sampler: wgpu::Sampler,
     empty_bg: wgpu::BindGroup,
 }
@@ -95,18 +94,11 @@ impl Parts {
             label: Some("post_process_materials_bgl"),
             entries: &[storage_read(0), storage_read(1)],
         });
-        let texture_bgl = MaterialTexturePool::bind_group_layout(device);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("post_process_layout"),
-            bind_group_layouts: &[
-                Some(&frame_bgl),
-                Some(&empty_bgl),
-                Some(&materials_bgl),
-                Some(&empty_bgl),
-                Some(&texture_bgl),
-            ],
-            immediate_size: 0,
-        });
+        let layout = SurfaceLayout::new(
+            "post_process_layout",
+            &[&frame_bgl, &empty_bgl, &materials_bgl, &empty_bgl],
+            0,
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("post_process_sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -188,7 +180,7 @@ impl Parts {
         scene: &wgpu::TextureView,
         pool: &MaterialPool,
         textures: &MaterialTexturePool,
-        slots: &[TextureRef; MAX_PARAM_TEXTURES as usize],
+        slots: &[TextureRef],
     ) -> [wgpu::BindGroup; 5] {
         let frame = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post_process_frame_bg"),
@@ -236,6 +228,7 @@ impl Parts {
         &self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
+        shapes: impl IntoIterator<Item = wgpu::TextureViewDimension>,
         params_wgsl: &str,
         source: &str,
     ) -> wgpu::RenderPipeline {
@@ -245,7 +238,7 @@ impl Parts {
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("post_process"),
-            layout: Some(&self.layout),
+            layout: Some(&self.layout.of(device, shapes)),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_fullscreen"),

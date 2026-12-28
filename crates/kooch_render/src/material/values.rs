@@ -6,15 +6,14 @@ use kooch_core::Guid;
 use serde::{Deserialize, Serialize};
 
 use super::Material;
-use super::shader::{
-    MAX_PARAM_SCALARS, MAX_PARAM_TEXTURES, ParamKind, ShaderParam, TextureDefault,
-};
+use super::shader::{MAX_PARAM_SCALARS, ParamKind, Shader, ShaderParam, TextureDefault};
 
 /// One parameter's value, stored by name so a shader edit that reorders its params loses nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParamValue {
     /// Any numeric kind; components past its width are ignored.
     Number([f32; 4]),
+    /// A texture or an array of them: the asset, whichever its shader declares.
     Texture(Option<Guid>),
 }
 
@@ -26,27 +25,41 @@ pub type ParamValues = BTreeMap<String, ParamValue>;
 pub struct TextureRef {
     pub guid: Option<Guid>,
     pub fallback: TextureDefault,
+    /// The view its shader declares: one texture, or an array.
+    pub shape: wgpu::TextureViewDimension,
+}
+
+impl TextureRef {
+    /// Each texture `params` declare, with none assigned.
+    pub fn unassigned(params: &[ShaderParam]) -> impl Iterator<Item = Self> + '_ {
+        params.iter().filter_map(|param| {
+            Some(Self {
+                guid: None,
+                fallback: param.texture,
+                shape: param.kind.shape()?,
+            })
+        })
+    }
 }
 
 /// What one material slot uploads.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PackedParams {
     pub values: [f32; MAX_PARAM_SCALARS as usize],
-    pub textures: [TextureRef; MAX_PARAM_TEXTURES as usize],
+    /// In group-4 order, as many as the shader declares.
+    pub textures: Vec<TextureRef>,
 }
 
 impl PackedParams {
     /// The engine's PBR surface: its three maps in their slots and no shader values.
     pub fn default_surface(material: &Material) -> Self {
-        let map = |guid, fallback| TextureRef { guid, fallback };
+        let maps = [material.albedo, material.normal, material.metal_roughness];
         Self {
             values: [0.0; MAX_PARAM_SCALARS as usize],
-            textures: [
-                map(material.albedo, TextureDefault::White),
-                map(material.normal, TextureDefault::Normal),
-                map(material.metal_roughness, TextureDefault::White),
-                TextureRef::default(),
-            ],
+            textures: TextureRef::unassigned(&Shader::default_surface().params)
+                .zip(maps)
+                .map(|(texture, guid)| TextureRef { guid, ..texture })
+                .collect(),
         }
     }
 
@@ -54,19 +67,20 @@ impl PackedParams {
     pub fn for_shader(material: &Material, params: &[ShaderParam]) -> Self {
         let mut packed = Self {
             values: [0.0; MAX_PARAM_SCALARS as usize],
-            textures: [TextureRef::default(); MAX_PARAM_TEXTURES as usize],
+            textures: Vec::new(),
         };
         for param in params {
             let value = material.values.get(&param.name);
-            if param.kind == ParamKind::Texture {
+            if let Some(shape) = param.kind.shape() {
                 let guid = match value {
                     Some(ParamValue::Texture(guid)) => *guid,
                     _ => None,
                 };
-                packed.textures[param.offset as usize] = TextureRef {
+                packed.textures.push(TextureRef {
                     guid,
                     fallback: param.texture,
-                };
+                    shape,
+                });
                 continue;
             }
             let number = match value {
@@ -88,16 +102,18 @@ pub fn retain_declared(values: &mut ParamValues, params: &[ShaderParam]) {
             p.name == *name
                 && matches!(
                     (p.kind, *value),
-                    (ParamKind::Texture, ParamValue::Texture(_))
-                        | (
-                            ParamKind::Float
-                                | ParamKind::Int
-                                | ParamKind::Vec2
-                                | ParamKind::Vec3
-                                | ParamKind::Vec4
-                                | ParamKind::Color,
-                            ParamValue::Number(_)
-                        )
+                    (
+                        ParamKind::Texture | ParamKind::TextureArray,
+                        ParamValue::Texture(_)
+                    ) | (
+                        ParamKind::Float
+                            | ParamKind::Int
+                            | ParamKind::Vec2
+                            | ParamKind::Vec3
+                            | ParamKind::Vec4
+                            | ParamKind::Color,
+                        ParamValue::Number(_)
+                    )
                 )
         })
     });

@@ -16,7 +16,7 @@ use kooch_core::gpu::GpuContext;
 use kooch_core::resource::Resources;
 use kooch_ecs::UiDrawList;
 use kooch_ecs::query::Query;
-use kooch_render::material::{ParamKind, Shader, ShaderParam};
+use kooch_render::material::{Shader, ShaderParam};
 use kooch_render::ui::UiPass;
 use kooch_ui::markup::Markup;
 use kooch_ui::taffy::{AvailableSpace, Size};
@@ -153,7 +153,7 @@ impl UiBuilder {
                 .map(|shader| shader.params)
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|param| param.kind != ParamKind::Texture)
+                .filter(|param| !param.kind.is_texture())
                 .collect();
             self.material_params = Some((source.clone(), params));
         }

@@ -21,7 +21,7 @@ use kooch_core::shader_uses::{flatten, used_files};
 
 mod params;
 
-pub use params::{MAX_PARAM_SCALARS, MAX_PARAM_TEXTURES, ParamKind, ShaderParam, TextureDefault};
+pub use params::{MAX_PARAM_SCALARS, ParamKind, ShaderParam, TextureDefault};
 
 /// A shader written by hand: its language's own extension.
 pub const SHADER_EXTENSION: &str = "wgsl";
@@ -200,7 +200,7 @@ impl Shader {
         let read = params::read(source)
             .map_err(|(line, message)| ShaderParseError::Param { line, message })?;
         if kind == ShaderKind::Ui
-            && let Some(texture) = read.params.iter().find(|p| p.kind == ParamKind::Texture)
+            && let Some(texture) = read.params.iter().find(|p| p.kind.is_texture())
         {
             return Err(ShaderParseError::Param {
                 line: 0,

@@ -2,20 +2,48 @@
 //! per-material bind group the two-pass material shader consumes.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use kooch_core::Guid;
 use kooch_core::gif::GifFrames;
 
 use super::TextureDefault;
-use super::shader::MAX_PARAM_TEXTURES;
+use super::surface_layout::{SAMPLER_BINDING, texture_binding, texture_layout};
 use super::values::TextureRef;
 use crate::texture::{GpuTexture, Image, ImageFormat, Mipmapper};
 use crate::video::{VideoConverter, VideoPlanes, VideoTarget};
 
 /// The hardware minimum, which means the feature is off.
 pub const NO_ANISOTROPY: u16 = 1;
+
+/// One layer of an array as it was built: its texture, and how often that had been reimported.
+pub(super) type LayerStamp = (Option<Guid>, u64);
+
+/// A one-pixel texture, seen as a texture and as an array of one.
+struct Fallback {
+    texture: GpuTexture,
+    layered: wgpu::TextureView,
+}
+
+impl Fallback {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> Self {
+        let image = Image::solid_color(rgba, ImageFormat::Rgba8Unorm);
+        let texture = GpuTexture::upload(device, queue, &image);
+        let layered = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        Self { texture, layered }
+    }
+
+    fn view(&self, shape: wgpu::TextureViewDimension) -> &wgpu::TextureView {
+        match shape {
+            wgpu::TextureViewDimension::D2Array => &self.layered,
+            _ => &self.texture.view,
+        }
+    }
+}
 
 /// GPU texture registry + per-material bind group factory.
 pub struct MaterialTexturePool {
@@ -24,16 +52,19 @@ pub struct MaterialTexturePool {
     textures: HashMap<Guid, GpuTexture>,
     /// Each texture's mean colour, kept past its sweep: a material out of view still bounces it.
     means: HashMap<Guid, [f32; 3]>,
-    fallback_white: GpuTexture,
-    fallback_black: GpuTexture,
-    fallback_normal: GpuTexture,
+    white: Fallback,
+    black: Fallback,
+    normal: Fallback,
+    /// What each array was built from, so a changed layer builds it again.
+    arrays: HashMap<Guid, Vec<LayerStamp>>,
     /// The frame each uploaded texture was last asked for. See [`Self::sweep`].
     asked: HashMap<Guid, u32>,
     /// Counts up for the life of the process, bumped once per sweep.
     frame: u32,
     sampler: wgpu::Sampler,
     anisotropy: u16,
-    bgl: wgpu::BindGroupLayout,
+    /// Group 4 by the views it binds: surfaces that declare alike share one.
+    layouts: Mutex<HashMap<Vec<wgpu::TextureViewDimension>, wgpu::BindGroupLayout>>,
     /// Owned here because it caches a render pipeline per format, and
     /// this is the one place textures are uploaded from.
     mipmapper: Mipmapper,
@@ -45,23 +76,12 @@ pub struct MaterialTexturePool {
 }
 
 impl MaterialTexturePool {
-    /// Builds the pool with the three 1×1 fallbacks, a filtering sampler, and the per-material bind
-    /// group layout (4 textures + 1 sampler). White and black read the same in sRGB and linear.
+    /// Builds the pool with the three 1×1 fallbacks and a filtering sampler. White and black read the
+    /// same in sRGB and linear.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let solid = |rgba| {
-            GpuTexture::upload(
-                device,
-                queue,
-                &Image::solid_color(rgba, ImageFormat::Rgba8Unorm),
-            )
-        };
-        let fallback_white = solid([255, 255, 255, 255]);
-        let fallback_black = solid([0, 0, 0, 255]);
-        let fallback_normal = solid([128, 128, 255, 255]);
+        let solid = |rgba| Fallback::new(device, queue, rgba);
 
         let sampler = create_sampler(device, NO_ANISOTROPY);
-
-        let bgl = Self::bind_group_layout(device);
 
         Self {
             kept: Default::default(),
@@ -69,47 +89,18 @@ impl MaterialTexturePool {
             frame: 0,
             textures: HashMap::new(),
             means: HashMap::new(),
-            fallback_white,
-            fallback_black,
-            fallback_normal,
+            white: solid([255, 255, 255, 255]),
+            black: solid([0, 0, 0, 255]),
+            normal: solid([128, 128, 255, 255]),
+            arrays: HashMap::new(),
             mipmapper: Mipmapper::new(device),
             playing: HashMap::new(),
             videos: HashMap::new(),
             converter: VideoConverter::new(device),
             sampler,
             anisotropy: NO_ANISOTROPY,
-            bgl,
+            layouts: Mutex::default(),
         }
-    }
-
-    /// Per-material bind group layout: albedo(0), normal(1), metal_roughness(2) textures, sampler(3)
-    /// and a shader's fourth texture(4).
-    pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-        let texture_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("material_texture_bgl"),
-            entries: &[
-                texture_entry(0),
-                texture_entry(1),
-                texture_entry(2),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                texture_entry(4),
-            ],
-        })
     }
 
     /// Replaces the sampler with one taking `samples` along the long axis of a footprint, and
@@ -234,6 +225,7 @@ impl MaterialTexturePool {
             self.asked.remove(guid);
             self.playing.remove(guid);
             self.videos.remove(guid);
+            self.arrays.remove(guid);
         }
         stale
     }
@@ -242,7 +234,30 @@ impl MaterialTexturePool {
     pub fn evict(&mut self, guid: Guid) -> bool {
         self.playing.remove(&guid);
         self.videos.remove(&guid);
+        self.arrays.remove(&guid);
         self.textures.remove(&guid).is_some()
+    }
+
+    /// Holds `texture` as the array `guid` names, built from `layers`. `None` is remembered too: a
+    /// failed array is not built again, nor reported, until a layer changes.
+    pub(super) fn register_array(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        guid: Guid,
+        texture: Option<GpuTexture>,
+        layers: Vec<LayerStamp>,
+    ) {
+        if let Some(texture) = texture {
+            self.mipmapper.generate(device, queue, &texture.texture);
+            self.textures.insert(guid, texture);
+        }
+        self.arrays.insert(guid, layers);
+    }
+
+    /// Whether `guid` holds an array built from exactly `layers`.
+    pub(super) fn holds_array(&self, guid: Guid, layers: &[LayerStamp]) -> bool {
+        self.arrays.get(&guid).is_some_and(|held| held == layers)
     }
 
     /// True if a texture is already uploaded for `guid`.
@@ -259,11 +274,7 @@ impl MaterialTexturePool {
     ///
     /// 🔴 Usually the largest thing the engine owns, and until #1586 it was reported as zero.
     pub fn device_bytes(&self) -> u64 {
-        let fallbacks = [
-            &self.fallback_white,
-            &self.fallback_black,
-            &self.fallback_normal,
-        ];
+        let fallbacks = [&self.white, &self.black, &self.normal].map(|f| &f.texture);
         self.textures
             .values()
             .chain(fallbacks)
@@ -284,52 +295,53 @@ impl MaterialTexturePool {
     /// The texture `slot` names, or its fallback when unassigned or not uploaded yet.
     fn view_or_fallback(&self, slot: TextureRef) -> &wgpu::TextureView {
         let fallback = match slot.fallback {
-            TextureDefault::White => &self.fallback_white,
-            TextureDefault::Black => &self.fallback_black,
-            TextureDefault::Normal => &self.fallback_normal,
+            TextureDefault::White => &self.white,
+            TextureDefault::Black => &self.black,
+            TextureDefault::Normal => &self.normal,
         };
         slot.guid
             .and_then(|g| self.textures.get(&g))
+            // A material can keep a plain texture on a parameter its shader made an array.
+            .filter(|t| t.shape == slot.shape)
             .map(|t| &t.view)
-            .unwrap_or(&fallback.view)
+            .unwrap_or_else(|| fallback.view(slot.shape))
     }
 
-    /// Builds the per-material bind group. Every slot binds something, so the shader samples all of
-    /// them unconditionally.
+    /// The group for a material binding `textures`. Every texture binds something, so the shader
+    /// samples all of them unconditionally.
     pub fn material_bind_group(
         &self,
         device: &wgpu::Device,
         // Which material slot this is: each keeps its own group (#1869).
         material: u32,
-        slots: &[TextureRef; MAX_PARAM_TEXTURES as usize],
+        textures: &[TextureRef],
     ) -> wgpu::BindGroup {
-        let texture = |binding: u32, slot: TextureRef| wgpu::BindGroupEntry {
-            binding,
-            resource: wgpu::BindingResource::TextureView(self.view_or_fallback(slot)),
-        };
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: SAMPLER_BINDING,
+            resource: wgpu::BindingResource::Sampler(&self.sampler),
+        }];
+        entries.extend(
+            (0u32..)
+                .zip(textures)
+                .map(|(index, &texture)| wgpu::BindGroupEntry {
+                    binding: texture_binding(index),
+                    resource: wgpu::BindingResource::TextureView(self.view_or_fallback(texture)),
+                }),
+        );
+        let shapes: Vec<_> = textures.iter().map(|texture| texture.shape).collect();
+        let mut layouts = self.layouts.lock().unwrap_or_else(PoisonError::into_inner);
+        let layout = layouts
+            .entry(shapes)
+            .or_insert_with_key(|shapes| texture_layout(device, shapes.iter().copied()));
         self.kept.get_at(
             device,
             material,
             &wgpu::BindGroupDescriptor {
                 label: Some("material_texture_bg"),
-                layout: &self.bgl,
-                entries: &[
-                    texture(0, slots[0]),
-                    texture(1, slots[1]),
-                    texture(2, slots[2]),
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    texture(4, slots[3]),
-                ],
+                layout,
+                entries: &entries,
             },
         )
-    }
-
-    /// The per-material bind group layout, for pipeline construction.
-    pub fn layout(&self) -> &wgpu::BindGroupLayout {
-        &self.bgl
     }
 }
 

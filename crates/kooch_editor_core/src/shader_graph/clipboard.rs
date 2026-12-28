@@ -114,7 +114,8 @@ fn name_mut(node: &mut Node) -> Option<&mut String> {
         | Node::Int { name, .. }
         | Node::Vector { name, .. }
         | Node::Color { name, .. }
-        | Node::Texture { name, .. } => Some(name),
+        | Node::Texture { name, .. }
+        | Node::TextureArray { name, .. } => Some(name),
         _ => None,
     }
 }

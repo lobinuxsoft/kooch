@@ -508,6 +508,8 @@ pub(crate) enum NewFileKind {
     BuildPreset,
     /// How the project looks: exposure, ambient, shadows (#744).
     RenderSettings,
+    /// Several textures a material samples as one (#2047).
+    TextureArray,
     /// What the project calls its 32 layers, read by renderers and colliders alike (#1218).
     Layers,
     /// A surface shader, starting as a copy of the engine's PBR one (#1157).
