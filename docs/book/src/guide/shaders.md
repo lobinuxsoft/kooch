@@ -396,8 +396,14 @@ editor shows the field:
 | `@default(white \| black \| normal)` | a texture | what it samples while unassigned — WGSL gives a texture no starting value |
 
 `sample_surface(texture, input, uv, scale)` samples with the analytical derivatives scaled by
-`scale` and the mip bias, so pass whatever tiles `uv`. Budget per material: **64 scalars** and
-**4 textures**; past it the shader fails to load and names the line.
+`scale` and the mip bias, so pass whatever tiles `uv`. Budget per material: **64 scalars**, and as
+many textures as the device binds at once. A shader past the scalars fails to load and names the
+line; one past the textures is refused with both numbers, and its materials keep the last version
+that worked.
+
+A `var name: texture_2d_array<f32>;` is many textures behind one binding: the material assigns a
+[texture array](textures.md#texture-arrays) and
+`sample_surface_layer(texture, layer, input, uv, scale)` reads one of its layers.
 
 Values are stored on the material by name. Switching a material to another shader keeps the values
 both declare and drops the rest; undo brings them back. New Shader starts from a PBR surface written
@@ -550,6 +556,8 @@ The menu groups the nodes the way the panels do:
   blend mode — is a dropdown, so a node stays about as wide as its title.
 - **Texture** writes a `var name: texture_2d<f32>;` and samples it at the uv it is given. **Unpack
   Normal** turns that sample into a world-space normal through the mesh's tangent frame.
+- **Texture Array** is the same for a [texture array](textures.md#texture-arrays), with a **layer**
+  pin that picks which of its textures is read, from 0. The preview shows its fallback.
 - **Time** is seconds, its sine, its cosine and a tenth of it, one pin each — the clock **Panner**
   scrolls a coordinate with.
 - **Outputs come whole and in channels.** A colour — Texture, Color, Blend, Desaturate — has **RGBA**,

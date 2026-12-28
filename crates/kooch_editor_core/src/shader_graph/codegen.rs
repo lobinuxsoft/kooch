@@ -309,13 +309,16 @@ fn declarations(graph: &Graph) -> String {
     out
 }
 
-/// A declaration per Texture node, in the order they were added.
+/// A declaration per texture node, in the order they were added.
 fn textures(graph: &Graph) -> String {
     let mut out = String::new();
     for (_, node) in graph.node_ids() {
-        if let Node::Texture { name, fallback, .. } = &node.node {
-            let _ = writeln!(out, "var {name}: texture_2d<f32>;  // @default({fallback})");
-        }
+        let (name, shape, fallback) = match &node.node {
+            Node::Texture { name, fallback, .. } => (name, "texture_2d", fallback),
+            Node::TextureArray { name, fallback } => (name, "texture_2d_array", fallback),
+            _ => continue,
+        };
+        let _ = writeln!(out, "var {name}: {shape}<f32>;  // @default({fallback})");
     }
     if !out.is_empty() {
         out.push('\n');

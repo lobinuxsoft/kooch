@@ -1,6 +1,7 @@
 //! The masked passes' layouts and pipelines (#452).
 
 use super::MaskedTarget;
+use crate::material::{ShaderParam, SurfaceLayout, texture_shapes};
 use crate::meshlet::vbuf64_stage::{DUMMY_COLOR_FORMAT, VBUF64_FORMAT};
 
 pub(super) const BINS_SHADER: &str = include_str!("../../../shaders/masked_bins.wgsl");
@@ -36,7 +37,7 @@ pub(super) struct Layouts {
     pub materials: wgpu::BindGroupLayout,
     /// The cull's visible list and the instances, as `surface_reconstruct` reads them.
     pub scene: wgpu::BindGroupLayout,
-    pub raster: wgpu::PipelineLayout,
+    pub raster: SurfaceLayout,
     /// Whether `frame` carries the bins' args for the mesh path (#2134): R64 with mesh shaders.
     pub mesh: bool,
     pub bins: wgpu::BindGroupLayout,
@@ -98,18 +99,11 @@ impl Layouts {
                 buffer(1, raster_stages, READ, false),
             ],
         });
-        let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
-        let raster = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("masked_raster_layout"),
-            bind_group_layouts: &[
-                Some(&frame),
-                Some(meshlet_bgl),
-                Some(&materials),
-                Some(&scene),
-                Some(&textures),
-            ],
-            immediate_size: 0,
-        });
+        let raster = SurfaceLayout::new(
+            "masked_raster_layout",
+            &[&frame, meshlet_bgl, &materials, &scene],
+            0,
+        );
 
         let compute = wgpu::ShaderStages::COMPUTE;
         let bins = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -176,6 +170,7 @@ pub(super) fn pipeline(
     layouts: &Layouts,
     target: MaskedTarget,
     depth_format: wgpu::TextureFormat,
+    declared: &[ShaderParam],
     source: &str,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -193,7 +188,7 @@ pub(super) fn pipeline(
     };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("masked_raster"),
-        layout: Some(&layouts.raster),
+        layout: Some(&layouts.raster.of(device, texture_shapes(declared))),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_masked"),
@@ -231,12 +226,13 @@ pub(super) fn mesh_pipeline(
     device: &wgpu::Device,
     layouts: &Layouts,
     depth_format: wgpu::TextureFormat,
+    declared: &[ShaderParam],
     source: &str,
 ) -> wgpu::RenderPipeline {
     let module = crate::meshlet::mesh_module(device, "masked_mesh", source, MESH_SOURCE);
     device.create_mesh_pipeline(&wgpu::MeshPipelineDescriptor {
         label: Some("masked_mesh"),
-        layout: Some(&layouts.raster),
+        layout: Some(&layouts.raster.of(device, texture_shapes(declared))),
         task: None,
         mesh: wgpu::MeshState {
             module: &module,

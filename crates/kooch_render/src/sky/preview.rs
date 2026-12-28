@@ -42,8 +42,9 @@ impl SkyPreview {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         params_wgsl.hash(&mut hasher);
         source.hash(&mut hasher);
+        let shapes = materials.slots.iter().map(|slot| slot.shape);
         self.graph
-            .ensure(device, hasher.finish(), params_wgsl, source)?;
+            .ensure(device, hasher.finish(), shapes, params_wgsl, source)?;
 
         let depth = self.depth_view(device, size);
         let yaw = time * TURN_RATE;

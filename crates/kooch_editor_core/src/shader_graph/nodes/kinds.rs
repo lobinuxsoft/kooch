@@ -48,6 +48,7 @@ impl Node {
             | Self::Fresnel
             | Self::UnpackNormal
             | Self::Texture { .. }
+            | Self::TextureArray { .. }
             | Self::SceneColor => kind != "ui",
             _ => true,
         }
@@ -76,6 +77,7 @@ impl Node {
             | Self::Fresnel
             | Self::UnpackNormal
             | Self::Texture { .. }
+            | Self::TextureArray { .. }
             | Self::LayerWeight(_)
             | Self::UiImage
             | Self::UiColor

@@ -238,17 +238,14 @@ impl LayeredPass {
                 ],
             },
         );
-        let texture_pool = frame.materials.texture_pool();
-        let textures = |material: u32| {
-            texture_pool.material_bind_group(
-                device,
-                material,
-                &frame.materials.slot_texture_refs(material),
-            )
-        };
+        let textures = |material: u32| frame.materials.texture_group(device, material, true);
+        // The shared insert runs no surface and declares no texture.
+        let bare = frame
+            .materials
+            .texture_pool()
+            .material_bind_group(device, u32::MAX, &[]);
         let offset = |material: u32| (material as u64 * uniforms.screen_stride) as u32;
         let first = list.runs[0].material;
-        let first_textures = textures(first);
         let depth = || wgpu::RenderPassDepthStencilAttachment {
             view: frame.depth,
             depth_ops: None,
@@ -304,16 +301,21 @@ impl LayeredPass {
             if list.runs.iter().all(|run| clipped(run.material).is_none()) {
                 pass.set_pipeline(shared);
                 pass.set_bind_group(0, &frame_bg, &[offset(first)]);
-                pass.set_bind_group(4, &first_textures, &[]);
+                pass.set_bind_group(4, &bare, &[]);
                 draw(&mut pass, &(0..list.entries.len() as u32));
             } else {
                 for run in &list.runs {
                     match clipped(run.material) {
-                        Some(pipeline) => pass.set_pipeline(&pipeline),
-                        None => pass.set_pipeline(shared),
+                        Some(pipeline) => {
+                            pass.set_pipeline(&pipeline);
+                            pass.set_bind_group(4, &textures(run.material), &[]);
+                        }
+                        None => {
+                            pass.set_pipeline(shared);
+                            pass.set_bind_group(4, &bare, &[]);
+                        }
                     }
                     pass.set_bind_group(0, &frame_bg, &[offset(run.material)]);
-                    pass.set_bind_group(4, &textures(run.material), &[]);
                     draw(&mut pass, &run.range);
                 }
             }

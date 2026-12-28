@@ -5,7 +5,6 @@ use kooch_core::gpu::count::CountedRender as _;
 use std::hash::{Hash, Hasher};
 
 use super::pipeline::{Parts, PostUniforms, Uniforms};
-use crate::material::shader::MAX_PARAM_TEXTURES;
 use crate::material::{MaterialPool, MaterialTexturePool, TextureRef};
 use crate::meshlet::validate_post;
 
@@ -26,7 +25,7 @@ pub struct PostPreview {
 pub struct PreviewMaterials<'a> {
     pub pool: &'a MaterialPool,
     pub textures: &'a MaterialTexturePool,
-    pub slots: &'a [TextureRef; MAX_PARAM_TEXTURES as usize],
+    pub slots: &'a [TextureRef],
 }
 
 impl PostPreview {
@@ -69,7 +68,10 @@ impl PostPreview {
             // 🔴 Checked before wgpu sees it: a graph mid-edit does not compile, and a
             // validation error there is a panic rather than a message.
             validate_post(params_wgsl, source)?;
-            let pipeline = self.parts.build(device, self.format, params_wgsl, source);
+            let shapes = materials.slots.iter().map(|slot| slot.shape);
+            let pipeline = self
+                .parts
+                .build(device, self.format, shapes, params_wgsl, source);
             self.pipeline = Some((stamp, pipeline));
         }
         let Some((_, pipeline)) = self.pipeline.as_ref() else {

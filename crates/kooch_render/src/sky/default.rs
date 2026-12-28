@@ -2,9 +2,8 @@
 //! material, or one that cannot draw.
 
 use super::graph::{SkyGraph, SkyMaterials, SkyView};
-use crate::material::shader::MAX_PARAM_TEXTURES;
 use crate::material::{
-    Material, MaterialParams, MaterialPool, MaterialTexturePool, PackedParams, Shader, TextureRef,
+    Material, MaterialParams, MaterialPool, MaterialTexturePool, PackedParams, Shader,
 };
 
 /// The engine's sky graph, open in the Shader Graph panel like any other.
@@ -55,9 +54,11 @@ impl DefaultSky {
         textures: &MaterialTexturePool,
         view: &SkyView,
     ) -> bool {
+        let refs = &self.values.textures[..];
+        let shapes = refs.iter().map(|texture| texture.shape);
         if let Err(why) = self
             .graph
-            .ensure(device, STAMP, &self.params_wgsl, &self.source)
+            .ensure(device, STAMP, shapes, &self.params_wgsl, &self.source)
         {
             if !self.broken {
                 self.broken = true;
@@ -69,7 +70,6 @@ impl DefaultSky {
             self.seeded = true;
             self.pool.write_values(queue, 0, &self.values.values);
         }
-        let refs: &[TextureRef; MAX_PARAM_TEXTURES as usize] = &self.values.textures;
         self.graph.record(
             device,
             queue,

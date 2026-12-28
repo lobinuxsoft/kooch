@@ -9,6 +9,8 @@ pub struct GpuTexture {
     pub view: wgpu::TextureView,
     pub size: wgpu::Extent3d,
     pub format: wgpu::TextureFormat,
+    /// How a shader reads it: one texture, or an array.
+    pub shape: wgpu::TextureViewDimension,
 }
 
 impl GpuTexture {
@@ -35,8 +37,25 @@ impl GpuTexture {
         texture
     }
 
+    /// An empty array of `size.depth_or_array_layers` layers, a mip chain each.
+    pub fn array(device: &wgpu::Device, size: wgpu::Extent3d, format: wgpu::TextureFormat) -> Self {
+        let levels = level_count(size.width, size.height);
+        Self::empty(
+            device,
+            size,
+            format,
+            levels,
+            wgpu::TextureViewDimension::D2Array,
+        )
+    }
+
     /// Overwrites level 0 with `rgba`, the texture's size; a short buffer is ignored.
     pub fn write_level0(&self, queue: &wgpu::Queue, rgba: &[u8]) {
+        self.write_layer(queue, 0, rgba);
+    }
+
+    /// Overwrites `layer`'s level 0 with `rgba`, a layer's size; a short buffer is ignored.
+    pub fn write_layer(&self, queue: &wgpu::Queue, layer: u32, rgba: &[u8]) {
         let bytes_per_row = self.size.width * 4;
         if rgba.len() < (bytes_per_row * self.size.height) as usize {
             return;
@@ -45,7 +64,10 @@ impl GpuTexture {
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d {
+                    z: layer,
+                    ..wgpu::Origin3d::ZERO
+                },
                 aspect: wgpu::TextureAspect::All,
             },
             rgba,
@@ -67,11 +89,28 @@ impl GpuTexture {
             height: image.height,
             depth_or_array_layers: 1,
         };
-        let format = image.format.wgpu();
+        let texture = Self::empty(
+            device,
+            size,
+            image.format.wgpu(),
+            levels.max(1),
+            wgpu::TextureViewDimension::D2,
+        );
+        texture.write_level0(queue, &image.data);
+        texture
+    }
+
+    fn empty(
+        device: &wgpu::Device,
+        size: wgpu::Extent3d,
+        format: wgpu::TextureFormat,
+        levels: u32,
+        shape: wgpu::TextureViewDimension,
+    ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("texture"),
             size,
-            mip_level_count: levels.max(1),
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
@@ -83,30 +122,16 @@ impl GpuTexture {
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-
-        let bytes_per_row = image.width * image.format.bytes_per_pixel();
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &image.data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bytes_per_row),
-                rows_per_image: Some(image.height),
-            },
-            size,
-        );
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(shape),
+            ..Default::default()
+        });
         Self {
             texture,
             view,
             size,
             format,
+            shape,
         }
     }
 }

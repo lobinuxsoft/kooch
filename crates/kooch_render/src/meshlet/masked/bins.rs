@@ -199,13 +199,11 @@ impl MaskedRaster {
         pass.set_bind_group(1, meshlet_bg, &[]);
         pass.set_bind_group(2, &materials_bg, &[]);
         pass.set_bind_group(3, &scene_bg, &[]);
-        let textures = materials.texture_pool();
         for (bin, (slot, pipeline, mesh)) in self.bins.iter().enumerate() {
             let offset = (bin as u64 * self.screen_stride) as u32;
             pass.set_pipeline(mesh.as_ref().unwrap_or(pipeline));
             pass.set_bind_group(0, &frame_bg, &[offset]);
-            let group =
-                textures.material_bind_group(device, *slot, &materials.slot_texture_refs(*slot));
+            let group = materials.texture_group(device, *slot, true);
             pass.set_bind_group(4, &group, &[]);
             let args = bin as u64 * ARGS_BYTES;
             match mesh {

@@ -6,7 +6,7 @@
 use kooch_core::buffer::StagingBuffer;
 use kooch_core::gpu::count::CountedRender as _;
 
-use crate::material::{MaterialPipeline, MaterialTexturePool};
+use crate::material::{MaterialPipeline, SurfaceLayout, texture_shapes};
 use crate::meshlet::MATERIAL_SURFACE_PRELUDE;
 use crate::shadow::alpha::{BAKE_FRAME, BakeScreen};
 
@@ -60,18 +60,12 @@ pub fn mask(
     let materials_bgl = layout("alpha_trim_materials_bgl", &[storage(0), storage(1)]);
     // Groups 1 and 3 belong to the mesh pool and the visible list, which a bake has neither of.
     let empty_bgl = layout("alpha_trim_empty_bgl", &[]);
-    let textures_bgl = MaterialTexturePool::bind_group_layout(device);
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("alpha_trim_bake_layout"),
-        bind_group_layouts: &[
-            Some(&frame_bgl),
-            Some(&empty_bgl),
-            Some(&materials_bgl),
-            Some(&empty_bgl),
-            Some(&textures_bgl),
-        ],
-        immediate_size: 0,
-    });
+    let pipeline_layout = SurfaceLayout::new(
+        "alpha_trim_bake_layout",
+        &[&frame_bgl, &empty_bgl, &materials_bgl, &empty_bgl],
+        0,
+    )
+    .of(device, texture_shapes(&surface.params));
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("alpha_trim_bake"),
         layout: Some(&pipeline_layout),
@@ -134,11 +128,7 @@ pub fn mask(
         layout: &empty_bgl,
         entries: &[],
     });
-    let textures_bg = materials.texture_pool().material_bind_group(
-        device,
-        slot,
-        &materials.slot_texture_refs(slot),
-    );
+    let textures_bg = materials.texture_group(device, slot, true);
 
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("alpha_trim_mask"),

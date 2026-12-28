@@ -1,6 +1,6 @@
 //! The layered passes' layouts and pipelines (#452).
 
-use crate::material::SurfaceSource;
+use crate::material::{ShaderParam, SurfaceLayout, SurfaceSource, texture_shapes};
 use crate::meshlet::deferred::HDR_COLOR_FORMAT;
 use crate::meshlet::{
     MATERIAL_PASS_CONTACT_DEPTH_BINDING, MATERIAL_PASS_CONTACT_UBO_BINDING,
@@ -52,9 +52,9 @@ pub(super) struct Layouts {
     pub composite: wgpu::BindGroupLayout,
     pub args: wgpu::BindGroupLayout,
     /// Frame, pool, materials, scene, textures, lights: insert, tail and shade.
-    pub material: wgpu::PipelineLayout,
+    pub material: SurfaceLayout,
     /// `material` with the run in the immediates, where the mesh passes can run (#2134).
-    pub mesh: Option<wgpu::PipelineLayout>,
+    pub mesh: Option<SurfaceLayout>,
 }
 
 impl Layouts {
@@ -143,23 +143,11 @@ impl Layouts {
                 buffer(1, wgpu::ShaderStages::COMPUTE, WRITE),
             ],
         });
-        let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
         let lights = kooch_lighting::GpuLights::bind_group_layout(device);
-        let groups = [
-            Some(&frame),
-            Some(meshlet_bgl),
-            Some(&materials),
-            Some(&scene),
-            Some(&textures),
-            Some(&lights),
-        ];
-        let material = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("transparent_material_layout"),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
-        });
-        let mesh = forward_mesh_ready(device)
-            .then(|| mesh_layout(device, "transparent_mesh_layout", &groups));
+        let groups = [&frame, meshlet_bgl, &materials, &scene, &lights];
+        let material = SurfaceLayout::new("transparent_material_layout", &groups, 0);
+        let mesh =
+            forward_mesh_ready(device).then(|| mesh_layout("transparent_mesh_layout", &groups));
         Self {
             frame,
             materials,
@@ -205,7 +193,14 @@ pub(super) fn insert(
     layouts: &Layouts,
     depth_format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
-    insert_from(device, layouts, depth_format, compose_transparent_insert())
+    // It runs no surface, so it binds no texture.
+    insert_from(
+        device,
+        layouts,
+        depth_format,
+        &[],
+        compose_transparent_insert(),
+    )
 }
 
 /// The insert as a mesh pipeline, or `None` where the device cannot run one.
@@ -216,13 +211,13 @@ pub(super) fn insert_mesh(
     surface: Option<&SurfaceSource>,
 ) -> Option<wgpu::RenderPipeline> {
     let layout = layouts.mesh.as_ref()?;
-    let source = match surface {
-        Some(surface) => clip_source(surface),
-        None => compose_transparent_insert(),
+    let (source, declared) = match surface {
+        Some(surface) => (clip_source(surface), &surface.params[..]),
+        None => (compose_transparent_insert(), &[][..]),
     };
     Some(mesh_pipeline(
         device,
-        layout,
+        &layout.of(device, texture_shapes(declared)),
         MeshPipeline {
             label: "transparent_insert_mesh",
             source: &source,
@@ -244,7 +239,7 @@ pub(super) fn tail_mesh(
     let layout = layouts.mesh.as_ref()?;
     Some(mesh_pipeline(
         device,
-        layout,
+        &layout.of(device, texture_shapes(&surface.params)),
         MeshPipeline {
             label: "transparent_tail_mesh",
             source: &tail_source(surface),
@@ -281,19 +276,26 @@ pub(super) fn clip_insert(
     depth_format: wgpu::TextureFormat,
     surface: &SurfaceSource,
 ) -> wgpu::RenderPipeline {
-    insert_from(device, layouts, depth_format, clip_source(surface))
+    insert_from(
+        device,
+        layouts,
+        depth_format,
+        &surface.params,
+        clip_source(surface),
+    )
 }
 
 fn insert_from(
     device: &wgpu::Device,
     layouts: &Layouts,
     depth_format: wgpu::TextureFormat,
+    declared: &[ShaderParam],
     source: String,
 ) -> wgpu::RenderPipeline {
     let module = module(device, "transparent_insert", source);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("transparent_insert"),
-        layout: Some(&layouts.material),
+        layout: Some(&layouts.material.of(device, texture_shapes(declared))),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_forward"),
@@ -323,7 +325,7 @@ pub(super) fn tail(
     let module = module(device, "transparent_tail", tail_source(surface));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("transparent_tail"),
-        layout: Some(&layouts.material),
+        layout: Some(&layouts.material.of(device, texture_shapes(&surface.params))),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_forward"),
@@ -390,7 +392,7 @@ pub(super) fn shade(
     let module = module(device, "transparent_shade", source);
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("transparent_shade"),
-        layout: Some(&layouts.material),
+        layout: Some(&layouts.material.of(device, texture_shapes(&surface.params))),
         module: &module,
         entry_point: Some("cs_shade"),
         compilation_options: Default::default(),

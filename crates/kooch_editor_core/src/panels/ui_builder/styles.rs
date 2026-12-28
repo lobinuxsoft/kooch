@@ -152,7 +152,7 @@ fn param_field(ui: &mut egui::Ui, param: &ShaderParam, value: Option<&str>) -> O
         ParamKind::Vec3 => vector::<3>(ui, param, value),
         ParamKind::Vec4 => vector::<4>(ui, param, value),
         // A texture never reaches a UI material.
-        ParamKind::Texture => text(ui, value),
+        ParamKind::Texture | ParamKind::TextureArray => text(ui, value),
     }
 }
 

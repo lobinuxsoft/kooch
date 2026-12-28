@@ -9,7 +9,7 @@
 use kooch_core::Guid;
 use kooch_core::gpu::count::CountedRender as _;
 
-use crate::material::{MaterialPipeline, ShaderKind, SurfaceSource};
+use crate::material::{MaterialPipeline, ShaderKind, SurfaceLayout, SurfaceSource, texture_shapes};
 use crate::meshlet::{MATERIAL_SURFACE_PRELUDE, ShaderPipelines};
 
 /// Texels a side of one material's coverage.
@@ -58,7 +58,7 @@ pub struct ShadowAlpha {
     table: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     empty_bg: wgpu::BindGroup,
-    bake_layout: wgpu::PipelineLayout,
+    bake_layout: SurfaceLayout,
     frame_bgl: wgpu::BindGroupLayout,
     materials_bgl: wgpu::BindGroupLayout,
     screen: wgpu::Buffer,
@@ -166,18 +166,11 @@ impl ShadowAlpha {
             label: Some("shadow_alpha_bake_empty_bgl"),
             entries: &[],
         });
-        let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
-        let bake_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shadow_alpha_bake_layout"),
-            bind_group_layouts: &[
-                Some(&frame_bgl),
-                Some(&empty),
-                Some(&materials_bgl),
-                Some(&empty),
-                Some(&textures),
-            ],
-            immediate_size: 0,
-        });
+        let bake_layout = SurfaceLayout::new(
+            "shadow_alpha_bake_layout",
+            &[&frame_bgl, &empty, &materials_bgl, &empty],
+            0,
+        );
         let align = device.limits().min_uniform_buffer_offset_alignment as u64;
         let screen_stride = align.max(std::mem::size_of::<BakeScreen>() as u64);
         let buffer = |label, size| {
@@ -322,11 +315,7 @@ impl ShadowAlpha {
                     layer as u64 * self.screen_stride,
                     bytemuck::bytes_of(&BakeScreen::new(slot, time, ALPHA_SIDE as f32)),
                 );
-                let textures = materials.texture_pool().material_bind_group(
-                    device,
-                    slot,
-                    &materials.slot_texture_refs(slot),
-                );
+                let textures = materials.texture_group(device, slot, true);
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("shadow_alpha_bake"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -382,7 +371,7 @@ impl ShadowAlpha {
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("shadow_alpha_bake"),
-                layout: Some(&self.bake_layout),
+                layout: Some(&self.bake_layout.of(device, texture_shapes(&surface.params))),
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some("vs_bake"),

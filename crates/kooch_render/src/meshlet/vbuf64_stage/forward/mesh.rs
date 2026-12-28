@@ -4,6 +4,7 @@
 use kooch_core::gpu::count::CountedRender as _;
 use std::ops::Range;
 
+use crate::material::SurfaceLayout;
 use crate::meshlet::{MESH_ROW, mesh_module, mesh_options, mesh_ready};
 
 const TRANSPARENT_MESH: &str = include_str!("../../../../shaders/transparent_mesh.wgsl");
@@ -19,16 +20,8 @@ pub(super) fn forward_mesh_ready(device: &wgpu::Device) -> bool {
 }
 
 /// `groups` with room for the run in the immediates.
-pub(super) fn mesh_layout(
-    device: &wgpu::Device,
-    label: &str,
-    groups: &[Option<&wgpu::BindGroupLayout>],
-) -> wgpu::PipelineLayout {
-    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: groups,
-        immediate_size: RUN_BYTES,
-    })
+pub(super) fn mesh_layout(label: &'static str, groups: &[&wgpu::BindGroupLayout]) -> SurfaceLayout {
+    SurfaceLayout::new(label, groups, RUN_BYTES)
 }
 
 /// The fragment body a mesh pipeline wraps. Entry points cannot be called, so each frame splits its

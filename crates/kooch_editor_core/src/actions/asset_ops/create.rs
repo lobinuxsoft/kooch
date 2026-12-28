@@ -122,6 +122,21 @@ pub(super) fn create_file(resources: &mut Resources, folder: &Path, name: &str, 
             }
             return;
         }
+        NewFileKind::TextureArray => {
+            let file = unique_target(
+                folder,
+                OsStr::new(&format!(
+                    "{name}.{}",
+                    kooch_render::texture::TEXTURE_ARRAY_EXTENSION
+                )),
+            );
+            let array = kooch_render::texture::TextureArray::default();
+            match ron::ser::to_string_pretty(&array, ron::ser::PrettyConfig::default()) {
+                Ok(text) => write_asset(resources, &file, &text, "texture array"),
+                Err(e) => tracing::error!(error = %e, "failed to serialise texture array"),
+            }
+            return;
+        }
         NewFileKind::Scene => {
             let file = unique_target(
                 folder,

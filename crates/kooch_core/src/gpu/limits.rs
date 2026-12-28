@@ -55,6 +55,8 @@ pub fn elevated_compute_limits(adapter: &Adapter) -> wgpu::Limits {
         .min(adapter_limits.max_compute_workgroup_storage_size);
     let storage_textures = TARGET_MAX_STORAGE_TEXTURES_PER_STAGE
         .min(adapter_limits.max_storage_textures_per_shader_stage);
+    // Every one it has: a material binds as many textures as the device allows (#2047).
+    let sampled_textures = adapter_limits.max_sampled_textures_per_shader_stage;
     let bind_groups = TARGET_MAX_BIND_GROUPS.min(adapter_limits.max_bind_groups);
     let storage_buffers = TARGET_MAX_STORAGE_BUFFERS_PER_STAGE
         .min(adapter_limits.max_storage_buffers_per_shader_stage);
@@ -127,6 +129,7 @@ pub fn elevated_compute_limits(adapter: &Adapter) -> wgpu::Limits {
         max_compute_invocations_per_workgroup: invocations,
         max_compute_workgroup_storage_size: storage,
         max_storage_textures_per_shader_stage: storage_textures,
+        max_sampled_textures_per_shader_stage: sampled_textures,
         max_bind_groups: bind_groups,
         max_storage_buffers_per_shader_stage: storage_buffers,
         max_buffer_size: buffer_size,

@@ -117,13 +117,16 @@ pub(crate) enum Node {
         name: String,
         /// `white`, `black` or `normal` while unassigned.
         fallback: String,
-        /// An image to see the preview with. Rides in the graph like a node's position and reaches
-        /// neither the WGSL nor a material: which image a material samples is the material's call.
+        /// What the preview samples; the material picks its own image.
         #[serde(default)]
         preview: Option<kooch_core::Guid>,
     },
-    /// A value written into the graph, from before constants were typed. Read so old graphs open;
-    /// `migrated` turns it into a four-wide vector, and the menu never offers it.
+    /// Several textures the material assigns as one array, sampled at `uv` from one `layer` (#2047).
+    TextureArray {
+        name: String,
+        fallback: String,
+    },
+    /// From before constants were typed: read so old graphs open, then `migrated`, never offered.
     Constant([f32; 4]),
     /// A number written into the shader rather than the material.
     ConstFloat(f32),
@@ -450,6 +453,10 @@ pub(crate) fn palette() -> Vec<Node> {
             fallback: "white".to_owned(),
             preview: None,
         },
+        Node::TextureArray {
+            name: "maps".to_owned(),
+            fallback: "white".to_owned(),
+        },
         Node::ConstFloat(1.0),
         Node::ConstInt(1.0),
         Node::ConstVector {
@@ -558,7 +565,7 @@ pub(crate) fn palette() -> Vec<Node> {
 /// What a `Blend` node offers, and what the codegen knows how to write.
 pub(crate) const BLEND_MODES: [&str; 5] = ["multiply", "screen", "overlay", "lighten", "darken"];
 
-/// What a `Texture` node falls back to while nothing is assigned.
+/// What a texture node falls back to while nothing is assigned.
 pub(crate) const TEXTURE_FALLBACKS: [&str; 3] = ["white", "black", "normal"];
 
 /// A fractal noise's basis, as its dropdown offers it.

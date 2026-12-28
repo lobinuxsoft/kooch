@@ -111,7 +111,7 @@ pub(crate) fn of_extension(name: &str) -> Option<Family> {
         "material" => Family::Material,
         "shader" | "wgsl" | "shgraph" | "subgraph" => Family::Shader,
         "png" | "jpg" | "jpeg" | "svg" | "gif" | "webm" | "ktx2" | "dds" | "hdr" | "exr"
-        | "tga" | "bmp" => Family::Texture,
+        | "texturearray" | "tga" | "bmp" => Family::Texture,
         "wav" | "ogg" | "mp3" | "flac" => Family::Audio,
         "inputaction" | "inputmap" => Family::Input,
         "block" | "blockmesh" => Family::Block,

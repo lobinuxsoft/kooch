@@ -15,7 +15,7 @@ use bytemuck::bytes_of;
 use kooch_core::gpu::count::CountedRender as _;
 
 use crate::contact_shadow::ContactShadowUbo;
-use crate::material::MaterialPipeline;
+use crate::material::{MaterialPipeline, SurfaceLayout, texture_shapes};
 use crate::meshlet::deferred::HDR_COLOR_FORMAT;
 use crate::meshlet::scene::MeshletScene;
 use crate::meshlet::{
@@ -188,10 +188,10 @@ struct SortedPass {
     /// The raster's, which this pass tests against.
     depth_format: wgpu::TextureFormat,
     /// The two-pass frame's groups, except the scene: its vertex stage reads the list too.
-    layout: wgpu::PipelineLayout,
+    layout: SurfaceLayout,
     scene_bgl: wgpu::BindGroupLayout,
     /// The mesh-shader variants (#2134); `None` where the device has no mesh shaders.
-    mesh_layout: Option<wgpu::PipelineLayout>,
+    mesh_layout: Option<SurfaceLayout>,
     mesh_pipelines: ShaderPipelines<Option<wgpu::RenderPipeline>>,
     mesh: bool,
 }
@@ -219,23 +219,17 @@ impl SortedPass {
             label: Some("forward_scene_bgl"),
             entries: &[storage(0), storage(1)],
         });
-        let textures = crate::material::MaterialTexturePool::bind_group_layout(device);
         let lights = kooch_lighting::GpuLights::bind_group_layout(device);
         let groups = [
-            Some(shared.frame),
-            Some(meshlet_bgl),
-            Some(shared.materials),
-            Some(&scene_bgl),
-            Some(&textures),
-            Some(&lights),
+            shared.frame,
+            meshlet_bgl,
+            shared.materials,
+            &scene_bgl,
+            &lights,
         ];
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("forward_layout"),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
-        });
+        let layout = SurfaceLayout::new("forward_layout", &groups, 0);
         let mesh_layout = mesh::forward_mesh_ready(device)
-            .then(|| mesh::mesh_layout(device, "forward_mesh_layout", &groups));
+            .then(|| mesh::mesh_layout("forward_mesh_layout", &groups));
         Self {
             kept: Default::default(),
             pipelines: ShaderPipelines::new(BLENDED),
@@ -354,7 +348,6 @@ impl SortedPass {
         pass.set_bind_group(2, &materials_bg, &[]);
         pass.set_bind_group(3, &scene_bg, &[]);
         pass.set_bind_group(5, frame.lights_bg, &[]);
-        let texture_pool = frame.materials.texture_pool();
         let mesh_layout = self.mesh_layout.as_ref().filter(|_| self.mesh);
         for run in &list.runs {
             let Some((guid, surface)) = frame.materials.slot_surface(run.material) else {
@@ -379,8 +372,7 @@ impl SortedPass {
             let Some(pipeline) = pipeline else {
                 continue;
             };
-            let refs = frame.materials.slot_texture_refs(run.material);
-            let textures = texture_pool.material_bind_group(device, run.material, &refs);
+            let textures = frame.materials.texture_group(device, run.material, true);
             pass.set_pipeline(&pipeline);
             let offset = (run.material as u64 * uniforms.screen_stride) as u32;
             pass.set_bind_group(0, &frame_bg, &[offset]);
@@ -414,7 +406,7 @@ fn forward_source(surface: &crate::material::SurfaceSource) -> String {
 
 fn build_pipeline(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
+    layout: &SurfaceLayout,
     depth_format: wgpu::TextureFormat,
     surface: &crate::material::SurfaceSource,
 ) -> wgpu::RenderPipeline {
@@ -424,7 +416,7 @@ fn build_pipeline(
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("forward_transparent"),
-        layout: Some(layout),
+        layout: Some(&layout.of(device, texture_shapes(&surface.params))),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_forward"),
@@ -447,13 +439,13 @@ fn build_pipeline(
 
 fn build_mesh_pipeline(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
+    layout: &SurfaceLayout,
     depth_format: wgpu::TextureFormat,
     surface: &crate::material::SurfaceSource,
 ) -> wgpu::RenderPipeline {
     mesh::mesh_pipeline(
         device,
-        layout,
+        &layout.of(device, texture_shapes(&surface.params)),
         mesh::MeshPipeline {
             label: "forward_transparent_mesh",
             source: &forward_source(surface),

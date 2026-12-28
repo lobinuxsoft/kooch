@@ -8,9 +8,9 @@ use kooch_core::Guid;
 use kooch_core::gpu::count::CountedRender as _;
 
 use crate::VIEWPORT_DEPTH_FORMAT;
-use crate::material::shader::MAX_PARAM_TEXTURES;
 use crate::material::{
-    MaterialPipeline, MaterialPool, MaterialTexturePool, ShaderKind, TextureRef,
+    MaterialPipeline, MaterialPool, MaterialTexturePool, ShaderKind, SurfaceLayout, TextureRef,
+    texture_shapes,
 };
 use crate::meshlet::{compose_sky_shader, validate_sky};
 
@@ -42,7 +42,7 @@ pub(super) struct SkyView {
 pub(super) struct SkyMaterials<'a> {
     pub pool: &'a MaterialPool,
     pub textures: &'a MaterialTexturePool,
-    pub refs: &'a [TextureRef; MAX_PARAM_TEXTURES as usize],
+    pub refs: &'a [TextureRef],
     pub slot: u32,
 }
 
@@ -54,7 +54,7 @@ struct Built {
 
 pub(super) struct SkyGraph {
     format: wgpu::TextureFormat,
-    layout: wgpu::PipelineLayout,
+    layout: SurfaceLayout,
     materials_bgl: wgpu::BindGroupLayout,
     frame_bg: wgpu::BindGroup,
     empty_bg: wgpu::BindGroup,
@@ -91,18 +91,11 @@ impl SkyGraph {
             label: Some("sky_graph_materials_bgl"),
             entries: &[storage_read(0), storage_read(1)],
         });
-        let texture_bgl = MaterialTexturePool::bind_group_layout(device);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sky_graph_layout"),
-            bind_group_layouts: &[
-                Some(&frame_bgl),
-                Some(&empty_bgl),
-                Some(&materials_bgl),
-                Some(&empty_bgl),
-                Some(&texture_bgl),
-            ],
-            immediate_size: 0,
-        });
+        let layout = SurfaceLayout::new(
+            "sky_graph_layout",
+            &[&frame_bgl, &empty_bgl, &materials_bgl, &empty_bgl],
+            0,
+        );
         let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky_graph_frame_bg"),
             layout: &frame_bgl,
@@ -187,7 +180,13 @@ impl SkyGraph {
             return Err(format!("its shader is {:?}, not sky", surface.kind));
         }
         let stamp = (u64::from(slot) << 48) ^ surface.revision;
-        self.ensure(device, stamp, &surface.params_wgsl, &surface.source)?;
+        self.ensure(
+            device,
+            stamp,
+            texture_shapes(&surface.params),
+            &surface.params_wgsl,
+            &surface.source,
+        )?;
         Ok(slot)
     }
 
@@ -196,6 +195,7 @@ impl SkyGraph {
         &mut self,
         device: &wgpu::Device,
         stamp: u64,
+        shapes: impl IntoIterator<Item = wgpu::TextureViewDimension>,
         params_wgsl: &str,
         source: &str,
     ) -> Result<(), String> {
@@ -206,8 +206,8 @@ impl SkyGraph {
         }
         // 🔴 Checked before a pipeline is built from it: a broken edit reads as a message, never
         // as a wgpu validation panic. Once per stamp, so a frame-rate loop says it once.
-        let pipeline =
-            validate_sky(params_wgsl, source).map(|()| self.build(device, params_wgsl, source));
+        let pipeline = validate_sky(params_wgsl, source)
+            .map(|()| self.build(device, shapes, params_wgsl, source));
         let result = pipeline.as_ref().map(|_| ()).map_err(Clone::clone);
         self.built = Some(Built { stamp, pipeline });
         result
@@ -273,6 +273,7 @@ impl SkyGraph {
     fn build(
         &self,
         device: &wgpu::Device,
+        shapes: impl IntoIterator<Item = wgpu::TextureViewDimension>,
         params_wgsl: &str,
         source: &str,
     ) -> wgpu::RenderPipeline {
@@ -282,7 +283,7 @@ impl SkyGraph {
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky_graph"),
-            layout: Some(&self.layout),
+            layout: Some(&self.layout.of(device, shapes)),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_fullscreen"),

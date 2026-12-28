@@ -235,7 +235,13 @@ impl MaskedRaster {
         let (guid, surface) = materials.slot_surface(slot)?;
         self.mesh_pipelines.get(guid, surface, false, |surface| {
             let source = compose_masked_shader(self.target, &surface.params_wgsl, &surface.source);
-            layouts::mesh_pipeline(device, &self.layouts, self.depth_format, &source)
+            layouts::mesh_pipeline(
+                device,
+                &self.layouts,
+                self.depth_format,
+                &surface.params,
+                &source,
+            )
         })
     }
 
@@ -257,6 +263,7 @@ impl MaskedRaster {
                 &self.layouts,
                 self.target,
                 self.depth_format,
+                &surface.params,
                 &source,
             )
         })

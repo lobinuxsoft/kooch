@@ -201,8 +201,9 @@ fn a_chain_inside_the_engine_resolves() {
 }
 
 /// Extensions the packager reads looking for references.
-const TEXT_FORMATS: [&str; 7] = [
+const TEXT_FORMATS: [&str; 8] = [
     "material",
+    "texturearray",
     "scene",
     "prefab",
     "rendersettings",

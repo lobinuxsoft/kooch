@@ -365,6 +365,7 @@ pub(super) fn has_fields(node: &Node) -> bool {
             | Node::Vector { .. }
             | Node::Color { .. }
             | Node::Texture { .. }
+            | Node::TextureArray { .. }
             | Node::ConstFloat(_)
             | Node::ConstInt(_)
             | Node::ConstVector { .. }
